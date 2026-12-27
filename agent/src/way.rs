@@ -12,6 +12,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use aya::{Ebpf, EbpfLoader, include_bytes_aligned};
 use touchdown_wire::netlink::Netlink;
 use touchdown_wire::tunnel::{self, End};
 
-use crate::fence::{Friend, PINS};
+use crate::fence::{self, Friend, PINS, Unsaid};
 
 static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touchdown-way-ebpf"));
 const ON: &str = "way_on";
@@ -221,6 +222,10 @@ pub fn remove() -> Result<()> {
 /// Ends the connections that people still have with this server and its containers, who would else wait for an answer
 /// that never comes. The kernel tells them, as when a program is killed. Answers how many those were. Left alone is what the
 /// fence lets through: SSH from where the user is, who may just have come again to find out how the landing ended.
+///
+/// But the kernel does not tell all of them. If the program answered while nothing got out, and closed the connection, then
+/// nobody has it any more. Linux 5.15 says that it ended such a one and does nothing, and each kernel gives it up without a
+/// word after a while. So whoever was not given an answer is told by us too. Hearing it twice does no harm.
 pub fn say_goodbye(ssh: &str) -> Result<usize> {
     let friend = match ssh.split_whitespace().collect::<Vec<_>>()[..] {
         [address, _, _, port] => address.split('%').next().and_then(|at| at.parse().ok()).zip(port.parse().ok()),
@@ -229,6 +234,7 @@ pub fn say_goodbye(ssh: &str) -> Result<usize> {
     let friend = friend.map(|(address, port): (IpAddr, u16)| (port, address.to_canonical()));
     // In a container the same port is another one outside, which the fence does not let through.
     let own = fs::metadata("/proc/self/ns/net")?.ino();
+    let unsaid: Arc<Vec<Unsaid>> = Arc::new(fence::unsaid()?.iter().flatten().collect());
     // Each container has its own part of the network, which the processes in it know.
     let mut worlds = HashMap::new();
     for process in fs::read_dir("/proc")?.flatten() {
@@ -238,14 +244,17 @@ pub fn say_goodbye(ssh: &str) -> Result<usize> {
         }
     }
     let ended = worlds.into_iter().map(|(number, world)| {
-        let friend = friend.filter(|_| number == own);
+        let (friend, unsaid) = (friend.filter(|_| number == own), Arc::clone(&unsaid));
         // In a thread of its own, as that stays there.
         thread::spawn(move || {
             // SAFETY: this changes only which network this thread sees.
             if unsafe { libc::setns(world.as_raw_fd(), libc::CLONE_NEWNET) } < 0 {
                 return 0;
             }
-            [libc::AF_INET, libc::AF_INET6].iter().filter_map(|family| end_all(*family as u8, friend).ok()).sum()
+            let ended =
+                [libc::AF_INET, libc::AF_INET6].iter().filter_map(|family| end_all(*family as u8, friend).ok()).sum();
+            end_unsaid(&unsaid);
+            ended
         })
     });
     Ok(ended.collect::<Vec<_>>().into_iter().map(|thread| thread.join().unwrap_or(0)).sum())
@@ -277,6 +286,95 @@ fn end_all(family: u8, friend: Option<(u16, IpAddr)>) -> Result<usize> {
     Ok(ended)
 }
 
+/// Ends the connections of this thread's network on which something was said that did not get out.
+fn end_unsaid(unsaid: &[Unsaid]) {
+    let mut from = HashMap::new();
+    for one in unsaid {
+        let (own, far) = both(one);
+        // An address that is not in this network cannot be spoken from, and is that of another one.
+        let Some(socket) = from.entry(own).or_insert_with(|| raw(own).ok()) else { continue };
+        let (_, [begins, ends, _]) = *one;
+        // The other is where this began. Only if they had heard that, and it was not known here yet, they are where it ends.
+        for at in [Some(begins), (begins != ends).then_some(ends)].into_iter().flatten() {
+            let (packet, (to, size)) = (over(one, at), address(far));
+            // SAFETY: the packet and the address live across the call, and the sizes are theirs.
+            unsafe {
+                libc::sendto(socket.as_raw_fd(), packet.as_ptr().cast(), packet.len(), 0, (&raw const to).cast(), size)
+            };
+        }
+    }
+}
+
+/// The addresses of both sides, this server's first.
+fn both((who, _): &Unsaid) -> (IpAddr, IpAddr) {
+    let side = |at: usize| {
+        let mut bytes = [0; 16];
+        for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&who[at..at + 4]) {
+            *to = word.to_ne_bytes();
+        }
+        if who[9] == 4 { IpAddr::from([bytes[0], bytes[1], bytes[2], bytes[3]]) } else { IpAddr::from(bytes) }
+    };
+    (side(0), side(4))
+}
+
+/// A packet that ends a connection at this place of what was said in it.
+fn over(one: &Unsaid, at: u32) -> Vec<u8> {
+    const RESET_AND_ACK: u8 = 0x14;
+    let (who, [_, _, heard]) = one;
+    let mut packet = who[8].to_ne_bytes().to_vec();
+    packet.extend(at.to_be_bytes());
+    packet.extend(heard.to_be_bytes());
+    packet.extend([5 << 4, RESET_AND_ACK, 0, 0, 0, 0, 0, 0]);
+    let mut summed = packet.clone();
+    match both(one) {
+        (IpAddr::V4(own), IpAddr::V4(far)) => summed.extend([own.octets(), far.octets()].concat()),
+        (IpAddr::V6(own), IpAddr::V6(far)) => summed.extend([own.octets(), far.octets()].concat()),
+        _ => {}
+    }
+    summed.extend([0, libc::IPPROTO_TCP as u8, 0, packet.len() as u8]);
+    let sum = checksum(&summed);
+    packet[16..18].copy_from_slice(&sum.to_be_bytes());
+    packet
+}
+
+/// A socket that sends whole packets of TCP from this address.
+fn raw(own: IpAddr) -> Result<OwnedFd> {
+    let family = if own.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
+    // SAFETY: a plain call.
+    let socket = unsafe { libc::socket(family, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::IPPROTO_TCP) };
+    ensure!(socket >= 0, std::io::Error::last_os_error());
+    // SAFETY: it was just opened, and nobody else has it.
+    let socket = unsafe { OwnedFd::from_raw_fd(socket) };
+    let (at, size) = address(own);
+    // SAFETY: the address lives across the call, and the size is its own.
+    let bound = unsafe { libc::bind(socket.as_raw_fd(), (&raw const at).cast(), size) };
+    ensure!(bound == 0, std::io::Error::last_os_error());
+    Ok(socket)
+}
+
+/// An address as the kernel takes it, and how long that is.
+fn address(of: IpAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
+    // SAFETY: all zeros are a valid one of each kind.
+    let mut all: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let size = match of {
+        IpAddr::V4(four) => {
+            // SAFETY: there is room for each kind, and it is aligned for each.
+            let to = unsafe { &mut *(&raw mut all).cast::<libc::sockaddr_in>() };
+            to.sin_family = libc::AF_INET as u16;
+            to.sin_addr.s_addr = u32::from_ne_bytes(four.octets());
+            size_of::<libc::sockaddr_in>()
+        }
+        IpAddr::V6(six) => {
+            // SAFETY: as above.
+            let to = unsafe { &mut *(&raw mut all).cast::<libc::sockaddr_in6>() };
+            to.sin6_family = libc::AF_INET6 as u16;
+            to.sin6_addr.s6_addr = six.octets();
+            size_of::<libc::sockaddr_in6>()
+        }
+    };
+    (all, size as libc::socklen_t)
+}
+
 /// The size of what the kernel knows a connection by: both ports, both addresses, a card and a cookie.
 const ID: usize = 48;
 
@@ -306,6 +404,25 @@ mod tests {
         id[20..36].copy_from_slice(&"::ffff:198.51.100.7".parse::<std::net::Ipv6Addr>().unwrap().octets());
         assert_eq!(ends(libc::AF_INET6 as u8, &id), Some((80, "198.51.100.7".parse().unwrap())));
         assert_eq!(ends(libc::AF_INET as u8, &id[..8]), None);
+    }
+
+    #[test]
+    fn a_connection_is_ended_where_the_other_side_is() {
+        let word = |bytes: [u8; 4]| u32::from_ne_bytes(bytes);
+        let mut who = [0; 10];
+        (who[0], who[4], who[8], who[9]) =
+            (word([198, 51, 100, 10]), word([192, 0, 2, 7]), word([0, 80, 0xc3, 0x50]), 4);
+        let one = (who, [0xffff_fff0, 5, 77]);
+        assert_eq!(both(&one), ("198.51.100.10".parse().unwrap(), "192.0.2.7".parse().unwrap()));
+        let packet = over(&one, one.1[0]);
+        assert_eq!(packet[..14], [0, 80, 0xc3, 0x50, 0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 77, 0x50, 0x14]);
+        // What was summed with its own sum in it gives nought, which is how a receiver checks it.
+        let summed = [&packet[..], &[198, 51, 100, 10, 192, 0, 2, 7, 0, 6, 0, 20]].concat();
+        assert_eq!((packet.len(), checksum(&summed)), (20, 0));
+
+        (who[0], who[3], who[4], who[7], who[9]) =
+            (word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 1]), word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 2]), 6);
+        assert_eq!(both(&(who, [0; 3])), ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap()));
     }
 
     #[test]

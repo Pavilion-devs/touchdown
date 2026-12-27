@@ -134,7 +134,7 @@ impl Fence {
             .context("loading the fence into the kernel")?;
         fs::create_dir(PINS).with_context(|| format!("{PINS}: is the kernel's own filesystem for this there?"))?;
         let built = (|| {
-            for name in ["RAISED", "SEEN", "DECISION"] {
+            for name in ["RAISED", "SEEN", "DECISION", UNSAID] {
                 let map = programs.map_mut(name).with_context(|| format!("the fence has no map {name}"))?;
                 map.pin(Path::new(PINS).join(name)).with_context(|| format!("keeping {name}"))?;
             }
@@ -186,6 +186,13 @@ impl Fence {
     pub fn raise(&mut self, up: bool) -> Result<()> {
         ensure!(!up || self.undecided(), "the landing was called off, as the server had been held for too long");
         self.raised.set(0, &u32::from(up), 0)?;
+        if !up && self.undecided() {
+            // It says all of this again, and then it gets out.
+            let mut unsaid = unsaid()?;
+            for who in unsaid.keys().flatten().collect::<Vec<_>>() {
+                let _ = unsaid.remove(&who);
+            }
+        }
         if !up && self.undecided() && way::there() {
             // This server goes on, so whoever knocked meanwhile gets in here when they do so again.
             way::forget()?;
@@ -217,6 +224,15 @@ impl Fence {
     }
 }
 
+/// What the kernel's part keeps of a connection on which something was said that did not get out, as `fence.rs` there has it.
+pub type Unsaid = ([u32; 10], [u32; 3]);
+const UNSAID: &str = "UNSAID";
+
+/// All that was said to others while nothing got out.
+pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 3]>> {
+    Ok(Map::HashMap(MapData::from_pin(Path::new(PINS).join(UNSAID)).context(UNSAID)?).try_into()?)
+}
+
 /// Calls a landing off that is under way, if there is one that was not decided. This touches nothing on the disk, so the
 /// watchdog can do it while that stands still.
 pub fn call_off() -> Result<()> {
@@ -233,7 +249,7 @@ fn unpin() -> Result<()> {
     if way::there() {
         way::remove()?;
     }
-    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", "KNOCKS", "OPEN", "PASSED"] {
+    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", UNSAID, "KNOCKS", "OPEN", "PASSED"] {
         let _ = fs::remove_file(Path::new(PINS).join(name));
     }
     match fs::remove_dir(PINS) {

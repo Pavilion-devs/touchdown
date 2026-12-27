@@ -50,6 +50,12 @@ static SEEN: Array<u64, 2> = Array::new();
 static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
 const UNDECIDED: u32 = 0;
+/// What the server still said to others when nothing got out any more, by connection: where in it that begins and where it
+/// ends, and up to where the server had heard the other. So the agent can end each at the very place where the other is.
+/// By both addresses, that of the server first, both ports, and the version of IP. All but the version and the values are as
+/// in a packet. When there is no more room, the others are left to the kernel.
+#[btf_map]
+static UNSAID: HashMap<[u32; 10], [u32; 3], 16384> = HashMap::new();
 
 const PASS: i32 = 1;
 const DROP: i32 = 0;
@@ -77,7 +83,58 @@ fn verdict(ctx: &SkBuffContext, inward: bool) -> i32 {
     let decision = DECISION.get_ptr(&only).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) });
     let raised = RAISED.get_ptr(0).is_none_or(|raised| unsafe { core::ptr::read_volatile(raised) } != 0);
     let up = decision == COMMITTED || (decision == UNDECIDED && raised);
-    if !up || passes(ctx, inward, decision == COMMITTED).unwrap_or(false) { PASS } else { DROP }
+    if !up || passes(ctx, inward, decision == COMMITTED).unwrap_or(false) {
+        return PASS;
+    }
+    if !inward {
+        let _ = note(ctx);
+    }
+    DROP
+}
+
+/// Keeps where in a connection something was said that does not get out. None if it is not part of one.
+#[inline(always)]
+fn note(ctx: &SkBuffContext) -> Option<()> {
+    const TCP: u8 = 6;
+    const FIN: u8 = 1;
+    const SYN: u8 = 2;
+    let first: u8 = ctx.load(0).ok()?;
+    let mut who = [0; 10];
+    let (protocol, ports_at) = if first >> 4 == 4 {
+        [who[0], who[4]] = ctx.load(12).ok()?;
+        who[9] = 4;
+        (ctx.load::<u8>(9).ok()?, usize::from(first & 15) * 4)
+    } else {
+        [who[0], who[1], who[2], who[3], who[4], who[5], who[6], who[7]] = ctx.load(8).ok()?;
+        who[9] = 6;
+        (ctx.load::<u8>(6).ok()?, 40)
+    };
+    if protocol != TCP {
+        return None;
+    }
+    let [ports, begins, heard]: [u32; 3] = ctx.load(ports_at).ok()?;
+    let [words, flags]: [u8; 2] = ctx.load(ports_at + 12).ok()?;
+    // Whoever only just knocks does so again, and would take an end for a refusal.
+    if flags & SYN != 0 {
+        return None;
+    }
+    who[8] = ports;
+    let headers = ports_at as u32 + u32::from(words >> 4) * 4;
+    let begins = u32::from_be(begins);
+    let ends = begins.wrapping_add(ctx.len().wrapping_sub(headers)).wrapping_add(u32::from(flags & FIN));
+    if let Some(kept) = UNSAID.get_ptr_mut(&who) {
+        // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
+        let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;
+        // SAFETY: the map gave the place. If two processors write at once, one of them counts, and it is said again soon.
+        unsafe {
+            let [first, last, _] = core::ptr::read_volatile(kept);
+            let first = if earlier(begins, first) { begins } else { first };
+            let last = if earlier(last, ends) { ends } else { last };
+            core::ptr::write_volatile(kept, [first, last, u32::from_be(heard)]);
+        }
+        return Some(());
+    }
+    UNSAID.insert(&who, &[begins, ends, u32::from_be(heard)], 0).ok()
 }
 
 /// Whether a packet has nothing to do with what the server did for others. None when it is too short to tell.

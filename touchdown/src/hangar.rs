@@ -21,8 +21,8 @@ use touchdown_fitter::facts::Facts;
 use touchdown_fitter::said::Listener;
 use touchdown_wire::tunnel::End;
 use virtax::{
-    Block, Bytes, Client, Conflict, DiskId, Egress, Ended, Exec, MachineId, Net, NetworkId, Size, Typed, WhenItEnds,
-    Written,
+    Block, Bytes, Client, Conflict, DiskId, Egress, Ended, Exec, Exhausted, MachineId, Net, NetworkId, Size, Typed,
+    WhenItEnds, Written,
 };
 
 use crate::site::{self, LANDING, NET, PART_OF};
@@ -36,6 +36,9 @@ const ROOT: &str = "root";
 pub const PATIENCE: Duration = Duration::from_secs(300);
 /// How long a disk may be held by the machine that had it before.
 const LETS_GO: Duration = Duration::from_secs(60);
+/// How long the memory of a machine that was removed may still count as taken, such as that of the rehearsal right before a
+/// landing. Everybody is served while this is waited for.
+const HAS_ROOM: Duration = Duration::from_secs(20);
 /// What a copy writes when it will not start any more, so that nobody waits for it.
 const STUCK: [&str; 5] = [
     "Kernel panic - not syncing",
@@ -210,7 +213,8 @@ impl Hangar {
         Ok(())
     }
 
-    /// Asks again while the machine that had a disk has not let go of it, which is a moment after it was unplugged.
+    /// Asks again while the machine that had a disk has not let go of it, which is a moment after it was unplugged, or while
+    /// there is no room for one more.
     async fn let_go<T, F: IntoFuture<Output = Result<T, virtax::Error>>>(
         &self,
         ask: impl Fn() -> F,
@@ -220,6 +224,9 @@ impl Hangar {
             match ask().await {
                 Err(virtax::Error::Conflict(Conflict::DiskNotLetGo { .. })) if asked.elapsed() < LETS_GO => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(virtax::Error::Exhausted(Exhausted::NoRoom { .. })) if asked.elapsed() < HAS_ROOM => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                 }
                 answer => return answer,
             }

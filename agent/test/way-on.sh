@@ -22,12 +22,12 @@ table ip nat {
 }
 T
 cat > "$W/serve.py" <<'P' # NAME ADDRESS PORT: says who it is and who asks, sends 20 MB, or takes as much as it is given
-import hashlib, http.server, sys
+import hashlib, http.server, sys, time
 name, address, port = sys.argv[1:]; blob = bytes(range(256)) * 80000
 class Serve(http.server.BaseHTTPRequestHandler):
     def answer(self, body):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-    def do_GET(self): self.answer(blob if self.path == "/blob" else f"{name} {self.client_address[0]}".encode())
+    def do_GET(self): self.path == "/late" and time.sleep(3); self.answer(blob if self.path == "/blob" else f"{name} {self.client_address[0]}".encode())
     def do_POST(self): self.answer(hashlib.sha256(self.rfile.read(int(self.headers["Content-Length"]))).hexdigest().encode())
     def log_message(self, *_): pass
 http.server.ThreadingHTTPServer.request_queue_size = 100; http.server.ThreadingHTTPServer((address, int(port)), Serve).serve_forever()
@@ -74,6 +74,8 @@ echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"; echo now >&4
 echo thaw >&3; event thawed 10 > /dev/null || fail "thaw"; soon is old || fail "called off, and people are not served"; [ -z "$(remains)" ] || fail "called off, and something is left: $(remains)"
 ok "called off: the old server serves as before, and nothing is left of the way on"
 
+# The program answers this one while the server is held, and closes it. So nobody has that connection any more when it is to be ended.
+(on visitor curl -s -m 60 -o /dev/null -w '%{time_total}' "http://$OLD/late" > "$W/late"; echo " $?" >> "$W/late") & LATE=$!
 on visitor python3 "$W/wait.py" $OLD 80 > "$O/wait.txt" & soon grep -q held "$O/wait.txt" || fail "a connection that waits"
 # This one knocks after 0, 1, 3 and 7 s by itself. The way opens after 3.5 s, and then nobody should have to wait for the next time.
 echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; (visit 80 30; date +%s.%N > "$W/served") > "$W/during" & DURING=$!; sleep 3.5
@@ -83,6 +85,7 @@ is new || fail "people do not get to the new server, or it does not see who they
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
 SOON=$(echo "$(cat "$W/served") - $OPENS" | bc); [ "$(echo "$SOON < 1.5" | bc)" = 1 ] && ok "they are served $(printf %.2f "$SOON") s after the way is opened, as the old server kept their first packet and knocks for them" || fail "who came during the pause waits $SOON s more"
 soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "connections from before were ended ($(of "$E" ended)), so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
+wait $LATE; read -r TOOK HOW < "$W/late"; [ "$HOW" = 56 ] && [ "$(echo "$TOOK < 15" | bc)" = 1 ] && ok "neither does the one whom a program answered while nothing got out: that connection was reset after $TOOK s" || fail "a visitor who was answered while nothing got out: curl ended with $HOW after $TOOK s"
 is box 81 || fail "a container is not reached: $(visit 81)"; for port in 80 81; do [ "$(blob $port)" = "$SUM" ] || fail "20 MB from port $port"; [ "$(give $port)" = "$SUM" ] || fail "20 MB to port $port"; done; ok "a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways"
 on new python3 -c "
 import socket
