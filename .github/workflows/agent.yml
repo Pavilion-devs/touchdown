@@ -1,0 +1,39 @@
+name: agent
+on:
+  push:
+    paths: ["agent/**", ".github/workflows/agent.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Builds the tracker and has the kernel's verifier judge it, on each kernel we promise to work with.
+  tracker:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      LINKER: https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+      LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Tools
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src --no-self-update
+          curl -fsSL --retry 3 -o /tmp/linker.tar.zst "$LINKER"; echo "$LINKER_SHA256  /tmp/linker.tar.zst" | sha256sum -c -
+          mkdir -p /tmp/linker; tar --zstd -xf /tmp/linker.tar.zst -C /tmp/linker; sudo install -m 755 /tmp/linker/bpf-linker /usr/local/bin/
+          which bpftool || sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" > /dev/null
+      - name: Build
+        working-directory: agent/ebpf
+        run: cargo +nightly build --release 2>&1 | tail -40; test -f target/bpfel-unknown-none/release/touchdown-agent-ebpf
+      - name: Load
+        run: |
+          uname -r; for t in issue complete; do sudo cat /sys/kernel/tracing/events/block/block_rq_$t/format | grep -E 'dev|sector|error|bytes|rwbs|prio' | grep field; done
+          sudo bpftool prog loadall agent/ebpf/target/bpfel-unknown-none/release/touchdown-agent-ebpf /sys/fs/bpf/td type tracepoint
+          sudo bpftool prog show | grep -A3 tracepoint; sudo bpftool map show | tail -12
