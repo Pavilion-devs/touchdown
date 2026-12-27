@@ -24,6 +24,8 @@ A real move of a Debian 12 server with PostgreSQL, while eight clients ordered f
 263.40   who still comes to the old address is passed on to the new server
 ```
 
+The clients of this move went 5.0 s without an order, and all 88,757 orders that the old server had confirmed were on the new one.
+
 ## Try it
 
 You need a Virtax cluster and its key, and a way to the old server over SSH as root, or as somebody who may use `sudo` without a password. Swap has to be off there (`swapoff -a`), as nothing can hold it back. `check` says whether a server can be moved, and why not.
@@ -61,7 +63,7 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 
 **Starting takes long.** So the slow parts happen before: the new machine already runs when the old server is held. Its kernel is up, its devices are found, their drivers are there, and the start-up image stands at the line where it mounts the server's disk. This is made from two things that Virtax does well: copying a disk in an instant, and plugging a disk into a running machine.
 
-**A new machine's memory is slow at the first touch.** Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. That alone cut the pause there from [19.3 s](results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt).
+**A new machine's memory is slow at the first touch.** Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. Handing none back took the pause there from [19.3 s](results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt), with one landing each.
 
 **People who come during the pause would wait far longer than the pause.** Their system knocks again after 1, 3, 7 and then 15 seconds. The old server's kernel keeps the first packet of each of them, and sends it on the moment that the new server opens.
 
@@ -81,17 +83,17 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
 
-How long nobody was served, with a database that takes orders all the time. Each number is one landing:
+The longest that the clients went without an order, with a database that takes orders all the time. Each number is one landing. Touchdown's own count, as in the recording above, is a little shorter, because it cannot see the way to the clients:
 
 <!-- pauses -->
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
-| Debian 12 | 2.7, 2.8 s |  |
-| Ubuntu 22.04 |  | 5.3 s |
-| Ubuntu 24.04 | 4.3 s | 6.0 s |
-| Debian 12, the shop in containers |  | 7.3 s |
-| The company's server |  | 8.8 s |
-| 40 GiB, of which 10 MiB are written each second |  | 4.5 s |
+| Debian 12 | 2.8, 3.0 s |  |
+| Ubuntu 22.04 |  | 5.5 s |
+| Ubuntu 24.04 | 4.7 s | 6.3 s |
+| Debian 12, the shop in containers |  | 7.7 s |
+| The company's server |  | 9.1 s |
+| 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
 <!-- end -->
 
 **One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2123-boxd-company-debian-12/results.txt).
