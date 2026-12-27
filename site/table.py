@@ -1,5 +1,5 @@
-"""Prints both tables of the README out of tests.json, which collect.py made. So no number in them was typed by anybody.
-table.py [SINCE]   The table of pauses has only the landings since then, by this version, such as 2026-12-27T21:32."""
+"""Puts both tables into the README, out of tests.json, which collect.py made. So no number in them was typed by anybody.
+table.py SINCE   The table of pauses has only the landings since then, which are those of this version, such as 2026-12-27T21:32."""
 import json
 import pathlib
 import re
@@ -31,16 +31,24 @@ rows = [
     ("The copy is compared with the disk byte by byte, while programs had written to it as fast as they could", f"{len(same)} times", f"{sum(same)} the same, {len(same) - sum(same)} not compared because of a mistake in our first test"),
     ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database"),
 ]
-print("| What | How often | How it ended |\n| - | - | - |")
-for row in rows:
-    print("| " + " | ".join(row) + " |")
+measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " | ".join(row) + " |" for row in rows)]
 
 KINDS = [("Debian 12", r"^(rehearse|words-debian-12|old-address-debian-12$|kills)"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
          ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big")]
-print("\n| | At GitHub | At boxd, in a machine inside a machine inside a machine |\n| - | - | - |")
+pauses = ["| | At GitHub | At boxd, in a machine inside a machine inside a machine |", "| - | - | - |"]
 for name, which in KINDS:
     found = {True: set(), False: set()}
     for test in tests:
-        if re.search(which, test["name"]) and test["at"] >= (sys.argv[1:] or [""])[0]:
+        # A short pause counts for nothing if something else went wrong.
+        if re.search(which, test["name"]) and test["at"] >= sys.argv[1] and all(check["ok"] for check in test["checks"]):
             found["run" in test].update(test.get("pauses", []))
-    print(f"| {name} | " + " | ".join(", ".join(f"{pause:g}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in (True, False)) + " |")
+    if found[True] | found[False]:
+        pauses.append(f"| {name} | " + " | ".join(", ".join(f"{pause:.1f}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in (True, False)) + " |")
+
+readme = pathlib.Path(__file__).parent.parent / "README.md"
+text = readme.read_text()
+for name, table in ("measured", measured), ("pauses", pauses):
+    text, put = re.subn(rf"(<!-- {name} -->\n).*?(<!-- end -->)", lambda at: at[1] + "\n".join(table) + "\n" + at[2], text, flags=re.S)
+    assert put == 1, f"the README has {put} places for the table {name}"
+    print("\n".join(table) + "\n")
+readme.write_text(text)

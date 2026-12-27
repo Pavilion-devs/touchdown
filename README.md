@@ -1,8 +1,126 @@
 # Touchdown
 
-Moves a live Linux server into [Virtax](https://virtax.dev) while it keeps working.
+**Moves a live Linux server into [Virtax](https://virtax.dev) while people keep using it, and its old address keeps working.**
 
-Being built for the Virtax holiday hackathon, 27 December 2026 to 2 January 2027. Nothing here is ready to use yet.
+The whole server comes along: its disk, its services, its containers, its users and its settings. Nothing has to be installed on it, and it does not restart. Before anything counts, Touchdown lands a throwaway copy and says what the copy lacks. When it lands for real, people wait for a few seconds. If anything is wrong at that moment, the old server goes on.
 
-- `prototype/copy`: copies a disk exactly while a program keeps writing to it, using eBPF to track changed blocks
-- `prototype/boot`: starts a BIOS-only server's disk under UEFI, from a separate boot disk
+<!-- RUN: one passing run on GitHub. SITE: usetouchdown.xyz, once it is online. -->
+
+A real move of a Debian 12 server with PostgreSQL, while eight clients ordered from it without a pause. The seconds since the start are in front, and lines are left out; [the whole recording](results/20261227T2035-boxd-words-debian-12/words.txt) has them all.
+
+```text
+  1.96 $ touchdown approach old-server --name shop --open 80
+ 17.00   the receiver runs on Virtax, at 203.0.113.1:31640. The new server will be at 203.0.113.1:31689 for port 80
+ 52.50   first round done: 1.5 GiB in 34 s
+ 52.54 > rehearse
+150.39     ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+150.40   rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+150.47 > fix systemctl enable reports.service
+150.48 > rehearse
+213.00   rehearsal passed: 4.4 s after it got its disk the copy had all that the old server has
+213.11 > land
+259.23   the old server is held, and nobody is served from now on
+263.31   landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 4.1 s
+263.40   who still comes to the old address is passed on to the new server
+```
+
+## Try it
+
+You need a Virtax cluster and its key, and a way to the old server over SSH as root, or as somebody who may use `sudo` without a password. Swap has to be off there (`swapoff -a`), as nothing can hold it back. `check` says whether a server can be moved, and why not.
+
+```bash
+curl -fsSL https://github.com/Pavilion-devs/touchdown/releases/latest/download/touchdown.tar.gz | tar xz && cd touchdown
+export VIRTAX_API=… VIRTAX_API_KEY=…
+./touchdown check root@old.example.com                                   # changes nothing
+./touchdown approach root@old.example.com --name shop --open 80 --open 443
+```
+
+`approach` copies the server and keeps the copy up to date for as long as it runs. It takes orders meanwhile: `rehearse` as often as you like, `fix` what the rehearsal finds, and then `land`. `around` calls a landing off.
+
+To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and the target `x86_64-unknown-linux-musl`. The [workflow](.github/workflows/release.yml) shows every step.
+
+## What happens
+
+1. **Copy.** A small program goes to the old server over SSH and runs from memory. It sends the whole disk to Virtax, and then again and again only what has changed meanwhile. eBPF programs in the kernel tell it which blocks were written.
+2. **Rehearse.** The old server's writes are held for about 0.1 s, so that the copy is whole. Virtax copies that disk in an instant, and the copy starts on a network with no way out. Touchdown compares it with the old server: services, ports, mounts, programs that somebody once started by hand. What is missing is said in one line each, and the copy is thrown away.
+3. **Land.** The new machine starts early and waits, without a disk. Then the old server is fenced and held, the last blocks go over, both sides compare hashes, and the disk is plugged into the waiting machine. When everything that ran on the old server runs on the new one, the old one is closed for good.
+4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you.
+5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second. When something hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise.
+
+## Why it is hard, and what we do about it
+
+**A disk that is written to all the time cannot just be copied.** Its blocks come from different moments. Every copy that starts, also in a rehearsal, begins from one moment at which writes were held and all blocks were there. Before it starts, both sides compare hashes of every 64 KiB.
+
+**The kernel may skip a program that watches it.** It does so when an interrupt comes in the middle of one: 506 times in one of our test runs. One missed write is a broken database. So each program is attached three times, a disk that hides its writes is refused at the start, and the agent keeps reading the whole disk again to look for a write that nobody told it of.
+
+**Two live copies are worse than none.** One entry in the old server's kernel decides, and it takes only the first answer: *committed* or *called off*. The old server lets nobody in from before the last block is sent until the answer is there. An order that arrives late does nothing. The new machine is marked as the server on Virtax before anything can reach it, so whoever cleans up after a crash knows which of the two may have served. After a loss of power in the middle, the old server comes back closed and says that it does not know how it ended.
+
+**A held server must never stay held.** A watchdog lets it go when the agent dies, even by `kill -9`. It is locked in memory and touches no file, as one write to a held disk would stop it for good.
+
+**A copied server does not start by itself on another platform.** Another way to boot, other disks, another network card, another address. The fitter changes that on the copy, never on the old server. One small boot disk for all servers hands over to the server's own boot menu, so its own kernel updates go on working.
+
+**Starting takes long.** So the slow parts happen before: the new machine already runs when the old server is held. Its kernel is up, its devices are found, their drivers are there, and the start-up image stands at the line where it mounts the server's disk. This is made from two things that Virtax does well: copying a disk in an instant, and plugging a disk into a running machine.
+
+**A new machine's memory is slow at the first touch.** Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. That alone cut the pause there from [19.3 s](results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt).
+
+**People who come during the pause would wait far longer than the pause.** Their system knocks again after 1, 3, 7 and then 15 seconds. The old server's kernel keeps the first packet of each of them, and sends it on the moment that the new server opens.
+
+**People in the middle of a request would wait for an answer that never comes.** The old server may well answer while it is held, but nobody may hear it, as that order could be missing on the new server. So each of them has to be told that the connection is over, and asks again. The kernel can do that, but Linux 5.15 leaves out those that their program has closed already, and says it did them all. We found eight visitors who waited for 30 seconds. So the fence notes how far each connection had come, and Touchdown ends every one of them itself.
+
+## What we measured
+
+Every number comes from a run that you can look up: on [GitHub](https://github.com/Pavilion-devs/touchdown/actions), or in [`results`](results) for those on our own machines. Runs that failed are there too.
+
+<!-- measured -->
+| What | How often | How it ended |
+| - | - | - |
+| A server lands on real Virtax while eight clients order without a pause | 58 landings | 1,231,945 confirmed orders, none lost, no number given twice |
+| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1000 kills | Each time exactly one server had the say, with every confirmed order. After a loss of power that is told by a person |
+| The same with a whole landing on real Virtax, and the new machine too | 6 kills | The same |
+| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
+| A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
+<!-- end -->
+
+How long nobody was served, with a database that takes orders all the time. Each number is one landing:
+
+<!-- pauses -->
+| | At GitHub | At boxd, in a machine inside a machine inside a machine |
+| - | - | - |
+| Debian 12 | 2.7, 2.8 s |  |
+| Ubuntu 22.04 |  | 5.3 s |
+| Ubuntu 24.04 | 4.3 s | 6.0 s |
+| Debian 12, the shop in containers |  | 7.3 s |
+| The company's server |  | 8.8 s |
+| 40 GiB, of which 10 MiB are written each second |  | 4.5 s |
+<!-- end -->
+
+**One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2123-boxd-company-debian-12/results.txt).
+
+## What it cannot do
+
+- **Memory does not come along.** Programs start again on the new server, as after a loss of power, and open connections end. A database that writes a lot needs longer for that. `before` can run a checkpoint right before the landing.
+- **Debian 12, Ubuntu 22.04 and 24.04 on x86-64, with ext4 on one disk.** XFS, LVM, RAID and encrypted disks are refused at the start, with the reason.
+- **The old server has to stay on** for as long as people come to its address. They are led on by IPv4 only.
+- **Swap has to be off** while it is copied.
+- **Traffic that the old server only forwards for others**, such as virtual machines on it, does not go through the fence.
+
+## What is new, and what is not
+
+Copying a disk while it changes and sending only the changes is old: DRBD does it, and so do the migration services of the big clouds. Fencing the old side first is an old rule, too. We have not found another tool that does these together:
+
+- rehearsing the whole landing on a copy, as often as you like, and comparing what runs
+- needing nothing on the old server: no agent to install, no module, no restart, no LVM
+- one decision in the old server's kernel that closes it, and from then on leads people to the new one
+
+## The parts
+
+| Folder | What it is |
+| - | - |
+| `touchdown` | What you run. It drives Virtax through its Rust SDK, and the old server over SSH |
+| `agent` | Runs on the old server, from memory: watches writes, sends blocks, holds, fences. The kernel programs are in `agent/ebpf` |
+| `receiver` | Runs in a Virtax machine and writes the disk |
+| `fitter` | Makes a copy fit for Virtax, waits for its disk, and says what runs on it |
+| `wire` | How they talk: Noise encryption, hashes, and the tunnel |
+| `gate` | The first test of all: whether a disk that was written block by block starts on Virtax |
+| `*/test` | The tests, as scripts that also run on your own machine |
+| `site` | The page with replays, docs, all tests and the drawings |
