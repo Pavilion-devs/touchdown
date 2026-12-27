@@ -36,16 +36,19 @@ flows && [ "$(old 'grep -c touchdown /etc/fstab /etc/netplan/* /etc/network/inte
 say "== the landing"
 KEYS=$(old 'cat /etc/ssh/ssh_host_ed25519_key.pub'); n=$(served); echo land >&3; E=$(event landed 200) || fail "the landing"; steps "$E"
 wait $T || fail "touchdown did not end well"; flows 200 || fail "nobody is served by the new server"; ok "the clients are served again, $(($(served) - n)) orders since the word to land"
-[ "$(new 'cat /etc/ssh/ssh_host_ed25519_key.pub')" = "$KEYS" ] && [ "$(sudo ip netns exec world curl -s -m 5 "http://$(at 8080)/")" = "the shop is open" ] && [ "$(new cat /etc/motd)" = rehearsed ] && ok "it has the old one's keys, the fix, and the shop that knows the old address only" || fail "the new server is another one"
-new 'curl -s -m 10 -o /dev/null https://deb.debian.org' && ok "it reaches others" || fail "it cannot reach others"
+[ "$(new 'cat /etc/ssh/ssh_host_ed25519_key.pub')" = "$KEYS" ] && [ "$(sudo ip netns exec world curl -s -m 5 "http://$(at 8080)/")" = "the shop is open" ] && [ "$(new cat /etc/motd)" = rehearsed ] && ok "it has the old one's keys, the fix, and the shop that knows the old address only" || bad "the new server is another one"
+# Someone else on the outside. The real internet is not on the card that this cluster has for that.
+sudo ip netns exec world python3 -m http.server 9100 --bind 203.0.113.2 --directory /usr/share/misc > /dev/null 2>&1 & sleep 1
+new 'curl -s -m 5 -o /dev/null http://203.0.113.2:9100/' && ok "it reaches others, which the copies could not" || bad "it cannot reach others: $(new 'ip -4 route; curl -sS -m 5 -o /dev/null http://203.0.113.2:9100/' 2>&1)"
 judge
 M=$(of "$E" machine); [ "$(left shop)" = 0 ] && [ "$(vx machine list --label touchdown-server=shop --json | jq -r '.. | .id? // empty')" = "$M" ] && [ "$(vx machine list --json | jq '[.. | .id? // empty] | length')" = 1 ] \
-  && ok "on Virtax there is the new server, and nothing else of the move" || fail "$(left shop) things are left: $(vx machine list; vx disk list; vx network list)"
-sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && fail "the old server still serves"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2:8080/ && fail "the old shop still serves"
-[ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one is silent to all, and lets us in" || fail "the old server"
+  && ok "on Virtax there is the new server, and nothing else of the move" || bad "$(left shop) things are left: $(vx machine list; vx disk list; vx network list)"
+sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server still serves"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2:8080/ && bad "the old shop still serves"
+[ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one is silent to all, and lets us in" || bad "the old server"
+new 'systemd-analyze; systemd-analyze critical-chain orders.service; systemd-analyze blame | head -20; journalctl -b -o short-monotonic -u touchdown-report -u orders -u postgresql@* -u ssh -u networking --no-pager' > "$O/start.txt" 2>&1 # where the time goes
 old 'systemctl reboot' 2>/dev/null & new 'systemctl reboot' 2>/dev/null; sleep 8; t=$(now); for _ in $(seq 120); do new true 2>/dev/null && break; sleep .5; done
-[[ $(new cat /proc/cmdline) != *rdinit* ]] && flows 200 && ok "started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: $(new 'ls /etc/touchdown | tr "\n" " "')" || fail "after a restart: $(new 'cat /proc/cmdline; systemctl --failed' 2>&1)"
-for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || fail "the old server did not come back"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && fail "the old server serves again after a restart"
-[ "$(old 'systemctl is-active touchdown-fence orders' | tr '\n' ' ')" = "active active " ] && ok "started again, the old one runs all it did, and is still silent to all" || fail "the old server after a restart: $(old 'systemctl status touchdown-fence' 2>&1)"
+[[ $(new cat /proc/cmdline) != *rdinit* ]] && flows 200 && ok "started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: $(new 'ls /etc/touchdown | tr "\n" " "')" || bad "after a restart: $(new 'cat /proc/cmdline; systemctl --failed' 2>&1)"
+for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || bad "the old server did not come back"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server serves again after a restart"
+[ "$(old 'systemctl is-active touchdown-fence orders' | tr '\n' ' ')" = "active active " ] && ok "started again, the old one runs all it did, and is still silent to all" || bad "the old server after a restart: $(old 'systemctl status touchdown-fence' 2>&1)"
 judge
-say "PASSED"
+end

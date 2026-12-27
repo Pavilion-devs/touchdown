@@ -44,4 +44,4 @@ S=$(tm settle root@203.0.113.2 --name store --take-back) && [ "$(of "$S" server)
 say "== told to stop in the middle of a rehearsal"
 LINE=; approach third; echo rehearse >&3; event rehearsing 120 > /dev/null || fail "the rehearsal"; sleep 12; t=$(now); echo stop >&3; wait $T || fail "touchdown did not end well"
 [ "$(left third)" = 0 ] && ok "all is gone from Virtax $(since "$t") s later" || fail "$(left third) things are left: $(vx machine list; vx disk list; vx network list)"; unharmed "stopped"
-say "PASSED"
+end

@@ -5,6 +5,8 @@ set -uo pipefail
 BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -8 "$O/events.txt" "$O/touchdown.err" "$O/orders.err" 2>/dev/null | cut -c1-300; vx machine list; vx disk list; vx port list; exit 1; }
+BAD=; bad(){ say "FAILED: $*"; BAD=1; } # as fail, but what comes next can still be tried
+end(){ [ -z "$BAD" ] || fail "not all of it went well"; say "PASSED"; }
 trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"; sweep' EXIT
 sweep(){ for m in $(vx machine list --json | jq -r ".. | .id? // empty"); do vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; done > /dev/null 2>&1; } # a server that landed stays, and the next test wants its name
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
@@ -48,7 +50,7 @@ approach(){ # name, more words: starts a move, with its orders on file 3, and wa
 traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
 judge(){ # what the clients were told, held against what the new server has
   new "cd /; su postgres -c \"psql -qAtc 'select id from orders'\"" > "$O/there.txt" || fail "asking the new server for its orders"
-  python3 "$(dirname "$0")/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || fail "$(cat "$O/judged.txt")"; }
+  python3 "$(dirname "$0")/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || bad "$(cat "$O/judged.txt")"; }
 steps(){ # tells of a landing
   say "      nobody was served for $(jq -r '.pause_ms/100|round/10' <<< "$1") s: $(jq -r '.steps|to_entries|map("\(.key|rtrimstr("_ms")|gsub("_";" ")) \(.value/10|round/100)")|join(", ")' <<< "$1") s"; }
 left(){ for what in machine port network disk; do vx $what list --label "touchdown=$1" --json | jq '.. | .id? // empty'; done | wc -l; }
