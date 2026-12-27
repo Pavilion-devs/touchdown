@@ -56,6 +56,8 @@ struct World {
     slow_freezes: u32,
     /// Messages until the watchdog lets go of a server that is held, if it does.
     patience: Option<u32>,
+    /// Memory that the server can do without.
+    spare: u64,
     /// Something happens one in `calm` times, and then up to `busy` things.
     calm: u64,
     busy: u64,
@@ -91,6 +93,7 @@ impl World {
             leaky: false,
             slow_freezes: 0,
             patience: None,
+            spare: u64::MAX,
             calm: 6,
             busy: 3,
             breaks_seen: 0,
@@ -272,6 +275,9 @@ impl Freezer for FakeFreezer {
     fn settle(&mut self) -> Result<()> {
         Ok(())
     }
+    fn spare_memory(&self) -> Result<u64> {
+        Ok(self.0.borrow().spare)
+    }
     fn freeze(&mut self, _: Duration) -> Result<()> {
         let mut world = self.0.borrow_mut();
         assert!(!world.frozen);
@@ -451,7 +457,7 @@ fn a_server_without_memory_to_spare_gets_its_cut_too() {
     for seed in 0..50 {
         let world = World::new(seed);
         let mut copier = copier(&world);
-        copier.rules.most_memory = 0;
+        world.borrow_mut().spare = 0;
         copier.rules.tries = 3;
         copier.round(&mut |_, _| Ok(())).unwrap();
         world.borrow_mut().calm = 1;

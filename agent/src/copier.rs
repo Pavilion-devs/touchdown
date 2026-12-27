@@ -72,6 +72,8 @@ pub trait Dial {
 pub trait Freezer {
     /// Has the server write out what waits in its memory, so that there is little left to do in a freeze.
     fn settle(&mut self) -> Result<()>;
+    /// How many bytes of memory the server can do without right now.
+    fn spare_memory(&self) -> Result<u64>;
     /// Holds all writes, for `longest` at the most: past that they go on, whatever becomes of the agent.
     fn freeze(&mut self, longest: Duration) -> Result<()>;
     /// Whether writes have been held since the freeze, and still are.
@@ -84,7 +86,7 @@ pub trait Freezer {
 pub struct Rules {
     /// Sync after this many bytes, so that a broken link costs no more than that.
     pub sync_every: u64,
-    /// A round that sent no more than this is small enough to freeze after.
+    /// A round with no more than this to look at is small enough to freeze after.
     pub small: u64,
     /// Freeze after this many rounds even if they do not get small.
     pub most_rounds: u32,
@@ -220,35 +222,20 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     pub fn cut(&mut self, freezer: &mut dyn Freezer, hold: bool) -> Result<Cut> {
         let mut why = String::new();
         for tries in 1..=self.rules.tries {
-            let mut last = u64::MAX;
-            for _ in 0..self.rules.most_rounds {
-                freezer.settle()?;
-                let sent = self.round(&mut |_, _| Ok(()))?.sent;
-                // More rounds do not help when each takes as long as the one before.
-                if sent <= self.rules.small || sent > last / 4 * 3 {
-                    break;
-                }
-                last = sent;
-            }
-            // The receiver reads back what it has so far, so that it has little left to do while the server is held.
-            // Not if the link broke at the end of the last round: some of what was sent is then still to be sent again.
-            if self.doubtful.is_empty() && self.finish_cut()?.is_none() {
+            let Some(()) = self.catch_up(freezer)? else {
                 why = "the link broke".into();
                 continue;
-            }
-            freezer.settle()?;
-            self.round(&mut |_, _| Ok(()))?;
-            // A round leaves nothing to do unless the link broke at its end, and then it may be a lot.
-            if !self.dirty.is_empty() {
-                why = "the link broke".into();
-                continue;
-            }
-            freezer.settle()?;
+            };
+            // Set aside before the freeze, as the server may have to give up some of its own for it.
+            let most_left = self.rules.most_left << (tries - 1).min(16);
+            let most_left = most_left.min(self.rules.most_memory).min(freezer.spare_memory()?);
+            let last_try = tries == self.rules.tries;
+            let room = Vec::with_capacity(if hold || last_try { 0 } else { most_left as usize });
             let began = Instant::now();
             freezer.freeze(self.rules.longest_freeze)?;
             let tried = if hold {
                 self.cut_and_hold(freezer, began)
-            } else if tries == self.rules.tries {
+            } else if last_try {
                 // The last try takes no memory, and holds the server for as long as it takes to send what is left.
                 self.cut_and_hold(freezer, began).and_then(|held| match held {
                     Ok((left, _, hash)) if freezer.thaw()? => Ok(Ok((left, Some(began.elapsed()), hash))),
@@ -256,8 +243,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                     Err(reason) => Ok(Err(reason)),
                 })
             } else {
-                let most_left = self.rules.most_left << (tries - 1).min(16);
-                self.cut_and_go_on(freezer, began, most_left.min(self.rules.most_memory))
+                self.cut_and_go_on(freezer, began, room)
             };
             match tried {
                 Ok(Ok((left, frozen, hash))) => {
@@ -283,24 +269,57 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         )
     }
 
+    /// Gets the copy as close to the disk as it will get while the server writes. Answers nothing if the link broke.
+    fn catch_up(&mut self, freezer: &mut dyn Freezer) -> Result<Option<()>> {
+        let mut last = u64::MAX;
+        // The first time, the receiver may have the whole disk to read back, which takes long. So that comes before the
+        // rounds that count.
+        for round in 0..=self.rules.most_rounds {
+            freezer.settle()?;
+            let written = self.round(&mut |_, _| Ok(()))?.marked * CHUNK as u64;
+            // The receiver reads back what it has so far, so that it has little left to do while the server is held.
+            // Not if the link broke at the end of the round: some of what was sent is then still to be sent again.
+            if !self.doubtful.is_empty() || self.finish_cut()?.is_none() {
+                return Ok(None);
+            }
+            // More rounds do not help when each has as much to do as the one before.
+            if round > 0 && (written <= self.rules.small || written > last / 4 * 3) {
+                break;
+            }
+            if round > 0 {
+                last = written;
+            }
+        }
+        freezer.settle()?;
+        self.round(&mut |_, _| Ok(()))?;
+        // A round leaves nothing to do unless the link broke at its end, and then it may be a lot.
+        if !self.dirty.is_empty() {
+            return Ok(None);
+        }
+        freezer.settle()?;
+        Ok(Some(()))
+    }
+
     /// The outer error is final, and the inner one a reason to try again. Without a time, writes are still held.
     #[allow(clippy::type_complexity)]
     fn cut_and_go_on(
         &mut self,
         freezer: &mut dyn Freezer,
         began: Instant,
-        most_left: u64,
+        mut room: Vec<u8>,
     ) -> Result<Result<(u64, Option<Duration>, Hash), String>> {
         self.marks.take(&mut self.dirty)?;
         let left = self.dirty.count();
-        if left * CHUNK as u64 > most_left {
+        if left * CHUNK as u64 > room.capacity() as u64 {
             return Ok(Err(format!("{left} chunks were left to read")));
         }
         let mut last = self.dirty.take();
         let all = last.clone();
         let mut held = Vec::new();
         while let Some((first, count)) = last.take_run(0, MOST_RUN) {
-            held.push((first, self.disk.read(first, count)?.to_vec()));
+            let from = room.len();
+            room.extend_from_slice(self.disk.read(first, count)?);
+            held.push((first, from..room.len()));
         }
         self.marks.take(&mut self.dirty)?;
         let written = self.dirty.count();
@@ -314,8 +333,8 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                 "the freeze ran out of time".into()
             }));
         }
-        for (first, bytes) in &held {
-            if let Err(error) = self.send(*first, bytes) {
+        for (first, bytes) in held {
+            if let Err(error) = self.send(first, &room[bytes]) {
                 self.dirty.add_all(&all);
                 self.redial(error)?;
                 return Ok(Err("the link broke".into()));

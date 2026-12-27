@@ -114,6 +114,10 @@ impl copier::Freezer for Filesystems {
         Ok(())
     }
 
+    fn spare_memory(&self) -> Result<u64> {
+        Ok(server::free_memory()? / 4)
+    }
+
     fn freeze(&mut self, longest: Duration) -> Result<()> {
         self.server.is_as_it_was()?;
         self.tell(ARM, longest)?;

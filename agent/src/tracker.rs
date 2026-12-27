@@ -61,6 +61,9 @@ impl Tracker {
     pub fn start(server: &Server) -> Result<Self> {
         let chunks = wire::chunks(server.size);
         let device = server::kernel_number(server.number);
+        // There, tasks take turns inside a tracepoint, and three programs for each may not be enough.
+        let real_time = std::fs::read_to_string("/sys/kernel/realtime").is_ok_and(|is| is.trim() == "1");
+        ensure!(!real_time, "this is a real-time kernel, which is not supported yet");
         let btf = Btf::of_this_kernel()?;
         btf.expect_event("block_rq_issue", 1, "request")?;
         btf.expect_event("block_rq_complete", 3, "request")?;

@@ -14,7 +14,7 @@ use touchdown_wire::MOST_DATA;
 use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
-use crate::server::{self, Device, Server};
+use crate::server::{Device, Server};
 use crate::tracker::Tracker;
 
 const USAGE: &str = "usage:
@@ -134,10 +134,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         size: server.size,
         patience: Duration::from_secs(120),
     };
-    let rules = Rules {
-        most_memory: (server::free_memory()? / 4).min(1 << 30),
-        ..Rules::default()
-    };
+    let rules = Rules::default();
     let mut copier = Copier::new(Device::open(&server)?, tracker, receiver, rules)?;
     say(json!({"event": "linked"}));
 

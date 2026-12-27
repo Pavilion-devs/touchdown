@@ -187,6 +187,9 @@ mod tests {
         fn settle(&mut self) -> Result<()> {
             Ok(())
         }
+        fn spare_memory(&self) -> Result<u64> {
+            Ok(u64::MAX)
+        }
         fn freeze(&mut self, _: Duration) -> Result<()> {
             Ok(())
         }
