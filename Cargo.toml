@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["wire", "agent", "receiver"]
+members = ["wire", "agent", "receiver", "touchdown"]
 exclude = ["agent/ebpf"]
 
 [workspace.package]

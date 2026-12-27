@@ -1,0 +1,59 @@
+name: into virtax
+on:
+  push:
+    paths: ["touchdown/**", "receiver/**", "wire/**", "gate/install.sh", ".github/workflows/virtax.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: virtax-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST: "1.100"
+  TARGET: x86_64-unknown-linux-musl
+  LINKER: https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+  LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
+jobs:
+  into-virtax:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Tools
+        run: |
+          uname -r; nproc; free -h | sed -n 2p; df -h / | tail -1; sudo chmod 666 /dev/kvm
+          # space for the pool, freed while the next steps run
+          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
+          rustup toolchain install "$RUST" --profile minimal --target "$TARGET" --no-self-update & a=$!
+          curl -fsSL --retry 3 -o /tmp/linker.tar.zst "$LINKER"; echo "$LINKER_SHA256  /tmp/linker.tar.zst" | sha256sum -c -
+          mkdir -p /tmp/linker; tar --zstd -xf /tmp/linker.tar.zst -C /tmp/linker; sudo install -m 755 /tmp/linker/bpf-linker /usr/local/bin/
+          get() { sudo timeout -k 5 120 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
+          for try in 1 2 3; do get update && get install -y musl-tools openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools && break; done
+          wait $a
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' agent/ebpf/rust-toolchain.toml)" --profile minimal --component rust-src --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: virtax-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'agent/ebpf/Cargo.lock') }}
+      - name: Build
+        run: |
+          cargo +$RUST build --release --locked --target $TARGET
+          mkdir -p bin; cp target/$TARGET/release/touchdown{,-agent,-receiver} bin/; ls -l bin
+      - name: Install Virtax, with an outside world next to it
+        run: |
+          sudo bash touchdown/test/world.sh 10
+          CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
+      - name: Copy a running server into Virtax
+        run: timeout 1200 bash touchdown/test/into-virtax.sh bin out
+      - name: Logs
+        if: always()
+        run: |
+          mkdir -p out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
+          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
+          sudo ip netns exec world ip addr > out/network.txt 2>&1; ip addr >> out/network.txt; ip route >> out/network.txt; sudo nft list ruleset >> out/network.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: into-virtax, path: out/ }
