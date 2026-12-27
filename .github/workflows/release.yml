@@ -32,10 +32,7 @@ jobs:
       - name: Build
         run: |
           cargo +$RUST build --release --locked --target $TARGET
-          mkdir touchdown-linux; for part in touchdown touchdown-agent touchdown-receiver touchdown-fitter; do strip -o "touchdown-linux/$part" "target/$TARGET/release/$part"; done
-          bash fitter/boot/make.sh touchdown-linux/touchdown-boot.img; cp LICENSE README.md touchdown-linux/
-          mkdir out; tar -C touchdown-linux --transform 's,^\.,touchdown,' --owner 0 --group 0 -czf out/touchdown.tar.gz .
-          cd out; sha256sum touchdown.tar.gz | tee touchdown.tar.gz.sha256; tar tvzf touchdown.tar.gz
+          release/pack.sh "target/$TARGET/release" out "$TARGET" "+$RUST"
       - name: What was packed runs
         run: tar -C /tmp -xzf out/touchdown.tar.gz; cd /tmp/touchdown; ./touchdown 2>&1 | grep -q "touchdown check SERVER"
       - uses: actions/upload-artifact@v4

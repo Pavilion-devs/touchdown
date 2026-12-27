@@ -1,0 +1,12 @@
+Touchdown
+Copyright 2026 Pavilion-devs
+
+Licensed under the Apache License, Version 2.0, whose text is in LICENSE. The programs for the kernel, in agent/ebpf, may be used
+under the GNU General Public License, version 2, instead.
+
+The download contains works of others as well:
+
+- touchdown-boot.img contains GNU GRUB, which is under the GNU General Public License, version 3 or later. It is Ubuntu's build of it,
+  not changed, with a menu of ours. The text of that licence is in GPL-3, and the source of that very build is in grub-source.tar,
+  beside the download.
+- The programs contain the libraries that are listed in LICENSES.txt, each with its licence.

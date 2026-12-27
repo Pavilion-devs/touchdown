@@ -73,7 +73,7 @@ for page in sorted((HERE / "pages").glob("*.html")):
 <main id="main">
 {body.strip()}
 </main>
-<footer class="foot wide"><p>Touchdown moves live Linux servers into <a href="https://virtax.dev">Virtax</a>.</p><p><a href="https://github.com/Pavilion-devs/touchdown">Read the code</a></p></footer>
+<footer class="foot wide"><p>Touchdown moves live Linux servers into <a href="https://virtax.dev">Virtax</a>. Its code is under Apache-2.0.</p><p><a href="https://github.com/Pavilion-devs/touchdown">Read the code</a></p></footer>
 <script>
 document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {{
   const word = b.querySelector("span"), was = word.textContent, from = b.dataset.from ? document.querySelector(b.dataset.from).innerText : b.parentElement.querySelector("code").textContent;

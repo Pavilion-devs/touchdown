@@ -125,4 +125,9 @@ Copying a disk while it changes and sending only the changes is old: DRBD does i
 | `wire` | How they talk: Noise encryption, hashes, and the tunnel |
 | `gate` | The first test of all: whether a disk that was written block by block starts on Virtax |
 | `*/test` | The tests, as scripts that also run on your own machine |
+| `release` | Packs the download, with the licences of all that is in it |
 | `site` | The page with replays, docs, all tests and the drawings |
+
+## Licence
+
+[Apache-2.0](LICENSE). The programs for the kernel, in `agent/ebpf`, may be used under the GPL, version 2, instead, as the kernel lets only programs with such a licence use all that it offers. The download's boot disk contains GNU GRUB, whose source is beside the download, and [`NOTICE`](NOTICE) says what else is in it.
