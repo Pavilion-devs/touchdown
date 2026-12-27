@@ -117,11 +117,12 @@ pub fn serve(link: &TcpStream, copy: &mut Option<Copy>) -> Result<()> {
     let mut from = BufReader::with_capacity(256 << 10, link);
     let mut to = BufWriter::new(link);
     let served = answer(&mut from, &mut to, copy);
-    if let Err(why) = &served {
-        if why.downcast_ref::<io::Error>().is_none_or(|why| why.kind() == io::ErrorKind::InvalidData) {
-            let why = format!("{why:#}");
-            let _ = wire::write(&mut to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
-        }
+    // A link that broke cannot be told that it did.
+    if let Err(why) = &served
+        && why.downcast_ref::<io::Error>().is_none_or(|why| why.kind() == io::ErrorKind::InvalidData)
+    {
+        let why = format!("{why:#}");
+        let _ = wire::write(&mut to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
     }
     served
 }

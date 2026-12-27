@@ -15,6 +15,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      built: ${{ steps.built.outputs.built }}
     env:
       LINKER: https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
       LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
@@ -44,13 +46,17 @@ jobs:
           path: |
             target/x86_64-unknown-linux-musl/release/touchdown-agent
             target/x86_64-unknown-linux-musl/release/touchdown-receiver
+      - id: built
+        run: echo built=yes >> "$GITHUB_OUTPUT"
       - name: Test
         run: cargo +$RUST test --release --locked --target $TARGET
       - name: Lint
+        if: always()
         run: cargo +$RUST clippy --release --locked --target $TARGET --all-targets -- -D warnings
 
   busy-disk:
     needs: build
+    if: always() && needs.build.outputs.built == 'yes'
     strategy:
       fail-fast: false
       matrix:

@@ -30,7 +30,8 @@ const TOO_LATE: u8 = b'x';
 pub struct Filesystems {
     /// Those whose writes the kernel can hold, in the order to freeze.
     freeze: Vec<File>,
-    all: Vec<File>,
+    /// Those it cannot, such as the one that the firmware reads.
+    rest: Vec<File>,
     watchdog: Child,
     say: ChildStdin,
     hear: ChildStdout,
@@ -61,7 +62,12 @@ impl Filesystems {
         hear.read_exact(&mut ready).context("the watchdog did not start")?;
         Ok(Self {
             freeze: frozen.into_iter().map(open).collect::<Result<_>>()?,
-            all: server.mounts.iter().map(|mount| open(&mount.at)).collect::<Result<_>>()?,
+            rest: server
+                .mounts
+                .iter()
+                .filter(|mount| !mount.freezes)
+                .map(|mount| open(&mount.at))
+                .collect::<Result<_>>()?,
             watchdog,
             say,
             hear,
@@ -83,7 +89,7 @@ impl Filesystems {
 
 impl copier::Freezer for Filesystems {
     fn settle(&mut self) -> Result<()> {
-        for filesystem in &self.all {
+        for filesystem in self.freeze.iter().chain(&self.rest) {
             server::sync_filesystem(filesystem)?;
         }
         Ok(())
@@ -100,8 +106,9 @@ impl copier::Freezer for Filesystems {
                 bail!("the kernel would not hold the server's writes: {why}");
             }
         }
-        // What cannot be frozen is at least written out, and seen by the tracker if it is written to again.
-        for filesystem in &self.all {
+        // What cannot be frozen is at least written out, and seen by the tracker if it is written to again. The others
+        // are left alone, as they were written out by the freeze, and nothing should touch them now.
+        for filesystem in &self.rest {
             server::sync_filesystem(filesystem)?;
         }
         Ok(())

@@ -279,10 +279,10 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             if began.elapsed() > self.rules.longest_freeze {
                 return Ok(Err("the freeze ran out of time".into()));
             }
-            if self.dirty.is_empty() {
-                if let Some(hash) = self.finish_cut()? {
-                    break hash;
-                }
+            if self.dirty.is_empty()
+                && let Some(hash) = self.finish_cut()?
+            {
+                break hash;
             }
         };
         self.marks.take(&mut self.dirty)?;
