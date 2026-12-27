@@ -42,7 +42,22 @@ boot(){ # name bootdisk serverdisk
 boot chain "$CHAIN" "$COPY"; A=$?
 boot kernel "$KERN" "$COPY"; B=$?
 
-say "== 5. how many live copies before layers become a problem"
+say "== 5. warm landing: the kernel is already up and waiting when the disk arrives"
+warm(){
+  local b s m p a t ok=no; b=$(vx disk copy "$KERN" --name warm-boot --json | id); vx disk wait "$b"
+  m=$(vx machine create "$b" --kind efi --name warm --cpus 2 --memory 2G --net "eth0=$NET" --json | id) || { say "   refused"; return 1; }
+  ( script -qefc "timeout 200 vx machine console $m" "$O/console-warm.txt" </dev/null >/dev/null 2>&1 & )
+  p=$(vx port allocate ports tcp --to "$m:eth0:8080" --name warm --json | id); a=$(addr "$p"); sleep "${WARM_UP:-25}"
+  t=$(now); s=$(vx disk copy "$SRV" --name warm-root --json | id); vx disk wait "$s"; say "   disk copied at $(since "$t") s"
+  vx machine plug "$m" block root "$s" >> "$O/warm.txt" 2>&1 || { say "   plug refused: $(tail -2 "$O/warm.txt")"; return 1; }; say "   plugged at $(since "$t") s"
+  for i in $(seq 400); do curl -sf -m 1 "http://$a/" > "$O/page-warm.txt" && { ok=yes; break; }; sleep .1; done
+  say "   app answered: $ok, $(since "$t") s after asking for the disk copy"
+  for i in $(seq 20); do grep -qa TD-END "$O/console-warm.txt" && break; sleep 1; done
+  tr -d '\r' < "$O/console-warm.txt" | sed -n '/TD-REPORT/,/TD-END/p' | sed 's/^/      /' | tee -a "$R"
+  vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; }
+warm
+
+say "== 6. how many live copies before layers become a problem"
 LAST=""; for i in $(seq "${COPIES:-80}"); do
   python3 "$H/send.py" "$RXA" patch server > /dev/null || { say "   write failed at copy $i"; break; }
   t=$(now); c=$(vx disk copy "$SRV" --name "n$i" --json 2>"$O/copy.err" | id) || { say "   refused at copy $i: $(cat "$O/copy.err")"; break; }

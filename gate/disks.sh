@@ -34,7 +34,7 @@ ln -sf /etc/systemd/system/td-report.service $W/td-report.service
 K=$(ls $M/lib/modules | tail -1); cp $M/boot/vmlinuz-$K vmlinuz; cp $M/boot/initrd.img-$K initrd; umount $M
 ROOT=$(blkid -p -s UUID -o value -O "$RO" server.raw)
 printf 'insmod part_gpt\ninsmod ext2\necho "touchdown: looking for the server disk"\nls\nsearch --no-floppy --fs-uuid --set=root %s\nset timeout=0\nconfigfile ($root)/boot/grub/grub.cfg\n' "$ROOT" > chain.cfg
-printf 'search --no-floppy --file /td/vmlinuz --set=root\necho "touchdown: starting the server kernel"\nlinux /td/vmlinuz root=UUID=%s ro console=ttyS0\ninitrd /td/initrd\nboot\n' "$ROOT" > kernel.cfg
+printf 'search --no-floppy --file /td/vmlinuz --set=root\necho "touchdown: starting the server kernel"\nlinux /td/vmlinuz root=UUID=%s ro console=ttyS0 rootdelay=900\ninitrd /td/initrd\nboot\n' "$ROOT" > kernel.cfg
 for n in chain kernel; do
   grub-mkstandalone -O x86_64-efi -o BOOTX64.EFI "boot/grub/grub.cfg=$n.cfg"
   truncate -s 160M $n.raw; sgdisk -n1:2048:0 -t1:ef00 $n.raw >/dev/null; truncate -s 158M esp; mkfs.vfat -F32 esp >/dev/null

@@ -4,9 +4,9 @@ set -euo pipefail
 V=${VIRTAX_VERSION:-0.1.22}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
 mkdir -p "$D" "$HOME/.local/bin"; cd "$D"
 read -r NIC IP < <(ip route get 1.1.1.1 | sed -nE 's/.* dev ([^ ]+) .*src ([^ ]+).*/\1 \2/p')
-FREE=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9); POOL=$((FREE - 22)); [ $POOL -gt 64 ] && POOL=64
+FREE=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9); POOL=40 # a sparse file: it takes what is written
 echo "card $NIC, free disk ${FREE} GiB, pool ${POOL} GiB, kernel $(uname -r)"
-[ $POOL -ge 16 ] || { echo "too little free disk"; exit 1; }
+[ "$FREE" -ge 30 ] || { echo "too little free disk"; exit 1; }
 
 # the installer reaches the machine over SSH, even when it is this one
 sudo systemctl start ssh; mkdir -p -m 700 ~/.ssh
