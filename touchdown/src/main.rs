@@ -168,7 +168,17 @@ fn in_words(event: &Value) -> Option<String> {
     let text = |key: &str| event[key].as_str().unwrap_or_default();
     let gib = |bytes: f64| bytes / f64::from(1 << 30);
     Some(match text("event") {
-        "found" => format!("{} can be moved while it runs: {:.1} GiB", text("disk"), gib(number("size"))),
+        "found" => {
+            let of = |key: &str| event["server"][key].as_str().unwrap_or("?");
+            format!(
+                "{} can be moved while it runs: {:.1} GiB, {}, Linux {}, starts by {}",
+                text("disk"),
+                gib(number("size")),
+                of("system"),
+                of("kernel"),
+                of("starts_by")
+            )
+        }
         "ready" => format!("the receiver runs on Virtax, at {}", text("receiver")),
         "tracking" => "the agent sees every write from now on".into(),
         "progress" => format!("  {:3.0}% copied", 100.0 * number("done") / number("of").max(1.0)),
@@ -210,15 +220,29 @@ fn rehearsed_in_words(event: &Value) -> String {
     lines.join("\n")
 }
 
-async fn found(options: &Options, agent: &[u8]) -> Result<Value> {
-    let mut agent = Agent::start(&options.way(), agent, &["check", &options.path]).await?;
-    let found = agent.next().await?.context("the agent said nothing")?;
-    while agent.next().await?.is_some() {}
+/// Whether the server can be copied while it runs, and fitted afterwards.
+async fn found(options: &Options, agent: &[u8], fitter: &[u8]) -> Result<Value> {
+    let way = options.way();
+    let disk = async {
+        let mut agent = Agent::start(&way, agent, &["check", &options.path]).await?;
+        let found = agent.next().await?.context("the agent said nothing")?;
+        while agent.next().await?.is_some() {}
+        Ok(found)
+    };
+    let (mut found, facts) = tokio::try_join!(disk, look(&way, fitter))?;
+    if let Some(why) = compare::cannot(&facts) {
+        bail!("{} cannot be moved: {why}", facts.host);
+    }
+    found["server"] = json!({
+        "system": facts.system, "kernel": facts.kernel, "starts_by": if facts.efi { "UEFI" } else { "BIOS" },
+        "units": facts.units.len(), "ports": facts.ports.len(),
+    });
     Ok(found)
 }
 
 async fn check(options: &Options) -> Result<()> {
-    let found = found(options, &options.part("touchdown-agent").await?).await?;
+    let (agent, fitter) = tokio::try_join!(options.part("touchdown-agent"), options.part("touchdown-fitter"))?;
+    let found = found(options, &agent, &fitter).await?;
     options.say(&found);
     Ok(())
 }
@@ -233,7 +257,7 @@ async fn approach(options: &Options) -> Result<()> {
     let (agent, receiver) = tokio::try_join!(options.part("touchdown-agent"), options.part("touchdown-receiver"))?;
     let (fitter, boot) = tokio::try_join!(options.part("touchdown-fitter"), options.part("touchdown-boot.img"))?;
     let client = Client::from_env().await?;
-    let found = found(options, &agent).await?;
+    let found = found(options, &agent, &fitter).await?;
     let plan = Plan {
         name: options.name.clone(),
         size: found["size"].as_u64().context("the agent did not say how large the disk is")?,

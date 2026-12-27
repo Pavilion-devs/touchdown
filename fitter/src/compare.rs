@@ -169,6 +169,13 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
     found
 }
 
+/// Why the server cannot be fitted at all, which is better known before its disk is copied.
+pub fn cannot(old: &Facts) -> Option<String> {
+    let root = old.mounts.iter().find(|mount| mount.at == "/")?;
+    (root.kind != "ext4")
+        .then(|| format!("its system is on {}, which cannot be prepared for Virtax yet: only ext4 can", root.kind))
+}
+
 /// Whether an address is one that others can use too.
 fn outside(address: &str) -> bool {
     !address.starts_with("127.") && address != "::1"
@@ -297,6 +304,15 @@ mod tests {
             bad(&old, &new),
             ["the start stops in emergency mode: /data wants the disk UUID=dead, which is not here"]
         );
+    }
+
+    #[test]
+    fn a_system_that_cannot_be_fitted_is_told_beforehand() {
+        let mut old = server();
+        old.mounts = vec![Mount { at: "/".into(), kind: "ext4".into(), what: "/dev/sda1".into() }];
+        assert_eq!(cannot(&old), None);
+        old.mounts[0].kind = "xfs".into();
+        assert!(cannot(&old).unwrap().contains("on xfs"));
     }
 
     #[test]
