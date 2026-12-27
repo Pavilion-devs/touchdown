@@ -18,6 +18,8 @@ use touchdown_wire::tunnel::{self, End, NAME, PORT};
 
 /// The number of the routes that lead back, and of the rule that has them used.
 const ROUTES: &str = "17462";
+/// An address that is set apart for being nobody's (RFC 7600).
+const NOBODY: &str = "192.0.0.8/32";
 /// On all that the tunnel itself sends.
 const OUTSIDE: u32 = 0x4000_0000;
 
@@ -33,7 +35,9 @@ pub fn open(path: &str) -> Result<Value> {
         run("ip", &["address", "replace", &format!("{address}/32"), "dev", "lo"], None)?;
     }
     tunnel::listen(&end, PORT, OUTSIDE).context("this kernel's WireGuard")?;
-    // People come from everywhere, and not only from where the routes would send them an answer by the tunnel.
+    // People come from everywhere, and not only from where the routes would send them an answer by the tunnel. For that the
+    // tunnel also has to have an address, whichever it is: Linux is stricter with a card that has none.
+    run("ip", &["address", "replace", NOBODY, "dev", NAME, "scope", "link"], None)?;
     fs::write(format!("/proc/sys/net/ipv4/conf/{NAME}/rp_filter"), "2").context("rp_filter")?;
     run("ip", &["route", "replace", "default", "dev", NAME, "table", ROUTES, "protocol", "kernel"], None)?;
     let (nft, iptables) = (has("nft"), has("iptables"));

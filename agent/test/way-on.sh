@@ -54,8 +54,8 @@ C2=$(old 'basename $(dirname $(grep -l 52:54:00:aa:bb:cc /sys/class/net/*/addres
 soon is old || fail "people do not reach the old server: $(visit)"
 # What passes each stop on the way, for when it does not arrive.
 watch(){ "${@:2}" timeout 200 tcpdump -n -l -c 300 -i "$1" 'ip and not port 22' > "$O/seen-$1.txt" 2> /dev/null & }
-stops(){ sleep 1; for at in td0 new-0 touchdown; do echo "-- $at"; tail -n 14 "$O/seen-$at.txt" | cut -c1-170; done; echo "-- the old server"; old "ip -s link show touchdown; tc -s filter show dev $C2 ingress; tc -s filter show dev touchdown ingress; tc -s qdisc show dev touchdown; ip neigh; ip route; /root/touchdown-agent visitors; nstat -az 2> /dev/null | grep -i -E 'NoRoute|InDiscards|OutDiscards|RPFilter|CsumErrors' | grep -v ' 0 '"
-  echo "-- the new one"; on new sh -c 'ip rule; ip route show table 17462; ip -s link show touchdown; wg show; nft list ruleset; ss -ltn; conntrack -L 2> /dev/null; nstat -az | grep -i -E "NoRoute|InDiscards|OutDiscards|RPFilter|CsumErrors" | grep -v " 0 "'; }
+stops(){ sleep 1; for at in td0 new-0 touchdown; do echo "-- $at"; tail -n 14 "$O/seen-$at.txt" | cut -c1-170; done; echo "-- the old server"; old "ip -s link show touchdown; tc -s filter show dev $C2 ingress; tc -s filter show dev touchdown ingress; tc -s qdisc show dev touchdown; ip neigh; ip route; /root/touchdown-agent visitors; nstat -az 2> /dev/null | grep -i -E 'NoRoute|InDiscards|OutDiscards|ReversePath|CsumErrors' | grep -v ' 0 '"
+  echo "-- the new one"; on new sh -c 'ip rule; ip route show table 17462; ip -s link show touchdown; wg show; nft list ruleset; ss -ltn; conntrack -L 2> /dev/null; nstat -asz TcpExtIPReversePathFilter TcpExtListenDrops TcpInCsumErrors IpInAddrErrors IpInDiscards IpOutNoRoutes'; }
 hex(){ base64 -d <<< "$1" | od -An -v -tx1 | tr -d ' \n'; }; A=$(wg genkey); B=$(wg genkey); PSK=$(hex "$(wg genkey)")
 end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","addresses":["%s"]}' "$(hex "$1")" "$(hex "$(wg pubkey <<< "$2")")" "$PSK" "$NEW:17462" "$3" $OLD; }
 end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
