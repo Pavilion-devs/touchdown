@@ -72,7 +72,9 @@ fn verdict(ctx: &SkBuffContext, inward: bool) -> i32 {
         unsafe { core::ptr::write_volatile(seen, core::ptr::read_volatile(seen) + 1) };
     }
     // SAFETY: as above, for reading.
-    let decision = DECISION.get_ptr(&0).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) });
+    // Not `&0`. The compiler may keep that nought in the same place as a setting that is nought until the agent changes it.
+    let only = 0;
+    let decision = DECISION.get_ptr(&only).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) });
     let raised = RAISED.get_ptr(0).is_none_or(|raised| unsafe { core::ptr::read_volatile(raised) } != 0);
     let up = decision == COMMITTED || (decision == UNDECIDED && raised);
     if !up || passes(ctx, inward, decision == COMMITTED).unwrap_or(false) { PASS } else { DROP }

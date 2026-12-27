@@ -91,8 +91,11 @@ pub fn way_back(ctx: TcContext) -> i32 {
 
 #[inline(always)]
 fn committed() -> bool {
+    // Not `&0`. The compiler kept that nought in the same place as `TUNNEL`, which is nought until the agent changes it, and
+    // then nobody was ever passed on.
+    let only = 0;
     // SAFETY: the map gave the place, which others may write to meanwhile.
-    DECISION.get_ptr(&0).is_some_and(|decision| unsafe { core::ptr::read_volatile(decision) } == COMMITTED)
+    DECISION.get_ptr(&only).is_some_and(|decision| unsafe { core::ptr::read_volatile(decision) } == COMMITTED)
 }
 
 #[inline(always)]
