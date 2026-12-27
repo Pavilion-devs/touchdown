@@ -1,0 +1,59 @@
+=== track
+bulk copy     1024 MiB in 0.66s while the writer ran
+round 1         141.8 MiB in 0.215s
+round 2          63.9 MiB in 0.089s
+round 3          29.6 MiB in 0.042s
+round 4          14.0 MiB in 0.020s
+round 5           6.6 MiB in 0.009s
+final delta      21.8 MiB; freeze call took 59 ms; frozen for 0.250s in all
+source  a86506b5103d476843ea77e4e737aa3b
+replica a86506b5103d476843ea77e4e737aa3b
+BIT-EXACT
+last acknowledged record at the freeze: 18923 | tracked events: 32128 | tracker stderr: none
+replica mounts; last record in it: 000000018923
+Pass 5: Checking group summary information
+/dev/loop0: 310/65536 files (0.6% non-contiguous), 33650/262144 blocks
+=== track
+bulk copy     1024 MiB in 0.55s while the writer ran
+round 1         118.3 MiB in 0.181s
+round 2          45.1 MiB in 0.070s
+round 3          20.1 MiB in 0.030s
+round 4           9.9 MiB in 0.016s
+final delta      18.0 MiB; freeze call took 67 ms; frozen for 0.252s in all
+source  24484aaf1cd670ad48410865a9c20340
+replica 24484aaf1cd670ad48410865a9c20340
+BIT-EXACT
+last acknowledged record at the freeze: 19880 | tracked events: 22493 | tracker stderr: none
+replica mounts; last record in it: 000000019880
+Pass 5: Checking group summary information
+/dev/loop3: 292/65536 files (0.7% non-contiguous), 33820/262144 blocks
+=== track
+bulk copy     1024 MiB in 0.67s while the writer ran
+round 1         137.8 MiB in 0.230s
+round 2          74.4 MiB in 0.128s
+round 3          32.1 MiB in 0.059s
+round 4          14.8 MiB in 0.027s
+round 5           6.9 MiB in 0.014s
+final delta      18.6 MiB; freeze call took 69 ms; frozen for 0.260s in all
+source  7b28dd11b4e12811a3b9f8fe768cc3d2
+replica 7b28dd11b4e12811a3b9f8fe768cc3d2
+BIT-EXACT
+last acknowledged record at the freeze: 18456 | tracked events: 29902 | tracker stderr: none
+replica mounts; last record in it: 000000018456
+Pass 5: Checking group summary information
+/dev/loop0: 301/65536 files (0.7% non-contiguous), 32990/262144 blocks
+=== track
+bulk copy     1024 MiB in 0.72s while the writer ran
+round 1         138.5 MiB in 0.240s
+round 2          64.2 MiB in 0.100s
+round 3          29.4 MiB in 0.047s
+round 4          15.1 MiB in 0.024s
+round 5           8.3 MiB in 0.013s
+final delta      19.6 MiB; freeze call took 60 ms; frozen for 0.239s in all
+source  d0831fb1fad5fb866775bcff471f489a
+replica d0831fb1fad5fb866775bcff471f489a
+BIT-EXACT
+last acknowledged record at the freeze: 17200 | tracked events: 30763 | tracker stderr: none
+replica mounts; last record in it: 000000017200
+Pass 5: Checking group summary information
+/dev/loop0: 294/65536 files (0.7% non-contiguous), 32260/262144 blocks

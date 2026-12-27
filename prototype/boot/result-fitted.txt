@@ -1,0 +1,14 @@
+fitted: ended after 18s (emulated, so slow)
+qemu-system-x86_64: terminating on signal 15 from pid 11 (timeout)
+TD-REPORT
+failed units: 0
+lo UNKNOWN 127.0.0.1/8 
+ens5 UP 10.0.2.15/24 metric 1024 
+default via 10.0.2.2 dev ens5 proto dhcp src 10.0.2.15 metric 1024 
+data: payroll row 48213
+app: hello from the old server
+boot: Startup finished in 8.043s (kernel) + 4.607s (userspace) = 12.651s 
+TD-END
+[ TIME ] Timed out waiting for device [0;1;…dev-xvdf1.device - /dev/xvdf1.
+[DEPEND] Dependency failed for syst…- File System Check on /dev/xvdf1.
+[DEPEND] Dependency failed for data.mount - /data.

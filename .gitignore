@@ -1,0 +1,14 @@
+target/
+*.raw
+*.qcow2
+*.img
+*.fd
+.DS_Store
+.review/
+secrets/
+*.pem
+*.key
+
+# strategy notes, kept off GitHub
+PLAN.md
+virtax-research.md

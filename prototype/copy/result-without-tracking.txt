@@ -1,0 +1,9 @@
+=== none
+bulk copy     1024 MiB in 0.74s while the writer ran
+source  b22a0dc318bb5175caa68580010295f3
+replica 39c18945f9c3f67a691cf0ac6eaffd34
+DIFFERENT
+last acknowledged record at the freeze: 19349 | tracked events: 19567 | tracker stderr: none
+replica mounts; last record in it: 
+Pass 5: Checking group summary information
+/dev/loop2: 299/65536 files (0.7% non-contiguous), 31374/262144 blocks

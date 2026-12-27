@@ -1,0 +1,7 @@
+plain: ended after 107s (emulated, so slow)
+qemu-system-x86_64: terminating on signal 15 from pid 10 (timeout)
+M[ TIME ] Timed out waiting for device [0;1;…dev-xvdf1.device - /dev/xvdf1.
+[DEPEND] Dependency failed for data.mount - /data.
+[DEPEND] Dependency failed for loca…s.target - Local File Systems.
+[DEPEND] Dependency failed for syst…- File System Check on /dev/xvdf1.
+You are in emergency mode. After logging in, type "journalctl -xb" to view
