@@ -57,17 +57,20 @@ end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","
 end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
 on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"
 is old || fail "the new server's end leads people away before the landing"
+say "      it has: $(old 'for p in nft iptables; do command -v $p; done; modinfo -F filename wireguard' | tr '\n' ' ')"
 remains(){ old "ls -d /sys/class/net/touchdown /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-* /etc/systemd/system/*/touchdown-* 2> /dev/null; tc filter show dev $C2 ingress 2> /dev/null"; }
 
-agent; echo "tunnel $T" >&3; echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"
-[ "$(old "tc filter show dev $C2 ingress" | grep -c way_on)" = 1 ] || fail "the way on is not in place: $(remains)"; visit 80 1 && fail "the old server answers while it is held"
+# Asked over a connection from before, as a login writes to the disk on some systems, and waits while that is held.
+agent; echo "tunnel $T" >&3; mkfifo "$W/look"; $SSH -p 2222 root@127.0.0.1 "read -r _; tc filter show dev $C2 ingress" < "$W/look" > "$W/filters" & LOOK=$!; exec 4> "$W/look"; sleep 1
+echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"; echo now >&4; wait $LOOK; exec 4>&-
+[ "$(grep -c way_on "$W/filters")" = 1 ] || fail "the way on is not in place: $(cat "$W/filters")"; visit 80 1 && fail "the old server answers while it is held"
 echo thaw >&3; event thawed 10 > /dev/null || fail "thaw"; soon is old || fail "called off, and people are not served"; [ -z "$(remains)" ] || fail "called off, and something is left: $(remains)"
 ok "called off: the old server serves as before, and nothing is left of the way on"
 
 on visitor python3 "$W/wait.py" $OLD 80 > "$O/wait.txt" & soon grep -q held "$O/wait.txt" || fail "a connection that waits"
 echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; visit 80 30 > "$W/during" & DURING=$!; sleep 1
 echo commit >&3; event fenced 10 > /dev/null || fail "commit"; event left 20 > /dev/null || fail "leaving"; visit 80 1 && fail "somebody answers before the new server is open"
-echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(old 'ip -s link show touchdown')"
+echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
 is new || fail "people do not get to the new server, or it does not see who they are: $(visit)"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
 soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "$(of "$E" ended) connections from before were ended, so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"

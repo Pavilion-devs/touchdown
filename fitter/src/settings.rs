@@ -2,6 +2,8 @@
 //!
 //! Each answers what it changed in words for the user, and the text as it was when there was nothing to change.
 
+use std::net::Ipv4Addr;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use yaml_rust2::yaml::Hash;
@@ -264,14 +266,25 @@ pub const MARK: &str = "0x20000000/0x20000000";
 
 /// The rules that mark connections which came by the tunnel, and what answers them. They also tell both sides of a
 /// connection how long a packet may be that fits into the tunnel, as a container does not know.
-pub fn way_back(tunnel: &str, nft: bool) -> String {
+///
+/// And they let the tunnel itself in. Its packets come from the old server, whose address is one of this server's own, and
+/// Linux takes such packets for forged, and would send the answers to itself. So on this server the old one goes by an
+/// address that nobody has, from before anything looks at a packet that came until after everything looked at one that goes.
+/// `iptables` cannot do that.
+pub fn way_back(tunnel: &str, port: u16, old: &[Ipv4Addr], nft: bool) -> String {
     let (bit, _) = MARK.split_once('/').unwrap_or_default();
     if nft {
         let answers = format!("ct direction reply ct mark and {bit} == {bit} meta mark set meta mark or {bit}");
         let table = "table ip touchdown_way";
+        // From the few that are set apart for no one's use.
+        let named = || old.iter().zip(8..).map(|(old, last)| (old, format!("192.0.0.{last}")));
+        let comes = named().map(|(old, name)| format!("    ip saddr {old} udp dport {port} ip saddr set {name}\n"));
+        let goes = named().map(|(old, name)| format!("    ip daddr {name} udp sport {port} ip daddr set {old}\n"));
+        let (comes, goes) = (comes.collect::<String>(), goes.collect::<String>());
         // It is made anew, whether it was there or not.
         return format!(
-            "{table} {{}}\ndelete {table}\n{table} {{\n  chain arrives {{\n    type filter hook prerouting priority -150;\n    \
+            "{table} {{}}\ndelete {table}\n{table} {{\n  chain comes {{\n    type filter hook prerouting priority -300;\n{comes}  }}\n  \
+             chain goes {{\n    type filter hook postrouting priority 300;\n{goes}  }}\n  chain arrives {{\n    type filter hook prerouting priority -150;\n    \
              iifname \"{tunnel}\" ct mark set ct mark or {bit}\n    iifname != \"{tunnel}\" {answers}\n  }}\n  \
              chain answers {{\n    type route hook output priority -150;\n    {answers}\n  }}\n  \
              chain passes {{\n    type filter hook forward priority -150;\n    \
@@ -353,11 +366,14 @@ mod tests {
 
     #[test]
     fn answers_go_back_by_the_way_that_the_question_came() {
-        let nft = way_back("touchdown", true);
+        let old = ["203.0.113.10".parse().unwrap(), "203.0.113.11".parse().unwrap()];
+        let nft = way_back("touchdown", 17462, &old, true);
+        assert!(nft.contains("ip saddr 203.0.113.11 udp dport 17462 ip saddr set 192.0.0.9\n"), "{nft}");
+        assert!(nft.contains("ip daddr 192.0.0.8 udp sport 17462 ip daddr set 203.0.113.10\n"), "{nft}");
         assert!(nft.contains("iifname \"touchdown\" ct mark set ct mark or 0x20000000\n"), "{nft}");
         assert_eq!(nft.matches("ct direction reply ct mark and 0x20000000 == 0x20000000").count(), 2);
         assert_eq!(nft.matches('{').count(), nft.matches('}').count());
-        let iptables = way_back("touchdown", false);
+        let iptables = way_back("touchdown", 17462, &old, false);
         assert_eq!(iptables.lines().count(), 4);
         assert!(iptables.lines().all(|line| line.matches("iptables -t mangle -").count() == 2), "{iptables}");
     }

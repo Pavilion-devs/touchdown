@@ -44,9 +44,9 @@ pub fn open(path: &str) -> Result<Value> {
         run("ip", &[&["rule", "add"], &rule[..]].concat(), None)?;
     }
     if nft {
-        run("nft", &["-f", "-"], Some(&settings::way_back(NAME, true)))?;
+        run("nft", &["-f", "-"], Some(&settings::way_back(NAME, PORT, &end.addresses, true)))?;
     } else if iptables {
-        run("sh", &["-e"], Some(&settings::way_back(NAME, false)))?;
+        run("sh", &["-e"], Some(&settings::way_back(NAME, PORT, &end.addresses, false)))?;
     }
     let let_in = let_in(nft, iptables)?;
     Ok(json!({"event": "tunnel", "let_in": let_in}))
