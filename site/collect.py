@@ -1,4 +1,5 @@
-"""Collects what every test run wrote down, those that failed too, into tests.json for the page with all tests.
+"""Collects what every test run wrote down, those that failed too, into tests.json for the page with all tests: the runs on
+GitHub, and those on our own machines, which are in `results`.
 collect.py FOLDER   In FOLDER is what was fetched before, so that only what is new is fetched. Needs `gh`, signed in."""
 import collections
 import concurrent.futures
@@ -33,10 +34,16 @@ wanted = [a for a in listed("artifacts", "artifacts", "name, gone: .expired, siz
 with concurrent.futures.ThreadPoolExecutor(8) as many:
     list(many.map(fetch, wanted))
 
-tests, count = [], collections.Counter()
-for file in sorted(folder.glob("*/**/results.txt")):
-    number, name = file.relative_to(folder).parts[0].split("-", 1)
-    run = runs.get(int(number))
+tests, count, own = [], collections.Counter(), HERE.parent / "results"
+for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/results.txt")):
+    top = own if own in file.parents else folder
+    number, name = file.relative_to(top).parts[0].split("-", 1)
+    if top == own:
+        at = f"{number[:4]}-{number[4:6]}-{number[6:11]}:{number[11:13]}:00Z"
+        where, name = name.split("-", 1)
+        run = {"at": at, "commit": "", "name": where}
+    else:
+        run = runs.get(int(number))
     if not run:
         continue
     checks = []
@@ -46,8 +53,9 @@ for file in sorted(folder.glob("*/**/results.txt")):
         if found:
             checks.append({"ok": found[2] != "FAILED:", "what": found[3][:400], **({"on": found[1]} if found[1] else {})})
             count[checks[-1]["ok"]] += 1
-    part = "/".join(file.relative_to(folder).parts[1:-1])
-    tests.append({"run": int(number), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks})
+    part = "/".join(file.relative_to(top).parts[1:-1])
+    kills = [line.split(" ", 1)[1] for line in (file.parent / "rounds.txt").read_text().splitlines()] if (file.parent / "rounds.txt").exists() else []
+    tests.append({**({"run": int(number)} if top == folder else {}), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks, **({"kills": kills} if kills else {})})
 tests.sort(key=lambda test: (test["at"], test["name"], test.get("part", "")), reverse=True)
 (HERE / "tests.json").write_text(json.dumps(tests, ensure_ascii=False, separators=(",", ":")))
 print(f"{len(runs)} runs, {len(tests)} tests, {count[True]} checks passed and {count[False]} failed; {sum(not t['checks'] for t in tests)} tests without any")

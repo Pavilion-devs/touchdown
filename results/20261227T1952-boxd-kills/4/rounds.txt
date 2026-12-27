@@ -1,0 +1,3 @@
+1 receiver 254 ms: nothing heard, stays
+2 power 335 ms: held, nothing heard, unsure
+3 agent 279 ms: nothing heard, stays

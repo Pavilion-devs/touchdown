@@ -1,0 +1,3 @@
+1 late 104 ms: held, stays, stays
+2 late 426 ms: held, stays, stays
+3 receiver 401 ms: held, fenced, moved
