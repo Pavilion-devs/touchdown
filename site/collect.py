@@ -47,7 +47,7 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
         run = runs.get(int(number))
     if not run:
         continue
-    checks = []
+    checks, pauses = [], [float(found) for found in re.findall(r"nobody was served for ([\d.]+) s: ", file.read_text(errors="replace"))]
     for line in file.read_text(errors="replace").splitlines():
         # Tests that look at several systems write the system's name in front.
         found = re.match(r"(?:([a-z]+-[\d.]+): )?(ok   |FAILED:) *(.*)", line)
@@ -60,7 +60,7 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
     kills = [line.split(" ", 1)[1] for line in (file.parent / "rounds.txt").read_text().splitlines()] if (file.parent / "rounds.txt").exists() else []
-    tests.append({**({"run": int(number)} if top == folder else {}), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks, **({"kills": kills} if kills else {})})
+    tests.append({**({"run": int(number)} if top == folder else {}), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks, **({"pauses": pauses} if pauses else {}), **({"kills": kills} if kills else {})})
 tests.sort(key=lambda test: (test["at"], test["name"], test.get("part", "")), reverse=True)
 (HERE / "tests.json").write_text(json.dumps(tests, ensure_ascii=False, separators=(",", ":")))
 print(f"{len(runs)} runs, {len(tests)} tests, {count[True]} checks passed and {count[False]} failed; {sum(not t['checks'] for t in tests)} tests without any")

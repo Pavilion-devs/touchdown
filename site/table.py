@@ -1,7 +1,9 @@
-"""Prints the table of the README out of tests.json, which collect.py made. So no number in it was typed by anybody."""
+"""Prints both tables of the README out of tests.json, which collect.py made. So no number in them was typed by anybody.
+table.py [SINCE]   The table of pauses has only the landings since then, by this version, such as 2026-12-27T21:32."""
 import json
 import pathlib
 import re
+import sys
 
 tests = json.loads((pathlib.Path(__file__).parent / "tests.json").read_text())
 checks = [(test, check) for test in tests for check in test["checks"]]
@@ -32,3 +34,13 @@ rows = [
 print("| What | How often | How it ended |\n| - | - | - |")
 for row in rows:
     print("| " + " | ".join(row) + " |")
+
+KINDS = [("Debian 12", r"^(rehearse|words-debian-12|old-address-debian-12$|kills)"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
+         ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company")]
+print("\n| | At GitHub | At boxd, in a machine inside a machine inside a machine |\n| - | - | - |")
+for name, which in KINDS:
+    found = {True: set(), False: set()}
+    for test in tests:
+        if re.search(which, test["name"]) and test["at"] >= (sys.argv[1:] or [""])[0]:
+            found["run" in test].update(test.get("pauses", []))
+    print(f"| {name} | " + " | ".join(", ".join(f"{pause:g}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in (True, False)) + " |")

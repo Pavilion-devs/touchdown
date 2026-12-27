@@ -52,8 +52,9 @@ start_old(){ # how qemu calls its disk, and its network
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
   old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$(dirname "$0")/orders.py" || fail "the order service"; }
 docker_shop(){ # the same in two containers, one for the orders and one for the database, which has a volume of its own
+  # It looks up one address of the database, and not two at once: then the kernel now and then loses one, and Docker answers after 5 s.
   old 'cat > /root/orders.py; export DEBIAN_FRONTEND=noninteractive; systemctl disable -q --now postgresql; apt-get install -y -qq docker.io > /dev/null 2>&1; set -e; mkdir -p /root/shop; mv /root/orders.py /root/shop/
-    sed -i "s/\"dbname=postgres\"/\"host=db dbname=postgres user=postgres password=shop\"/" /root/shop/orders.py
+    sed -i "s/\"dbname=postgres\"/\"dbname=postgres user=postgres password=shop hostaddr=\" + __import__(\"socket\").gethostbyname(\"db\")/" /root/shop/orders.py
     printf "FROM python:3.13-alpine\nRUN pip install -q psycopg2-binary\nCOPY orders.py /\nCMD [\"python3\", \"/orders.py\"]\n" > /root/shop/Dockerfile
     docker network create shop; docker run -d --name db --network shop --restart always -e POSTGRES_PASSWORD=shop -v orders:/var/lib/postgresql/data postgres:17-alpine
     docker build -q -t shop /root/shop; until docker exec db pg_isready -q -h 127.0.0.1 -U postgres; do sleep .5; done; docker exec db psql -U postgres -qc "create table orders (id bigserial primary key, note text)"
