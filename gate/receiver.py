@@ -1,6 +1,6 @@
 # Runs inside an oci machine on Virtax. One request per connection: a JSON line, then for "write" frames of
 # (offset u64, length u32, bytes) ending with length 0. Answers with one JSON line.
-import fcntl, glob, hashlib, json, os, socket, struct, time
+import fcntl, glob, hashlib, json, os, socket, struct, time, urllib.request
 MiB = 1 << 20
 def device(serial):
     for f in glob.glob("/sys/block/vd*/serial"):
@@ -9,8 +9,16 @@ def digest(fd, size):
     h = hashlib.sha256(); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     for at in range(0, size, MiB): h.update(os.pread(fd, min(MiB, size - at), at))
     return h.hexdigest()
+def reach(url, longest): # the page at url, as soon as something answers there
+    t = time.time()
+    while time.time() - t < longest:
+        try: return {"page": urllib.request.urlopen(url, timeout=1).read().decode().strip(), "after_s": round(time.time() - t, 2)}
+        except OSError: time.sleep(0.05)
+    return {"error": "nothing answers at " + url}
 def serve(c):
-    f = c.makefile("rwb"); q = json.loads(f.readline()); dev = device(q["disk"]); a = {"device": dev}
+    f = c.makefile("rwb"); q = json.loads(f.readline())
+    if q["do"] == "reach": f.write(json.dumps(reach(q["disk"], 120)).encode() + b"\n"); f.flush(); return
+    dev = device(q["disk"]); a = {"device": dev}
     if dev and q["do"] in ("write", "patch", "hash"):
         fd = os.open(dev, os.O_RDWR); size = os.lseek(fd, 0, 2); a["size"] = size; t = time.time()
         if q["do"] == "write":
