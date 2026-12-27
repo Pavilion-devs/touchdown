@@ -446,6 +446,26 @@ fn a_server_that_writes_a_lot_gets_its_cut_too() {
 }
 
 #[test]
+fn a_server_without_memory_to_spare_gets_its_cut_too() {
+    let mut last = 0;
+    for seed in 0..50 {
+        let world = World::new(seed);
+        let mut copier = copier(&world);
+        copier.rules.most_memory = 0;
+        copier.rules.tries = 3;
+        copier.round(&mut |_, _| Ok(())).unwrap();
+        world.borrow_mut().calm = 1;
+        world.borrow_mut().busy = 12;
+        let cut = copier.cut(&mut FakeFreezer(world.clone()), false).unwrap();
+        last += u32::from(cut.tries == 3);
+        let world = world.borrow();
+        assert!(world.copy == world.at_freeze, "seed {seed}");
+        assert!(!world.frozen, "the server is held after a cut");
+    }
+    assert!(last > 20, "only {last} cuts needed the last try");
+}
+
+#[test]
 fn a_freeze_that_ran_out_is_tried_again() {
     let world = World::new(9);
     let mut copier = copier(&world);

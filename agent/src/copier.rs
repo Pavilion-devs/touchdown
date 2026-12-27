@@ -91,7 +91,7 @@ pub struct Rules {
     /// The most that is read into memory during a freeze, at the first try. Every other one may take twice as much as
     /// the one before, as a server that writes a lot never leaves little.
     pub most_left: u64,
-    /// The most that is ever read into memory.
+    /// The most that is ever read into memory. The last try reads nothing into it.
     pub most_memory: u64,
     pub longest_freeze: Duration,
     /// How often to try a cut before giving up.
@@ -248,6 +248,13 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             freezer.freeze(self.rules.longest_freeze)?;
             let tried = if hold {
                 self.cut_and_hold(freezer, began)
+            } else if tries == self.rules.tries {
+                // The last try takes no memory, and holds the server for as long as it takes to send what is left.
+                self.cut_and_hold(freezer, began).and_then(|held| match held {
+                    Ok((left, _, hash)) if freezer.thaw()? => Ok(Ok((left, Some(began.elapsed()), hash))),
+                    Ok(_) => Ok(Err("the freeze ran out of time".into())),
+                    Err(reason) => Ok(Err(reason)),
+                })
             } else {
                 let most_left = self.rules.most_left << (tries - 1).min(16);
                 self.cut_and_go_on(freezer, began, most_left.min(self.rules.most_memory))
