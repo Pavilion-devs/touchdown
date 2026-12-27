@@ -13,3 +13,6 @@ secrets/
 PLAN.md
 virtax-research.md
 goal.md
+
+# put together by site/build.py
+site/out/

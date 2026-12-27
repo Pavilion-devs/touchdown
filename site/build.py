@@ -1,0 +1,62 @@
+"""Puts the pages together into `out`, which any web server can serve as it is.   build.py"""
+import pathlib
+import re
+import shutil
+
+HERE = pathlib.Path(__file__).parent
+OUT, SITE = HERE / "out", "https://usetouchdown.xyz"
+MENU = [("replay", "Replay"), ("tests", "Tests"), ("architecture", "Architecture"), ("docs", "Docs")]
+MARK = '<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#2b2f2f"/><path d="M7 28h24" stroke="#d4ee24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5.500 4.500"/><path d="M8 9.500l4 .6 3 4 11.500 3.200a3 3 0 0 1-1.300 5.800L11 19.500a3 3 0 0 1-2-2Z" fill="#fff"/></svg>'
+COPY = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg>'
+
+shutil.rmtree(OUT, ignore_errors=True)
+shutil.copytree(HERE / "fonts", OUT / "fonts")
+for name in ("style.css", "tests.json"):
+    shutil.copy(HERE / name, OUT)
+for page in sorted((HERE / "pages").glob("*.html")):
+    head, body = page.read_text().split("\n---\n", 1)
+    about = dict(line.split(": ", 1) for line in head.splitlines())
+    # A command to copy: <copy>words</copy>
+    body = re.sub(r"<copy>(.*?)</copy>", lambda m: f'<div class="command"><code>{m[1]}</code><button type="button" class="copy">{COPY}<span>Copy</span></button></div>', body, flags=re.S)
+    where = "" if page.stem in ("home", "404") else page.stem
+    menu = "".join(f'<a href="/{to}/"{" aria-current=page" if to == page.stem else ""}>{word}</a>' for to, word in MENU)
+    title = about["title"] if page.stem == "home" else f"{about['title']}, Touchdown"
+    whole = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#8fbdf1">
+<title>{title}</title>
+<meta name="description" content="{about['about']}">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{about['about']}">
+<link rel="canonical" href="{SITE}/{where + '/' if where else ''}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232b2f2f'/%3E%3Cpath d='M6 21h20' stroke='%23d4ee24' stroke-width='3' stroke-linecap='round' stroke-dasharray='5 4'/%3E%3Cpath d='M6 9l16 5a3 3 0 0 1-1 4L9 15Z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/wix-madefor-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip dark" href="#main">Skip to the page</a>
+<header class="top wide">
+  <a class="logo" href="/">{MARK}Touchdown</a>
+  <nav aria-label="Pages">{menu}</nav>
+  <a class="dark" href="/docs/#start">Start</a>
+</header>
+<main id="main">
+{body.strip()}
+</main>
+<footer class="foot wide"><p>Touchdown moves live Linux servers into <a href="https://virtax.dev">Virtax</a>.</p><p><a href="https://github.com/Pavilion-devs/touchdown">Read the code</a></p></footer>
+<script>
+document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {{
+  const word = b.querySelector("span"), was = word.textContent, from = b.dataset.from ? document.querySelector(b.dataset.from).innerText : b.parentElement.querySelector("code").textContent;
+  await navigator.clipboard.writeText(from); word.textContent = "Copied"; setTimeout(() => (word.textContent = was), 1600);
+}});
+</script>
+</body>
+</html>
+"""
+    to = OUT / (f"{page.stem}.html" if page.stem == "404" else f"{where}/index.html" if where else "index.html")
+    to.parent.mkdir(parents=True, exist_ok=True)
+    to.write_text(whole)
+    print(to.relative_to(HERE), len(whole))
