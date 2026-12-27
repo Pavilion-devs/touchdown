@@ -459,7 +459,10 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         old_address(&order.facts, &mut changes)?;
         clock.step("old address");
         old_host(&mut changes)?;
-        postgresql(&order.facts, &mut changes)?;
+        // Who reports takes it away again.
+        if order.report {
+            postgresql(&order.facts, &mut changes)?;
+        }
     }
     clock.step("old host");
     let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes, &mut clock)? };
@@ -712,9 +715,8 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
     let runs = old.units.iter().any(|unit| unit.name.starts_with("postgresql@") && unit.state == State::Runs);
     let unit = ["/usr/lib", "/lib"].map(|folder| read(&format!("{folder}/systemd/system/postgresql@.service")));
     // Where somebody has it start in another way, that is how it starts here.
-    let own = fs::read_dir("/etc/systemd/system").into_iter().flatten().flatten();
-    let own = own.filter(|file| file.file_type().is_ok_and(|kind| !kind.is_symlink()));
-    let own = own.filter(|file| file.file_name().to_string_lossy().starts_with("postgresql@")).count() > 0;
+    let mut own = fs::read_dir("/etc/systemd/system").into_iter().flatten().flatten();
+    let own = own.any(|file| file.file_name().to_string_lossy().starts_with("postgresql@"));
     if !runs || own || !unit.iter().any(|unit| unit.lines().any(|line| line.trim() == THEIRS)) {
         return Ok(());
     }
@@ -868,12 +870,13 @@ fn report(order: &Order) -> Result<()> {
 
 /// Takes that away again, when the copy has said all it had to.
 pub fn no_more_reports() {
-    for path in POSTGRESQL {
-        let _ = fs::remove_file(path);
+    let [script, setting] = POSTGRESQL;
+    let _ = fs::remove_file(setting);
+    let _ = fs::remove_dir(Path::new(setting).parent().unwrap_or(Path::new(OURS)));
+    // This has systemd read its units again. The script has to be there for as long as they name it.
+    if run(&["systemctl", "disable", "--quiet", REPORT]).is_ok() {
+        let _ = fs::remove_file(script);
     }
-    let _ = fs::remove_dir(Path::new(POSTGRESQL[1]).parent().unwrap_or(Path::new(OURS)));
-    // This has systemd read its units again.
-    let _ = run(&["systemctl", "disable", "--quiet", REPORT]);
     for path in [&format!("/etc/systemd/system/{REPORT}"), EXPECTED, PROGRAM] {
         let _ = fs::remove_file(path);
     }

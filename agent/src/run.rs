@@ -33,7 +33,8 @@ const USAGE: &str = "usage:
         commit after `leave`: raises the fence for good, so that another can take the server's place, and ends. If the
                server had been let go before, it stays as it is, as after `thaw`
         before WORDS
-               has a shell run WORDS before each time that the server is held from now on. If that fails, it is not held
+               has a shell run WORDS before each time that the server is held from now on. If that fails, it is not held.
+               Without WORDS nothing is run any more
         stop   ends, as the end of the input does
   touchdown-agent settle [alone]
       finds out whether a landing was committed, and calls it off if it was not. A server that stopped in the middle of
@@ -329,8 +330,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                         return Ok(());
                     }
                 }
-                Some(order) if order.starts_with("before ") => {
-                    order["before ".len()..].trim().clone_into(&mut self.before);
+                Some(order) if order == "before" || order.starts_with("before ") => {
+                    order["before".len()..].trim().clone_into(&mut self.before);
                 }
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {

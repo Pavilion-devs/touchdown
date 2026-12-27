@@ -17,7 +17,7 @@ old 'touch /root/unable'; echo rehearse >&3; E=$(event rehearsed 60) || fail "th
 echo rehearse >&3; E=$(event rehearsed 500 2) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"; say "      rehearsed: up $(of "$E" up_seconds | xargs printf %.1f) s after the copy got its disk"
 old 'systemd-run -q --unit=extra python3 -m http.server 3001; sleep 1'; echo land >&3; went 60 'has changed since the rehearsal'; old 'systemctl stop extra'; unharmed "a changed server"; ok "nor when the old server has changed since: $(of "$E" why | cut -d: -f3-)"
 
-old 'touch /root/unable'; echo land >&3; went 60 'the database is away'; old 'rm /root/unable'; unharmed "a command that fails in the landing"; ok "nor when that command fails in the landing"
+old 'touch /root/unable'; echo land >&3; went 60 'the database is away'; echo before >&3; unharmed "a command that fails in the landing"; ok "nor when that command fails in the landing. From here on it would still fail, and is not run any more"
 old 'touch /root/broken; sync'; echo land >&3; went 150 'lacks something that it had in the rehearsal'; unharmed "a new server that lacks something"; ok "the new server lacks something in the last moment, and the old one goes on: $(of "$E" why | cut -c1-150)"
 old 'rm /root/broken'; echo land >&3; event holding 150 2 > /dev/null || fail "the landing"; echo around >&3; t=$(now); went 60 'told to go around'; flows || fail "nobody is served"; ok "told to go around while the old server is held: people are served again after $(since "$t") s"; unharmed "told to go around"
 

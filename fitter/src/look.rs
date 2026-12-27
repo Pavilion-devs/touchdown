@@ -52,12 +52,14 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
     let wanted: BTreeSet<(bool, u16)> = compare::expected(old);
     let began = Instant::now();
     let (mut ready, mut last, mut looked) = (Some(ready), None, Instant::now());
-    let mut until = u64::MAX;
+    let (mut until, mut glanced) = (u64::MAX, None);
     while began.elapsed() < most {
         // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
         // now takes time from the start itself.
-        if ready.is_some() && wanted.is_subset(&open()) {
+        let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > Duration::from_millis(100));
+        if ready.is_some() && rested && wanted.is_subset(&open()) {
             let mut now = glance();
+            glanced = Some(Instant::now());
             if ["starting", "initializing"].contains(&now.state.as_str()) {
                 now.state = "far enough".into();
             }
@@ -111,7 +113,7 @@ fn waited(old: &Facts, until: u64) -> Vec<Step> {
     const ASKED: &str = "--property=Id,After,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,\
                          InactiveEnterTimestampMonotonic";
     let all = chain::read(&output(&["systemctl", "show", ASKED, "*"]));
-    let services = old.units.iter().map(|unit| unit.name.as_str()).filter(|name| name.ends_with(".service"));
+    let services = compare::needed(old).map(|unit| unit.name.as_str()).filter(|name| name.ends_with(".service"));
     chain::chain(&all, &services.collect::<Vec<_>>(), until)
 }
 

@@ -37,7 +37,8 @@ const USAGE: &str = "usage:
         fix WORDS  has WORDS run by a shell in every copy from now on, before it starts, to put right what it lacks
         before WORDS
                    has WORDS run by a shell on SERVER before each cut from now on, while people are still served. A
-                   database that writes out what it has then starts faster: su postgres -c 'psql -c checkpoint'
+                   database that writes out what it has then starts faster: su postgres -c 'psql -c checkpoint'.
+                   Without WORDS nothing is run any more
         land       has a machine called NAME take the place of SERVER, which is fenced and serves nobody from then on.
                    This needs a rehearsal that passed. If anything is not as it was then, SERVER goes on as before
         around     calls a landing off, up to the moment at which SERVER is fenced
@@ -657,7 +658,7 @@ async fn fly(
                         // It was not there in the last rehearsal.
                         rehearsals.passed = None;
                     }
-                    ["before", _, ..] if !held => agent.order(order.trim()).await?,
+                    ["before", ..] if !held => agent.order(order.trim()).await?,
                     // Not before the copy is made, as the agent writes to the receiver's disk again after this.
                     ["thaw"] if held => {
                         held = false;

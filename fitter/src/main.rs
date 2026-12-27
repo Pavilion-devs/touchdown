@@ -118,14 +118,25 @@ As the first program of a machine it waits for the server's disk, fits it, and l
         Ok(json!({"event": "written", "bytes": bytes}))
     }
 
+    /// Which ports of another machine answer. One that is turned away is tried again, as rules that lead there may come a
+    /// moment after the program.
     fn reach(address: &str, ports: &[&str]) -> Result<Value> {
+        const LONGEST: Duration = Duration::from_secs(3);
+        let answers = |at: SocketAddr| {
+            let began = Instant::now();
+            while let Some(left) = LONGEST.checked_sub(began.elapsed()).filter(|left| !left.is_zero()) {
+                if TcpStream::connect_timeout(&at, left).is_ok() {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
         let tries = ports.iter().map(|port| Ok(SocketAddr::new(address.parse()?, port.parse()?)));
         let tries: Vec<_> = tries
             .collect::<Result<Vec<SocketAddr>>>()?
             .into_iter()
-            .map(|at| {
-                (at.port(), thread::spawn(move || TcpStream::connect_timeout(&at, Duration::from_secs(3)).is_ok()))
-            })
+            .map(|at| (at.port(), thread::spawn(move || answers(at))))
             .collect();
         let answer: Vec<u16> =
             tries.into_iter().filter_map(|(port, tried)| tried.join().ok()?.then_some(port)).collect();

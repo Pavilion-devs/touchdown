@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::facts::{Facts, Port, Started, State};
+use crate::facts::{Facts, Port, Started, State, Unit};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
@@ -58,6 +58,11 @@ pub fn expected(old: &Facts) -> BTreeSet<(bool, u16)> {
     ports.map(|port| (port.udp, port.port)).collect()
 }
 
+/// The units that a copy has to have running.
+pub fn needed(old: &Facts) -> impl Iterator<Item = &Unit> {
+    old.units.iter().filter(|unit| unit.state == State::Runs && !unit.once && !passes_by(&unit.name))
+}
+
 /// Bad things first, and the ones that explain others before those.
 pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
     let mut found = Vec::new();
@@ -82,7 +87,7 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
 
     let why = |why: &str| if why.is_empty() { String::new() } else { format!(": {why}") };
     let mut told: Vec<&str> = Vec::new();
-    for unit in old.units.iter().filter(|unit| unit.state == State::Runs && !unit.once && !passes_by(&unit.name)) {
+    for unit in needed(old) {
         let there = new.units.iter().find(|there| there.name == unit.name);
         if there.is_some_and(|there| there.state == State::Runs) || stuck {
             continue;
@@ -222,7 +227,7 @@ pub fn passes(found: &[Finding]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::{Card, Check, Mount, Unit, Wanted};
+    use crate::facts::{Card, Check, Mount, Wanted};
 
     fn unit(name: &str, state: State, started: Started) -> Unit {
         Unit { name: name.into(), state, started, ..Unit::default() }
