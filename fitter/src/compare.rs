@@ -1,5 +1,7 @@
 //! What a copy lacks of the server it was made of.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::facts::{Facts, Port, Started, State};
@@ -159,6 +161,39 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
     found
 }
 
+/// Whether an address is one that others can use too.
+fn outside(address: &str) -> bool {
+    !address.starts_with("127.") && address != "::1"
+}
+
+/// The ports that the old server has for others, and the copy has too.
+pub fn outward(old: &Facts, new: &Facts) -> Vec<u16> {
+    let mine = |facts: &Facts| -> BTreeSet<u16> {
+        let ports = facts.ports.iter().filter(|port| !port.udp && !by_chance(port) && outside(&port.address));
+        ports.map(|port| port.port).collect()
+    };
+    mine(old).intersection(&mine(new)).copied().collect()
+}
+
+/// What to say of those ports, of which only `answer` answered another machine.
+pub fn unreached(old: &Facts, new: &Facts, answer: &[u16]) -> Vec<Finding> {
+    let own = new.card.as_ref().map(|card| card.addresses.clone()).unwrap_or_default();
+    let mut found = Vec::new();
+    for port in outward(old, new).into_iter().filter(|port| !answer.contains(port)) {
+        let waits = new.ports.iter().filter(|other| !other.udp && other.port == port);
+        let addresses: Vec<&str> = waits.map(|other| other.address.as_str()).collect();
+        let open = addresses.iter().any(|at| ["0.0.0.0", "::"].contains(at) || own.iter().any(|own| own == at));
+        found.push(if open {
+            let what = format!("port {port} does not answer others in the copy: a firewall there may keep them out");
+            Finding { bad: false, what }
+        } else {
+            let at = addresses.join(" and ");
+            Finding { bad: true, what: format!("port {port} waits on {at} only, where nobody from outside gets") }
+        });
+    }
+    found
+}
+
 pub fn passes(found: &[Finding]) -> bool {
     found.iter().all(|finding| !finding.bad)
 }
@@ -254,6 +289,20 @@ mod tests {
             bad(&old, &new),
             ["the start stops in emergency mode: /data wants the disk UUID=dead, which is not here"]
         );
+    }
+
+    #[test]
+    fn a_port_that_others_cannot_reach_is_told() {
+        let mut old = server();
+        old.ports.push(Port { address: "127.0.0.1".into(), ..port(5432, "postgres", "postgresql.service") });
+        old.ports.push(Port { address: "192.0.2.10".into(), ..port(8080, "shop", "shop.service") });
+        assert_eq!(outward(&old, &old), [22, 80, 8080]);
+        let mut new = old.clone();
+        new.card = Some(Card { addresses: vec!["10.64.0.7".into()], ..Card::default() });
+        assert_eq!(unreached(&old, &new, &[22, 80, 8080]), []);
+        let found = unreached(&old, &new, &[22]);
+        assert_eq!(found.iter().map(|finding| finding.bad).collect::<Vec<_>>(), [false, true], "{found:?}");
+        assert!(found[1].what.contains("192.0.2.10"), "{found:?}");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use virtax::{
 };
 
 /// On what a move needs until it is over.
-const PART_OF: &str = "touchdown";
+pub const PART_OF: &str = "touchdown";
 /// On the disks it leaves behind.
 const COPY_OF: &str = "touchdown-copy";
 /// The disk's name in the receiver's machine.
@@ -100,11 +100,7 @@ impl Site {
             .net(Net::new("main", &network.id).egress(Egress::Nothing))
             .wait()
             .await?;
-        let machine = match machine {
-            Arrival::Arrived(machine) => machine.id,
-            Arrival::CalledOff { why, .. } => bail!("Virtax did not start the receiver's machine: {why}"),
-            other => bail!("someone else changed the receiver's machine while it started: {other:?}"),
-        };
+        let machine = arrived(machine, "the receiver's machine")?;
         // The receiver last, as the machine waits for that.
         for (path, bytes, mode) in [(KEY, plan.key.clone().into_bytes(), 0o600), (RECEIVER, receiver, 0o755)] {
             let size = Bytes::new(bytes.len() as u64);
@@ -131,9 +127,10 @@ impl Site {
     }
 
     /// A disk with what the receiver's has at this moment. The receiver has to be told to write nothing until this
-    /// answers.
-    pub async fn copy(&self, name: &str) -> Result<DiskId> {
-        let copy = self.client.disk(&self.replica).copy().name(name).label(COPY_OF, &self.name).wait().await?;
+    /// answers. One that is not `kept` goes when the move is over.
+    pub async fn copy(&self, name: &str, kept: bool) -> Result<DiskId> {
+        let label = if kept { COPY_OF } else { PART_OF };
+        let copy = self.client.disk(&self.replica).copy().name(name).label(label, &self.name).wait().await?;
         Ok(copy.id)
     }
 
@@ -147,6 +144,15 @@ impl Site {
             said.push('\n');
         }
         Ok(said)
+    }
+}
+
+/// The machine that was waited for, if it runs.
+pub fn arrived(machine: Arrival, what: &str) -> Result<MachineId> {
+    match machine {
+        Arrival::Arrived(machine) => Ok(machine.id),
+        Arrival::CalledOff { why, .. } => bail!("Virtax did not start {what}: {why}"),
+        other => bail!("someone else changed {what} while it started: {other:?}"),
     }
 }
 

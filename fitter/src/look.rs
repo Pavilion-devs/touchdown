@@ -298,7 +298,8 @@ mod tests {
         assert_eq!(at, ["/", "/nas"]);
     }
 
-    /// Whatever machine this is, it has a kernel and this program's own socket.
+    /// Whatever server this is, it has a kernel and this program's own socket.
+    #[cfg(target_os = "linux")]
     #[test]
     fn this_machine_can_be_looked_at() {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

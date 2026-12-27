@@ -1,7 +1,7 @@
 name: into virtax
 on:
   push:
-    paths: ["touchdown/**", "receiver/**", "wire/**", "gate/install.sh", ".github/workflows/virtax.yml"]
+    paths: ["touchdown/**", "receiver/**", "wire/**", "fitter/src/**", "fitter/boot/**", "gate/install.sh", ".github/workflows/virtax.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ env:
 jobs:
   into-virtax:
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -29,7 +29,7 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/linker.tar.zst "$LINKER"; echo "$LINKER_SHA256  /tmp/linker.tar.zst" | sha256sum -c -
           mkdir -p /tmp/linker; tar --zstd -xf /tmp/linker.tar.zst -C /tmp/linker; sudo install -m 755 /tmp/linker/bpf-linker /usr/local/bin/
           get() { sudo timeout -k 5 120 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y musl-tools openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools && break; done
+          for try in 1 2 3; do get update && get install -y musl-tools openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools fdisk grub-efi-amd64-bin grub-common && break; done
           wait $a
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' agent/ebpf/rust-toolchain.toml)" --profile minimal --component rust-src --no-self-update
       - uses: actions/cache@v4
@@ -41,17 +41,19 @@ jobs:
       - name: Build
         run: |
           cargo +$RUST build --release --locked --target $TARGET
-          mkdir -p bin; cp target/$TARGET/release/touchdown{,-agent,-receiver} bin/; ls -l bin
+          mkdir -p bin; cp target/$TARGET/release/touchdown{,-agent,-receiver,-fitter} bin/; bash fitter/boot/make.sh bin/touchdown-boot.img; ls -l bin
       - name: Install Virtax, with an outside world next to it
         run: |
           sudo bash touchdown/test/world.sh 10
           CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
+      - name: Rehearse the landing of a stubborn server
+        run: timeout 1200 bash touchdown/test/rehearse.sh bin out/rehearse
       - name: Copy a running server into Virtax
-        run: timeout 1200 bash touchdown/test/into-virtax.sh bin out
+        run: timeout 1200 bash touchdown/test/into-virtax.sh bin out/copy
       - name: Logs
         if: always()
         run: |
-          mkdir -p out; sudo chmod -R a+rX out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
+          mkdir -p out; sudo chmod -R a+rX out; (echo '```'; cat out/*/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
           sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
           sudo ip netns exec world ip addr > out/network.txt 2>&1; ip addr >> out/network.txt; ip route >> out/network.txt; sudo nft list ruleset >> out/network.txt 2>&1 || true
       - uses: actions/upload-artifact@v4

@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 /// How to reach a server: the words of an ssh command, and then its name.
+#[derive(Clone)]
 pub struct Way {
     pub ssh: Vec<String>,
     pub server: String,
