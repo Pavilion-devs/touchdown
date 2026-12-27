@@ -10,7 +10,7 @@ addr(){ # the address of a machine
 
 clean(){ tr -d '\r' < "$O/console-$1.txt" | sed -E 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
 record(){ # machine name: keeps what its console says, from as soon as it runs
-  ( for _ in $(seq 100); do sleep 200 | script -qefc "timeout 200 vx machine console $1" "$O/console-$2.txt" > /dev/null 2>&1; grep -q 'phase it is in' "$O/console-$2.txt" || break; sleep .1; done ) > /dev/null 2>&1 & }
+  ( vx machine wait "$1" running; script -qefc "timeout 200 vx machine console $1" "$O/console-$2.txt" < <(sleep 200) ) > /dev/null 2>&1 & }
 report(){ # name ok: what the server says about itself, or the end of its console when it did not start
   [ "$2" = yes ] || { clean "$1" | grep -v '^ *$' | tail -12 | cut -c1-160 | sed 's/^/      | /' | tee -a "$R"; return; }
   for _ in $(seq 20); do grep -qa TD-END "$O/console-$1.txt" && break; sleep 1; done; clean "$1" | sed -n '/TD-REPORT/,/TD-END/p' | sed 's/^/      /' | tee -a "$R"; }
@@ -60,7 +60,7 @@ land(){ # machine name: copies the server's disk, gives it to the waiting machin
 gone(){ vx machine stop "$1" --force --wait; vx machine remove "$1" --disks all; }
 b=$(vx disk copy "$KERN" --name warm-boot --json | id); vx disk wait "$b"; t=$(now)
 W=$(vx machine create "$b" --kind efi --name warm --cpus 2 --memory 2G --net "eth0=$NET" --json | id) || die "5, waiting machine"
-record "$W" warm; for i in $(seq 160); do clean warm 2>/dev/null | grep -q 'Waiting for root file system' && break; sleep .25; done; say "   waiting for its disk after $(since "$t") s"
+record "$W" warm; for i in $(seq 160); do clean warm 2>/dev/null | grep -q 'waiting for the server disk' && break; sleep .25; done; say "   waiting for its disk after $(since "$t") s"
 t=$(now); P=$(vx machine capture "$W" --name waiting --json | id) && vx point wait "$P" && say "   captured while waiting, point ready in $(since "$t") s"
 land "$W" warm; gone "$W"
 

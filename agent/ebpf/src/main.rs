@@ -19,8 +19,8 @@ use core::intrinsics::{AtomicOrdering, atomic_xadd};
 use aya_ebpf::{
     Global,
     bindings::BPF_F_MMAPABLE,
-    macros::{map, tracepoint},
-    maps::Array,
+    btf_maps::Array,
+    macros::{btf_map, tracepoint},
     programs::TracePointContext,
 };
 
@@ -70,12 +70,15 @@ pub struct Counts {
     pub lost: u64,
 }
 
-#[map]
-static MARKS: Array<[u8; PAGE as usize]> = Array::with_max_entries(1, BPF_F_MMAPABLE);
-#[map]
-static RANGES: Array<Range> = Array::with_max_entries(MOST_RANGES, BPF_F_MMAPABLE);
-#[map]
-static COUNTS: Array<Counts> = Array::with_max_entries(1, BPF_F_MMAPABLE);
+/// The agent maps these into its own memory, so that reading them costs no call into the kernel.
+const MAPPED: usize = BPF_F_MMAPABLE as usize;
+/// One page for each 256 MiB of the disk. The agent makes it as long as the disk needs before it loads the programs.
+#[btf_map]
+static MARKS: Array<[u8; PAGE as usize], 1, MAPPED> = Array::new();
+#[btf_map]
+static RANGES: Array<Range, { MOST_RANGES as usize }, MAPPED> = Array::new();
+#[btf_map]
+static COUNTS: Array<Counts, 1, MAPPED> = Array::new();
 
 #[tracepoint(category = "block", name = "block_rq_issue")]
 pub fn issued(ctx: TracePointContext) -> u32 {
