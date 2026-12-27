@@ -69,6 +69,8 @@ struct Clock {
     held: Instant,
     last: Instant,
     steps: serde_json::Map<String, Value>,
+    /// What the new machine spent the step `fit` on.
+    fitting: Value,
 }
 
 impl Clock {
@@ -154,6 +156,7 @@ impl Landing<'_> {
             held: now.checked_sub(Duration::from_secs_f64(frozen / 1e3)).unwrap_or(now),
             last: now,
             steps: serde_json::Map::from_iter([("last_blocks_ms".to_owned(), json!(frozen))]),
+            fitting: Value::Null,
         };
         let until = tokio::time::Instant::from_std(clock.held + self.longest);
         tokio::select! {
@@ -182,8 +185,9 @@ impl Landing<'_> {
         clock.step("copy");
         new.give(disk).await?;
         clock.step("plug");
-        new.ear.wait_for(&["fitted"], until).await?;
+        let mut fitted = new.ear.wait_for(&["fitted"], until).await?;
         clock.step("fit");
+        clock.fitting = fitted["took"].take();
         let said = new.ear.wait_for(&["ready", "seen"], until).await?;
         clock.step("start");
         let address = if said["event"] == "ready" {
@@ -285,7 +289,7 @@ impl Landing<'_> {
         site::hand_over(self.client, self.name, &new.id).await?;
         Ok(json!({
             "event": "landed", "name": self.name, "machine": new.id.to_string(), "open": open,
-            "pause_ms": pause.as_secs_f64() * 1e3, "steps": clock.steps,
+            "pause_ms": pause.as_secs_f64() * 1e3, "steps": clock.steps, "fitting": clock.fitting,
         }))
     }
 }

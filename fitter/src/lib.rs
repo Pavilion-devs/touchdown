@@ -6,6 +6,7 @@
 //! copy, once it runs, it looks again and says over the serial port what it sees, so that even a copy without a network
 //! can tell what is wrong with it. It never changes the old server or the receiver's disk.
 
+pub mod chain;
 pub mod compare;
 pub mod cpio;
 pub mod facts;

@@ -9,8 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use touchdown_fitter::compare;
-use touchdown_fitter::facts::{Card, Check, Facts, Mount, Port, Started, State, Unit, Wanted};
+use touchdown_fitter::facts::{Card, Check, Facts, Mount, Port, Started, State, Step, Unit, Wanted};
+use touchdown_fitter::{chain, compare};
 
 /// What a command wrote, whether it succeeded or not. Nothing when there is no such command.
 fn output(words: &[&str]) -> String {
@@ -36,11 +36,12 @@ pub fn look(checks: &[String]) -> Facts {
         memory: memory.and_then(|kib| kib.trim().parse::<u64>().ok()).unwrap_or(0) << 10,
         state: output(&["systemctl", "is-system-running"]).trim().to_owned(),
         card: card(),
-        units: units(),
+        units: units(&at_boot()),
         ports: ports(&owners()),
         mounts: mounts(&read("/proc/self/mounts")),
         fstab: fstab(&read("/etc/fstab")),
         checks: checks.iter().map(|command| check(command)).collect(),
+        chain: vec![],
     }
 }
 
@@ -51,15 +52,17 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
     let wanted: BTreeSet<(bool, u16)> = compare::expected(old);
     let began = Instant::now();
     let (mut ready, mut last, mut looked) = (Some(ready), None, Instant::now());
+    let mut until = u64::MAX;
     while began.elapsed() < most {
         // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
         // now takes time from the start itself.
         if ready.is_some() && wanted.is_subset(&open()) {
-            let mut now = look(&[]);
+            let mut now = glance();
             if ["starting", "initializing"].contains(&now.state.as_str()) {
                 now.state = "far enough".into();
             }
             if compare::passes(&compare::compare(old, &now)) && checks.iter().all(|command| check(command).passed) {
+                until = up();
                 ready.take().into_iter().for_each(|ready| ready(&now));
             }
         }
@@ -68,16 +71,48 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
             let state = output(&["systemctl", "is-system-running"]);
             // A service that ends right after it was started, or is started again and again, takes a moment to show it.
             if !["starting", "initializing", ""].contains(&state.trim()) {
-                let now = (state, units(), open().len());
+                let now = (state, units(&BTreeSet::new()), open().len());
                 if last.as_ref() == Some(&now) {
                     break;
                 }
                 last = Some(now);
             }
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(20));
     }
-    look(checks)
+    Facts { chain: waited(old, until), ..look(checks) }
+}
+
+/// What tells whether a copy has all that the old server has, and no more, as everyone waits for the answer.
+fn glance() -> Facts {
+    thread::scope(|scope| {
+        let state = scope.spawn(|| output(&["systemctl", "is-system-running"]).trim().to_owned());
+        let card = scope.spawn(card);
+        Facts {
+            units: units(&BTreeSet::new()),
+            ports: ports(&BTreeMap::new()),
+            mounts: mounts(&read("/proc/self/mounts")),
+            fstab: fstab(&read("/etc/fstab")),
+            state: state.join().unwrap_or_default(),
+            card: card.join().unwrap_or_default(),
+            ..Facts::default()
+        }
+    })
+}
+
+/// For how long the kernel has run, in microseconds.
+fn up() -> u64 {
+    let seconds = read("/proc/uptime").split_whitespace().next().and_then(|up| up.parse::<f64>().ok());
+    seconds.map_or(u64::MAX, |seconds| (seconds * 1e6) as u64)
+}
+
+/// What this start waited for until all that the old server has was there, which was at `until`.
+fn waited(old: &Facts, until: u64) -> Vec<Step> {
+    const ASKED: &str = "--property=Id,After,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,\
+                         InactiveEnterTimestampMonotonic";
+    let all = chain::read(&output(&["systemctl", "show", ASKED, "*"]));
+    let services = old.units.iter().map(|unit| unit.name.as_str()).filter(|name| name.ends_with(".service"));
+    chain::chain(&all, &services.collect::<Vec<_>>(), until)
 }
 
 fn check(command: &str) -> Check {
@@ -128,12 +163,16 @@ fn card() -> Option<Card> {
 
 const FIREWALLS: [&str; 4] = ["firewalld.service", "netfilter-persistent.service", "nftables.service", "ufw.service"];
 
-fn units() -> Vec<Unit> {
+/// The units that systemd starts by itself.
+fn at_boot() -> BTreeSet<String> {
+    let all = output(&["systemctl", "list-dependencies", "--plain", "--no-pager", "default.target"]);
+    all.lines().map(|line| line.trim().to_owned()).collect()
+}
+
+fn units(at_boot: &BTreeSet<String>) -> Vec<Unit> {
     const ASKED: &str =
         "--property=Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy,NRestarts,Result,FragmentPath";
     let all = output(&["systemctl", "show", ASKED, "*.service", "*.mount", "*.swap", "*.socket", "*.timer"]);
-    let at_boot = output(&["systemctl", "list-dependencies", "--plain", "--no-pager", "default.target"]);
-    let at_boot: BTreeSet<&str> = at_boot.lines().map(str::trim).collect();
     let mut units = Vec::new();
     for unit in all.split("\n\n") {
         let unit: BTreeMap<&str, &str> = unit.lines().filter_map(|line| line.split_once('=')).collect();

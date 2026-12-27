@@ -23,7 +23,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use touchdown_fitter::compare::OF_THE_OLD_HOST;
 use touchdown_fitter::cpio;
-use touchdown_fitter::facts::{Card, Facts};
+use touchdown_fitter::facts::{Card, Facts, State, Step};
 use touchdown_fitter::settings::{self, Place, Start};
 use touchdown_wire as wire;
 
@@ -37,6 +37,8 @@ pub const ORDER: &str = "/touchdown/order.json";
 const STARTS: &str = "/touchdown/starts";
 /// Our own things in the copy.
 const OURS: &str = "/etc/touchdown";
+/// How PostgreSQL is started this once.
+const POSTGRESQL: [&str; 2] = ["/etc/touchdown/postgresql", "/etc/systemd/system/postgresql@.service.d/touchdown.conf"];
 /// Not where programs belong, but other folders may be on a disk that is missing when it has to tell just that.
 const PROGRAM: &str = "/etc/touchdown/fitter";
 const EXPECTED: &str = "/etc/touchdown/expected.json";
@@ -81,6 +83,22 @@ pub struct Known {
 pub struct Fitted {
     pub changes: Vec<String>,
     pub known: Known,
+    /// What it was spent on.
+    pub took: Vec<Step>,
+}
+
+/// Tells what time is spent on.
+struct Clock(Instant, Vec<Step>);
+
+impl Clock {
+    fn start() -> Self {
+        Self(Instant::now(), vec![])
+    }
+
+    fn step(&mut self, name: &str) {
+        self.1.push(Step { name: name.into(), seconds: self.0.elapsed().as_secs_f32() });
+        self.0 = Instant::now();
+    }
 }
 
 /// Fits the disk that has this serial number.
@@ -123,9 +141,11 @@ fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
         let from = format!("{ROOT}/boot/{from}-{kernel}");
         fs::copy(&from, format!("{ours}/{to}")).with_context(|| format!("the copy has no {from}"))?;
     }
+    // Without `quiet` the server waits for each line that it says as it starts, as a serial port takes a while for every
+    // letter. That is most of a second, and this is the only start for which somebody waits. What goes wrong is said still.
     let menu = format!(
         "echo \"Touchdown: starting the server's own kernel, which waits for the server's disk\"\n\
-         linux ($root)/touchdown/vmlinuz {words} rdinit=/touchdown/fitter\n\
+         linux ($root)/touchdown/vmlinuz {words} quiet rdinit=/touchdown/fitter\n\
          initrd ($root)/touchdown/initrd ($root)/touchdown/fitter\nboot\n"
     );
     fs::write(format!("{ours}/start.cfg"), menu)?;
@@ -152,6 +172,7 @@ pub fn is_fitted(serial: &str, order: &Order) -> Result<bool> {
 }
 
 fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<()>) -> Result<Fitted> {
+    let mut clock = Clock::start();
     let disk = disk(serial)?;
     let partitions = partitions(&disk)?;
     fs::create_dir_all(ROOT)?;
@@ -182,6 +203,7 @@ fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<
         order.partitions.insert(*number, names(device)?);
     }
     order.devices = partitions;
+    clock.step("mount");
 
     // The rest happens with the copy as the whole world, so that its links lead where they lead there. The folder of the
     // images is outside of it, and so goes along open.
@@ -201,9 +223,14 @@ fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<
     let said = inside.wait_with_output()?;
     let fitted: Result<Fitted, String> = serde_json::from_slice(&said.stdout).context("the fitting ended early")?;
     let fitted = fitted.map_err(anyhow::Error::msg).and_then(|fitted| then(&fitted).map(|()| fitted));
+    clock.0 = Instant::now();
     // Nothing of it may be only in this machine's memory when the disk is taken away.
     mounted.end()?;
-    fitted
+    clock.step("unmount");
+    let mut fitted = fitted?;
+    clock.1.splice(1..1, fitted.took);
+    fitted.took = clock.1;
+    Ok(fitted)
 }
 
 /// What was mounted, in this order.
@@ -403,6 +430,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         if folder { fs::remove_dir_all(path) } else { fs::remove_file(path) }.with_context(|| (*path).to_owned())?;
     }
     fs::create_dir_all(format!("{OURS}/before"))?;
+    let mut clock = Clock::start();
     let mut changes = Vec::new();
     let place = |what: &str| placed(order, what);
     let table = read("/etc/fstab");
@@ -429,8 +457,11 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         network(&order.facts, &mut changes)?;
         old_address(&order.facts, &mut changes)?;
         old_host(&mut changes)?;
+        postgresql(&order.facts, &mut changes)?;
     }
+    clock.step("settings");
     let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes)? };
+    clock.step("drivers");
     let start = boot(place, &order.facts.kernel, &mut changes)?;
     let known = Known { start, images: made };
     if let Some(before) = &order.known {
@@ -449,7 +480,8 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         report(order)?;
     }
     write(FITTED, &order.id, 0o644)?;
-    Ok(Fitted { changes, known })
+    clock.step("rest");
+    Ok(Fitted { changes, known, took: clock.1 })
 }
 
 /// `/dev/disk/by-uuid/x` is another way to write `UUID=x`.
@@ -661,6 +693,27 @@ fn old_host(changes: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// Debian and Ubuntu start PostgreSQL with a script that sleeps for two seconds after it is ready, to see whether it stays
+/// so. All that needs the database waits for that. So the script goes on as ever, but nobody waits for its end once
+/// PostgreSQL has written down itself that it is ready, which is what `pg_ctl` goes by too. This is for the first start only.
+fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
+    const THEIRS: &str = "ExecStart=-/usr/bin/pg_ctlcluster --skip-systemctl-redirect %i start";
+    let runs = old.units.iter().any(|unit| unit.name.starts_with("postgresql@") && unit.state == State::Runs);
+    let unit = ["/usr/lib", "/lib"].map(|folder| read(&format!("{folder}/systemd/system/postgresql@.service")));
+    // Where somebody has it start in another way, that is how it starts here.
+    let own = fs::read_dir("/etc/systemd/system").into_iter().flatten().flatten();
+    let own = own.filter(|file| file.file_type().is_ok_and(|kind| !kind.is_symlink()));
+    let own = own.filter(|file| file.file_name().to_string_lossy().starts_with("postgresql@")).count() > 0;
+    if !runs || own || !unit.iter().any(|unit| unit.lines().any(|line| line.trim() == THEIRS)) {
+        return Ok(());
+    }
+    let [script, setting] = POSTGRESQL;
+    write(script, include_str!("postgresql.sh"), 0o755)?;
+    write(setting, format!("[Service]\nExecStart=\nExecStart=-/bin/sh {script} %i\n"), 0o644)?;
+    changes.push("PostgreSQL's first start is over when it is ready, and not two seconds later".into());
+    Ok(())
+}
+
 /// Virtax's disks need drivers that a server on other disks may have left out of its start-up image. Answers the images
 /// that were there by their hashes, and whether another took its place.
 fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTreeMap<String, bool>> {
@@ -797,6 +850,11 @@ fn report(order: &Order) -> Result<()> {
 
 /// Takes that away again, when the copy has said all it had to.
 pub fn no_more_reports() {
+    for path in POSTGRESQL {
+        let _ = fs::remove_file(path);
+    }
+    let _ = fs::remove_dir(Path::new(POSTGRESQL[1]).parent().unwrap_or(Path::new(OURS)));
+    // This has systemd read its units again.
     let _ = run(&["systemctl", "disable", "--quiet", REPORT]);
     for path in [&format!("/etc/systemd/system/{REPORT}"), EXPECTED, PROGRAM] {
         let _ = fs::remove_file(path);

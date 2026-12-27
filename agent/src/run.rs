@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,6 +32,8 @@ const USAGE: &str = "usage:
                as `land`, for so long at the most, and with a fence in place around the server
         commit after `leave`: raises the fence for good, so that another can take the server's place, and ends. If the
                server had been let go before, it stays as it is, as after `thaw`
+        before WORDS
+               has a shell run WORDS before each time that the server is held from now on. If that fails, it is not held
         stop   ends, as the end of the input does
   touchdown-agent settle [alone]
       finds out whether a landing was committed, and calls it off if it was not. A server that stopped in the middle of
@@ -208,6 +210,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         audit: options.audit,
         hold: options.hold,
         receiver: to,
+        before: String::new(),
         cuts: 0,
         doubts: Doubts::default(),
     };
@@ -291,6 +294,8 @@ struct State<'a, D, M, T: Dial> {
     audit: u64,
     hold: Duration,
     receiver: Vec<SocketAddr>,
+    /// What a shell runs before each time that the server is held.
+    before: String,
     cuts: u32,
     doubts: Doubts,
 }
@@ -304,6 +309,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             let pace = MOST_DATA as f64 / self.audit.max(1) as f64;
             let wait = Duration::from_secs_f64(pace.min(1.0));
             match self.orders.next(wait).as_deref() {
+                Some("cut" | "land") if !self.ready() => {}
                 Some("cut") => {
                     let cut = self.copier.cut(self.freezer, false)?;
                     self.report("cut", &cut);
@@ -322,6 +328,9 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                     if !self.leave(Duration::from_secs(longest))? {
                         return Ok(());
                     }
+                }
+                Some(order) if order.starts_with("before ") => {
+                    order["before ".len()..].trim().clone_into(&mut self.before);
                 }
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {
@@ -350,6 +359,35 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         }
     }
 
+    /// Runs what the user wants to have done before the server is held, such as that a database writes out what it has, so
+    /// that it has less to recover in the copy. People are still served meanwhile.
+    fn before(&self) -> Result<()> {
+        if self.before.is_empty() {
+            return Ok(());
+        }
+        let began = Instant::now();
+        // `timeout` is there wherever a shell is, and nothing else goes on until this ends.
+        let mut shell = Command::new("timeout");
+        shell.args(["60", "/bin/sh", "-c", &self.before]).current_dir("/").stdin(Stdio::null());
+        let ran = shell.output().context("there is no `timeout` on this server")?;
+        let said = [ran.stdout, ran.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        let last = said.trim().lines().last().unwrap_or("it said nothing");
+        let how = if ran.status.code() == Some(124) { "took longer than 60 s" } else { "failed" };
+        ensure!(ran.status.success(), "`{}`, which is to run before the server is held, {how}: {last}", self.before);
+        say(json!({"event": "before", "seconds": began.elapsed().as_secs_f32()}));
+        Ok(())
+    }
+
+    /// Whether there can be a cut now.
+    fn ready(&self) -> bool {
+        let ran = self.before();
+        if let Err(why) = &ran {
+            say(json!({"event": "unable", "why": format!("{why:#}")}));
+        }
+        ran.is_ok()
+    }
+
     /// Makes the last cut, and holds the server from then on.
     fn hold(&mut self, longest: Duration) -> Result<()> {
         self.copier.rules.longest_freeze = longest;
@@ -363,12 +401,15 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// which is not so once that is done.
     fn leave(&mut self, longest: Duration) -> Result<bool> {
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
-        let built = Fence::build(&ssh, &self.receiver).and_then(|fence| {
+        // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
+        let built = self.before().and_then(|()| Fence::build(&ssh, &self.receiver)).and_then(|fence| {
             // This goes through it too.
             say(json!({"event": "fence"}));
             fence.prove()?;
             // Written before the server is held, so the copy has it too, where the fitter takes it away.
             fence::keep(&ssh)?;
+            // The user may have thought better of it, and then nobody has to wait at all.
+            ensure!(self.orders.next(Duration::ZERO).is_none(), "told to go around");
             Ok(fence)
         });
         let ended = match built {

@@ -24,6 +24,16 @@ pub struct Facts {
     pub mounts: Vec<Mount>,
     pub fstab: Vec<Wanted>,
     pub checks: Vec<Check>,
+    /// What a copy waited for until it had all that the old server has, the last first.
+    pub chain: Vec<Step>,
+}
+
+/// One thing that others had to wait for as a server started.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    /// A unit of systemd.
+    pub name: String,
+    pub seconds: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

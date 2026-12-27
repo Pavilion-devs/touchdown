@@ -54,7 +54,9 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
     if !fit::is_fitted(DISK, &order)? {
         let fitted = fit::fit(DISK, order)?;
         let seconds = began.elapsed().as_secs_f32();
-        serial::say(&json!({"event": "fitted", "changes": fitted.changes, "seconds": seconds}))?;
+        // Briefly, as everyone waits for this, and a serial port is slow.
+        let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "seconds": seconds});
+        serial::say(&said)?;
     }
     for (_, at) in OF_THE_KERNEL.iter().rev() {
         fit::unmount(at)?;

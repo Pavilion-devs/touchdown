@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use touchdown_fitter::compare::{self, Finding};
-use touchdown_fitter::facts::Facts;
+use touchdown_fitter::facts::{Facts, Step};
 use virtax::DiskId;
 
 use crate::hangar::{Hangar, PATIENCE, Prepared, Stuck, Waiting, Wishes, judged};
@@ -17,6 +17,8 @@ pub struct Rehearsed {
     /// From the moment at which the copy got its disk until it had started all that the old server has. Not there when it
     /// never had.
     pub up: Option<Duration>,
+    /// What that was spent on.
+    pub chain: Vec<Step>,
     /// What a landing needs, when it passed.
     pub passed: Option<Passed>,
 }
@@ -60,15 +62,15 @@ pub async fn rehearse(
         },
         Err(_) => {
             let _ = hangar.throw_away(&disk).await;
-            Ok((vec![], vec![], None))
+            Ok((vec![], vec![], None, vec![]))
         }
     };
     let prepared = prepared?;
-    let (found, ports, up) = match flown {
+    let (found, ports, up, chain) = match flown {
         Ok(flown) => flown,
         Err(why) => match why.downcast_ref::<Stuck>() {
             // This is what a rehearsal is there to find out.
-            Some(stuck) => (vec![Finding { bad: true, what: stuck.to_string() }], vec![], None),
+            Some(stuck) => (vec![Finding { bad: true, what: stuck.to_string() }], vec![], None, vec![]),
             None => return Err(why),
         },
     };
@@ -80,7 +82,7 @@ pub async fn rehearse(
             None
         }
     };
-    Ok(Rehearsed { found, changes, preparing, up, passed })
+    Ok(Rehearsed { found, changes, preparing, up, chain, passed })
 }
 
 /// Follows a copy that got its disk until it says what it is.
@@ -88,7 +90,7 @@ async fn fly(
     hangar: &Hangar,
     waiting: &mut Waiting,
     old: &Facts,
-) -> Result<(Vec<Finding>, Vec<u16>, Option<Duration>)> {
+) -> Result<(Vec<Finding>, Vec<u16>, Option<Duration>, Vec<Step>)> {
     let (began, until) = (Instant::now(), tokio::time::Instant::now() + PATIENCE);
     let mut said = waiting.ear.wait_for(&["ready", "seen"], until).await?;
     // If that was not `ready`, that was lost, or it never was, which shows below.
@@ -99,5 +101,5 @@ async fn fly(
     let new: Facts = serde_json::from_value(said["facts"].take())?;
     let (found, ports) = judged(hangar, old, &new).await?;
     let up = compare::passes(&found).then_some(up);
-    Ok((found, ports, up))
+    Ok((found, ports, up, new.chain))
 }

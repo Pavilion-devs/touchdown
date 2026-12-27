@@ -66,12 +66,13 @@ copy; fly fitted; t=$(date +%s%N)
 for _ in $(seq 600); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-fitted.txt" 2>&1 | grep -q '"heard":\["waiting"' && break; sleep .1; done; W1=$((($(date +%s%N) - t) / 1000000))
 say "      the server's kernel waits for its disk $((W1 / 100))/10 s after the machine was asked for"; plug; t=$(date +%s%N); heard fitted 150; T=$((($(date +%s%N) - t) / 1000000))
 grep -q '"compared"' "$O/found-fitted.json" || fail "the fitted copy says nothing"
-[ "$(jq -r '[.before[]|select(.event=="fitted")|.changes]|.[0]|length' "$O/found-fitted.json")" = "$(jq '.changes|length' "$O/prepared-2.json")" ] && ok "with the disk plugged in it was fitted in $(jq -r '[.before[]|select(.event=="fitted")|.seconds*100|round/100]|.[0]' "$O/found-fitted.json") s, with the same changes" || fail "fitting on arrival: $(jq -c .before "$O/found-fitted.json")"
+[ "$(jq -r '[.before[]|select(.event=="fitted")|.changes]|.[0]' "$O/found-fitted.json")" = "$(jq '.changes|length' "$O/prepared-2.json")" ] && ok "with the disk plugged in it was fitted in $(jq -r '[.before[]|select(.event=="fitted")|.seconds*100|round/100]|.[0]' "$O/found-fitted.json") s, with the same changes" || fail "fitting on arrival: $(jq -c .before "$O/found-fitted.json")"
 say "      it spoke $((T / 1000)) s after it got its disk: $(jq -r '.facts|"UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state)"' "$O/found-fitted.json"), and found:"
 jq -r '.found[]|(if .bad then "bad   " else "note  " end)+.what' "$O/found-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
 bad=$(jq -r '[.found[]|select(.bad)|.what]|sort|join("|")' "$O/found-fitted.json")
 [[ $(jq '[.found[]|select(.bad)]|length' "$O/found-fitted.json") = 2 && $bad == *"port 3000: python3 was started by hand"* && $bad == *"worker.service was started by hand"* ]] || fail "it should lack just the two things that were started by hand"
 ok "all is there but the two things that somebody started by hand, and it says so"
+[ "$(jq '.facts.chain|length' "$O/found-fitted.json")" -gt 0 ] && ok "it waited longest for $(jq -r '.facts.chain|map("\(.name) \(.seconds*10|round/10) s")|join(", ")' "$O/found-fitted.json")" || fail "it does not say what it waited for"
 [ "$(jq -r .facts.card.name "$O/found-fitted.json")" = "$(jq -r .card.name "$O/old.json")" ] && ok "the card kept its name" || fail "the card has another name"
 [ "$(curl -s -m 5 "http://127.0.0.1:$((P + 1))/")" = "the shop is open" ] && ok "the shop, which waits on the old address only, answers on the new one" || fail "the shop does not answer: $($S 'ip a; nft list ruleset; iptables -t nat -S; systemctl status touchdown-redirect-0' 2>&1 | tail -40)"
 [ "$($S 'cat /etc/ssh/ssh_host_ed25519_key.pub')" = "$KEYS" ] && ok "it is still the same server to those who know its keys" || fail "it has other keys: $($S 'cat /etc/ssh/ssh_host_ed25519_key.pub' 2>&1)"

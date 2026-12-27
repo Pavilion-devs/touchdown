@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines, Stdin};
 use tokio::sync::{Mutex, watch};
@@ -35,6 +35,9 @@ const USAGE: &str = "usage:
       copies the disk of SERVER into Virtax and keeps the copy up to date. Then, for each line on standard input:
         rehearse   lands on a throwaway copy, on a network with no way out, and says what it lacks of the server
         fix WORDS  has WORDS run by a shell in every copy from now on, before it starts, to put right what it lacks
+        before WORDS
+                   has WORDS run by a shell on SERVER before each cut from now on, while people are still served. A
+                   database that writes out what it has then starts faster: su postgres -c 'psql -c checkpoint'
         land       has a machine called NAME take the place of SERVER, which is fenced and serves nobody from then on.
                    This needs a rehearsal that passed. If anything is not as it was then, SERVER goes on as before
         around     calls a landing off, up to the moment at which SERVER is fenced
@@ -56,6 +59,7 @@ options:
   --range RANGE     the cluster's range that the receiver's public port comes from (any)
   --open PORT       a port of SERVER, such as 443 or 53/udp, that everyone may reach once it has landed; more than once
                     if need be. With PORT=PUBLIC the cluster's public port is PUBLIC, and else any that is free
+  --before WORDS    the same as the line `before WORDS`
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
   --take-back       for `settle`, when the new server is gone for good: has SERVER take over again, as it was then
   --from BLOCK      who may reach the receiver, such as 192.0.2.7/32 (everyone); may be given more than once
@@ -120,6 +124,7 @@ struct Options {
     wishes: Wishes,
     open: Vec<Opening>,
     pause: Duration,
+    before: Option<String>,
     take_back: bool,
 }
 
@@ -146,6 +151,7 @@ impl Options {
             wishes: Wishes::default(),
             open: vec![],
             pause: Duration::from_secs(60),
+            before: None,
             take_back: false,
         };
         let mut rest = rest.iter();
@@ -174,6 +180,10 @@ impl Options {
                     options.pause = Duration::from_secs(value.parse().context("--pause")?);
                     // As long as the agent holds a server at the most.
                     ensure!((1..=600).contains(&options.pause.as_secs()), "--pause is from 1 to 600 seconds");
+                }
+                "--before" => {
+                    ensure!(!value.contains('\n'), "--before is one line");
+                    options.before = Some(value);
                 }
                 "--cpus" => options.wishes.cpus = Some(value.parse().context("--cpus")?),
                 "--memory" => options.wishes.memory = Some(value.parse().context("--memory")?),
@@ -272,6 +282,8 @@ fn in_words(event: &Value) -> Option<String> {
         "thawed" => "the old server had been let go before, so what landed is not its last state".into(),
         "rehearsing" => "rehearsing: the copy is fitted and started, which takes a minute or so".into(),
         "rehearsed" => rehearsed_in_words(event),
+        "before" => format!("what is to run before a cut took {:.1} s", number("seconds")),
+        "unable" => format!("no copy was made: {}", text("why")),
         "removed" => format!("removed {} things from Virtax", number("things")),
         "failed" => format!("failed: {}", text("why")),
         _ => return None,
@@ -296,7 +308,11 @@ fn rehearsed_in_words(event: &Value) -> String {
     }
     lines.push(if event["passed"] == true {
         let up = event["up_seconds"].as_f64().unwrap_or_default();
-        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has")
+        let slow = list(&event["waits_for"], ", ", |step| {
+            Some(format!("{} {:.1} s", step["name"].as_str()?, step["seconds"].as_f64()?))
+        });
+        let slow = if slow.is_empty() { slow } else { format!(". What it waited for longest: {slow}") };
+        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}")
     } else {
         "rehearsal failed: put this right, on the old server or with `fix`, and rehearse again".into()
     });
@@ -527,7 +543,7 @@ fn rehearsed(number: usize, ended: Result<Rehearsed>) -> Value {
         Ok(rehearsed) => json!({
             "event": "rehearsed", "number": number, "passed": compare::passes(&rehearsed.found),
             "found": rehearsed.found, "changes": rehearsed.changes,
-            "prepare_seconds": rehearsed.preparing.as_secs_f32(), "up_seconds": rehearsed.up.map(|up| up.as_secs_f32()),
+            "waits_for": rehearsed.chain, "prepare_seconds": rehearsed.preparing.as_secs_f32(), "up_seconds": rehearsed.up.map(|up| up.as_secs_f32()),
         }),
         Err(why) => json!({"event": "rehearsed", "number": number, "passed": false, "why": format!("{why:#}")}),
     }
@@ -551,6 +567,9 @@ async fn fly(
     let words = ["copy", &options.path, "--to", &site.receiver, "--disk", REPLICA];
     let mut agent = Agent::start(&options.way(), program, &words).await?;
     agent.order(key.trim()).await?;
+    if let Some(before) = &options.before {
+        agent.order(&format!("before {before}")).await?;
+    }
     let mut orders = BufReader::new(tokio::io::stdin()).lines();
     let mut next: Option<Next> = None;
     // Whether the server's writes are held, and the disk of that copy is made.
@@ -563,6 +582,13 @@ async fn fly(
                     ensure!(stopping, "the agent ended by itself");
                     return Ok(());
                 };
+                if event["event"] == "unable"
+                    && let Some(Next::Rehearsal(_)) = next.take()
+                {
+                    rehearsals.passed = None;
+                    let why = event["why"].as_str().unwrap_or_default().to_owned();
+                    event = rehearsed(rehearsals.number, Err(anyhow!(why)));
+                }
                 if event["event"] == "cut" || event["event"] == "landed" {
                     let next = next.take().context("a cut that nobody asked for")?;
                     let (name, kept) = match &next {
@@ -631,6 +657,7 @@ async fn fly(
                         // It was not there in the last rehearsal.
                         rehearsals.passed = None;
                     }
+                    ["before", _, ..] if !held => agent.order(order.trim()).await?,
                     // Not before the copy is made, as the agent writes to the receiver's disk again after this.
                     ["thaw"] if held => {
                         held = false;
