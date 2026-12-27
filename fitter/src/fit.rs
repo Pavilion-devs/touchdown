@@ -61,6 +61,8 @@ pub struct Order {
     pub fixes: Vec<String>,
     /// The copy's partitions by number, with all the names they have. Filled in here.
     pub partitions: BTreeMap<u32, BTreeSet<String>>,
+    /// Where those are while the copy is fitted.
+    pub devices: BTreeMap<u32, PathBuf>,
     /// What was found when this server's disk was prepared for. With it nothing is made, and nothing else is accepted.
     pub known: Option<Known>,
     /// Tells this order from all others. Filled in here.
@@ -179,6 +181,7 @@ fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<
     for (number, device) in &partitions {
         order.partitions.insert(*number, names(device)?);
     }
+    order.devices = partitions;
 
     // The rest happens with the copy as the whole world, so that its links lead where they lead there. The folder of the
     // images is outside of it, and so goes along open.
@@ -282,17 +285,25 @@ pub fn came(serial: &str) -> Result<Option<PathBuf>> {
 
 fn partitions(disk: &Path) -> Result<BTreeMap<u32, PathBuf>> {
     let name = disk.file_name().context("a disk without a name")?;
-    let began = Instant::now();
-    loop {
+    let known = || -> Result<BTreeMap<u32, PathBuf>> {
         let mut all = BTreeMap::new();
         for part in fs::read_dir(Path::new("/sys/block").join(name))?.flatten() {
             if let Ok(number) = fs::read_to_string(part.path().join("partition")) {
                 all.insert(number.trim().parse()?, Path::new("/dev").join(part.file_name()));
             }
         }
-        // The kernel reads the table a moment after the disk came.
-        if !all.is_empty() && all.values().all(|device| device.exists()) {
-            return Ok(all);
+        Ok(all)
+    };
+    let began = Instant::now();
+    loop {
+        // The kernel reads the table a moment after the disk came, and then one partition appears after the other. While
+        // it is at it, nobody else can open the disk. So once that is possible, all of them are there.
+        if !known()?.is_empty() {
+            drop(File::open(disk)?);
+            let all = known()?;
+            if !all.is_empty() && all.values().all(|device| device.exists()) {
+                return Ok(all);
+            }
         }
         ensure!(began.elapsed() < Duration::from_secs(5), "the copy has no partitions");
         thread::sleep(Duration::from_millis(5));
@@ -399,11 +410,15 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     let on_its_own = words.map(Iterator::collect).find(|words: &Vec<&str>| words.get(1) == Some(&"/boot"));
     if let Some(words) = on_its_own {
         let what = words[0].replace('"', "");
-        let what = match place(&what) {
+        let name = match place(&what) {
+            Place::Here => name_of(&what),
             Place::Renamed(name) => name,
-            _ => what,
+            Place::Gone => bail!("/boot is on {what}, which is not on the copied disk"),
         };
-        run(&["mount", &what, "/boot"])?;
+        // Not by its name, which a disk of the machine that this runs on may have too.
+        let number = order.partitions.iter().find(|(_, names)| names.contains(&name)).map(|(number, _)| number);
+        let device = number.and_then(|number| order.devices.get(number)).context("/boot has no partition")?;
+        mount(Some(device), "/boot", words.get(2).copied(), 0)?;
     }
     if !order.bare {
         let (text, said) = settings::fstab(&read("/etc/fstab"), place);
@@ -437,10 +452,14 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     Ok(Fitted { changes, known })
 }
 
-fn placed(order: &Order, what: &str) -> Place {
-    // `/dev/disk/by-uuid/x` is another way to write `UUID=x`.
+/// `/dev/disk/by-uuid/x` is another way to write `UUID=x`.
+fn name_of(what: &str) -> String {
     let by = what.strip_prefix("/dev/disk/by-").and_then(|rest| rest.split_once('/'));
-    let name = by.map_or_else(|| what.to_owned(), |(kind, name)| format!("{}={name}", kind.to_uppercase()));
+    by.map_or_else(|| what.to_owned(), |(kind, name)| format!("{}={name}", kind.to_uppercase()))
+}
+
+fn placed(order: &Order, what: &str) -> Place {
+    let name = name_of(what);
     if order.partitions.values().any(|names| names.contains(&name)) {
         return Place::Here;
     }
@@ -649,7 +668,11 @@ fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTr
         files("/boot", "").into_iter().filter(|path| path.starts_with("/boot/vmlinuz-")).collect();
     let age = |path: &&String| fs::metadata(path).and_then(|is| is.modified()).ok();
     let newest = kernels.iter().max_by_key(age).and_then(|path| path.strip_prefix("/boot/vmlinuz-"));
-    let wanted: BTreeSet<&str> = newest.into_iter().chain([order.facts.kernel.as_str()]).collect();
+    // The one that the boot menu starts is most often one of the others, but it has to be there in any case.
+    let menu = ["/boot/grub/grub.cfg", "/boot/grub2/grub.cfg"].map(read).concat();
+    let next = settings::start(&menu, &order.facts.kernel).map(|start| start.kernel);
+    let wanted: BTreeSet<&str> =
+        newest.into_iter().chain(next.as_deref()).chain([order.facts.kernel.as_str()]).collect();
     let mut seen = BTreeMap::new();
     for kernel in wanted {
         let image = format!("/boot/initrd.img-{kernel}");
@@ -675,7 +698,7 @@ fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTr
             continue;
         }
         let drivers = "# The drivers of the old host's disks are not enough here.\nMODULES=most\n";
-        write("/etc/initramfs-tools/conf.d/touchdown", drivers, 0o644)?;
+        write("/etc/initramfs-tools/conf.d/zz-touchdown", drivers, 0o644)?;
         if Path::new(&ready).exists() {
             let mode = fs::metadata(&image)?.permissions();
             fs::copy(&ready, &image).with_context(|| image.clone())?;

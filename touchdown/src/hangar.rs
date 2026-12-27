@@ -155,7 +155,7 @@ impl Hangar {
 
     /// A copy of a disk that goes with the move.
     async fn copy(&self, disk: &DiskId, name: &str) -> Result<DiskId> {
-        let copy = self.client.disk(disk).copy().name(name).label(PART_OF, &self.name).wait();
+        let copy = self.let_go(|| self.client.disk(disk).copy().name(name).label(PART_OF, &self.name).wait());
         Ok(copy.await.with_context(|| format!("copying a disk for {name}"))?.id)
     }
 

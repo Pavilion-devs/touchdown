@@ -1,11 +1,11 @@
 //! Keeps a server that has moved away from everyone it served.
 //!
 //! These two programs see every packet that goes into or out of a socket on the server, also those of its containers.
-//! They let all pass until `RAISED` is set, which is one write to memory. So the fence is in place and proven long before
-//! it is needed, and raising it needs neither the disk, which stands still at that moment, nor another program.
+//! They let all pass until `RAISED` is set, which is one write to memory. So the fence is in place and proven before it
+//! is needed, and neither raising nor lowering it needs the disk, which stands still in between, or another program.
 //!
 //! What still passes a raised fence is what has nobody to serve: the server's talk with itself, the messages that keep
-//! it on its network, and the connection by which it is told what to do.
+//! it on its network, the connection by which it is told what to do, and the one that takes its last blocks away.
 #![no_std]
 #![no_main]
 
@@ -17,7 +17,7 @@ use aya_ebpf::{
     programs::SkBuffContext,
 };
 
-/// Who may still come, by TCP and to this one port. An IPv4 address is in the first four bytes.
+/// Someone far away. An IPv4 address is in the first four bytes.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Friend {
@@ -26,8 +26,13 @@ pub struct Friend {
     pub port: u16,
 }
 
+const NOBODY: Friend = Friend { address: [0; 16], version: 0, port: 0 };
+/// Who may still come, by TCP and to this one port of the server.
 #[unsafe(no_mangle)]
-static FRIEND: Global<Friend> = Global::new(Friend { address: [0; 16], version: 0, port: 0 });
+static FRIEND: Global<Friend> = Global::new(NOBODY);
+/// Where the server may still go, by TCP and to this one port over there: by IPv4, and by IPv6.
+#[unsafe(no_mangle)]
+static RECEIVER: Global<[Friend; 2]> = Global::new([NOBODY; 2]);
 
 /// Anything but nought while the fence is up.
 #[btf_map]
@@ -35,11 +40,12 @@ static RAISED: Array<u32, 1> = Array::new();
 /// Packets seen on their way in and on their way out, for the agent to see that there is no way around.
 #[btf_map]
 static SEEN: Array<u64, 2> = Array::new();
-/// How the landing ended. The kernel lets one entry in, and whoever writes it first has decided. Once it is `COMMITTED`
-/// the fence is up whatever `RAISED` says.
+/// How the landing ended. The kernel lets one entry in, and whoever writes it first has decided. From then on it does not
+/// matter what `RAISED` says: the fence is up for good, or it is open.
 #[btf_map]
 static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
+const UNDECIDED: u32 = 0;
 
 const PASS: i32 = 1;
 const DROP: i32 = 0;
@@ -62,8 +68,9 @@ fn verdict(ctx: &SkBuffContext, inward: bool) -> i32 {
         unsafe { core::ptr::write_volatile(seen, core::ptr::read_volatile(seen) + 1) };
     }
     // SAFETY: as above, for reading.
-    let up = RAISED.get_ptr(0).is_none_or(|raised| unsafe { core::ptr::read_volatile(raised) } != 0)
-        || DECISION.get_ptr(&0).is_some_and(|decision| unsafe { core::ptr::read_volatile(decision) } == COMMITTED);
+    let decision = DECISION.get_ptr(&0).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) });
+    let raised = RAISED.get_ptr(0).is_none_or(|raised| unsafe { core::ptr::read_volatile(raised) } != 0);
+    let up = decision == COMMITTED || (decision == UNDECIDED && raised);
     if !up || passes(ctx, inward).unwrap_or(false) { PASS } else { DROP }
 }
 
@@ -107,7 +114,10 @@ fn passes(ctx: &SkBuffContext, inward: bool) -> Option<bool> {
         return Some(matches!((own, other), (68, 67) | (546, 547)));
     }
     let friend = FRIEND.load();
-    Some(own == friend.port && u16::from(version) == friend.version && same(&far, &friend.address))
+    let [four, six] = RECEIVER.load();
+    let receiver = if version == 4 { four } else { six };
+    let is = |who: &Friend| u16::from(version) == who.version && same(&far, &who.address);
+    Some((own == friend.port && is(&friend)) || (other == receiver.port && is(&receiver)))
 }
 
 /// Not `==`, for which the compiler may call a function that is not there.

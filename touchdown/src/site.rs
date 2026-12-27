@@ -219,7 +219,19 @@ fn opened(port: &PublicPort) -> Value {
 
 /// The machine of a move that carries this label, `LANDING` or `SERVER`.
 pub async fn server(client: &Client, label: &str, name: &str) -> Result<Option<MachineId>> {
-    Ok(client.machines().list().label(label, name).await?.first().map(|machine| machine.id.clone()))
+    let mut all = client.machines().list().label(label, name).await?;
+    // To take one of several for the server could bring back an old state of it.
+    ensure!(all.len() < 2, "{} machines on this cluster are marked as {label}={name}", all.len());
+    Ok(all.pop().map(|machine| machine.id))
+}
+
+/// Removes the machines of landings that were called off, if some are still there. Only for when it is known that the old
+/// server serves.
+pub async fn sweep(client: &Client, name: &str) -> Result<()> {
+    for machine in client.machines().list().label(LANDING, name).await? {
+        remove(client, &machine.id, &[]).await?;
+    }
+    Ok(())
 }
 
 /// Has the new server serve, and answers where. The old one has to be fenced by then. This may be done again when it was
@@ -303,8 +315,9 @@ impl Things {
 /// Removes what a move has on Virtax, and answers how many things that were. The copies it made stay, and so does a
 /// server that has landed.
 pub async fn clear(client: &Client, name: &str) -> Result<usize> {
-    // Its own things may not all be marked as such yet.
+    // It may not be open yet, and its things not all be marked as its own.
     if let Some(server) = server(client, SERVER, name).await? {
+        open_up(client, name, &server).await?;
         hand_over(client, name, &server).await?;
     }
     let things = Things::of(client, name).await?;

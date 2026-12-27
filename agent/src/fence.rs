@@ -1,14 +1,16 @@
 //! Sees to it that the old server and the new one never both serve, whatever breaks and whenever.
 //!
-//! *The fence* keeps everyone from the old server. It is put in place, open, before the server is held, and it stays when
-//! the agent ends: its programs and maps are pinned, so that they last as long as the server runs. A unit of systemd puts
-//! it up again when the server starts, from before the server is held until a landing is called off. So a server that
-//! loses its power in the middle comes back fenced, and serves nobody until it is known how the landing ended.
+//! *The fence* keeps everyone from the old server. It is put in place, open, and goes up right before the server's writes
+//! are held. So whatever a client was told by this server, it was told before the last cut, also by a program that says
+//! "done" first and writes later. It stays when the agent ends: its programs and maps are pinned, so that they last as
+//! long as the server runs. A unit of systemd puts it up again when the server starts, from before the server is held
+//! until a landing is called off. So a server that loses its power in the middle comes back fenced, and serves nobody
+//! until it is known how the landing ended.
 //!
 //! *The decision* is one entry in a map of the kernel, which takes the first and refuses all others. The agent writes
-//! `COMMITTED` when the fence is up and the server was held until then. Anyone who does not hear of that, as the agent or
-//! the connection to it is gone, writes `CALLED_OFF`. Who comes second finds out how it ended. So there is one answer,
-//! and an order that arrives late does nothing.
+//! `COMMITTED` when the server was held until then. Anyone who does not hear of that, as the agent or the connection to it
+//! is gone or the time is up, writes `CALLED_OFF`, which also opens the fence at once. Who comes second finds out how it
+//! ended. So there is one answer, and an order that arrives late does nothing.
 //!
 //! That entry goes with the server's memory. Once committed it is also written to the disk, but the server may lose its
 //! power in the moment before that. A server that starts with a fence and finds no such mark does not know how it ended,
@@ -16,7 +18,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::thread;
@@ -45,7 +47,7 @@ const AT_START: u32 = 2;
 
 /// As `agent/ebpf/src/fence.rs` has it.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Friend {
     address: [u8; 16],
     version: u16,
@@ -66,8 +68,13 @@ impl Friend {
         };
         // Without the card that a local address of IPv6 comes with.
         let from: IpAddr = from.split('%').next().unwrap_or(from).parse().context(from.to_owned())?;
+        Ok(Self::at(from, port.parse()?))
+    }
+
+    fn at(address: IpAddr, port: u16) -> Self {
+        let ip = address.to_canonical();
         let mut address = [0; 16];
-        let version = match from.to_canonical() {
+        let version = match ip {
             IpAddr::V4(four) => {
                 address[..4].copy_from_slice(&four.octets());
                 4
@@ -77,7 +84,13 @@ impl Friend {
                 6
             }
         };
-        Ok(Self { address, version, port: port.parse()? })
+        Self { address, version, port }
+    }
+
+    /// The receiver, by IPv4 and by IPv6.
+    fn receivers(addresses: &[SocketAddr]) -> [Self; 2] {
+        let all = addresses.iter().map(|to| Self::at(to.ip(), to.port()));
+        [4, 6].map(|version| all.clone().find(|to| to.version == version).unwrap_or_default())
     }
 }
 
@@ -94,8 +107,9 @@ pub struct Fence {
 }
 
 impl Fence {
-    /// Puts it in place, open. `ssh` is what sshd says of the connection that may still come when it is up.
-    pub fn build(ssh: &str) -> Result<Self> {
+    /// Puts it in place, open. `ssh` is what sshd says of the connection that may still come when it is up, and `receiver`
+    /// where the last blocks go.
+    pub fn build(ssh: &str, receiver: &[SocketAddr]) -> Result<Self> {
         let friend = Friend::read(ssh)?;
         ensure!(
             !Path::new(PINS).exists(),
@@ -107,6 +121,7 @@ impl Fence {
         let groups = fs::File::open(groups.context("this server has no cgroups of the second version")?)?;
         let mut programs = EbpfLoader::new()
             .override_global("FRIEND", &friend, true)
+            .override_global("RECEIVER", &Friend::receivers(receiver), true)
             .load(PROGRAMS)
             .context("loading the fence into the kernel")?;
         fs::create_dir(PINS).with_context(|| format!("{PINS}: is the kernel's own filesystem for this there?"))?;
@@ -119,7 +134,8 @@ impl Fence {
             {
                 let program: &mut CgroupSkb = programs.program_mut(name).context("a program is missing")?.try_into()?;
                 program.load().with_context(|| format!("the kernel refused {name}"))?;
-                let link = program.attach(&groups, way, CgroupAttachMode::AllowMultiple)?;
+                // A link always leaves room for the programs of others, and the kernel refuses one that asks for it.
+                let link = program.attach(&groups, way, CgroupAttachMode::Single)?;
                 let link: FdLink = program.take_link(link)?.try_into().context("this kernel is too old for a fence")?;
                 link.pin(Path::new(PINS).join(name)).with_context(|| format!("keeping {name}"))?;
             }
@@ -158,13 +174,19 @@ impl Fence {
         Ok(())
     }
 
+    /// Puts it up or opens it, for as long as nothing is decided.
     pub fn raise(&mut self, up: bool) -> Result<()> {
+        ensure!(!up || self.undecided(), "the landing was called off, as the server had been held for too long");
         Ok(self.raised.set(0, &u32::from(up), 0)?)
+    }
+
+    fn undecided(&self) -> bool {
+        matches!(self.decision.get(&0, 0), Err(MapError::KeyNotFound))
     }
 
     /// Whether it was put up at the server's start, and nobody has decided since.
     fn unsure(&self) -> Result<bool> {
-        Ok(self.raised.get(&0, 0)? == AT_START && matches!(self.decision.get(&0, 0), Err(MapError::KeyNotFound)))
+        Ok(self.raised.get(&0, 0)? == AT_START && self.undecided())
     }
 
     /// Decides, unless that was done before, and answers what the decision is.
@@ -179,6 +201,16 @@ impl Fence {
                 Err(why) => Err(why).context("asking how the landing ended"),
             },
         }
+    }
+}
+
+/// Calls a landing off that is under way, if there is one that was not decided. This touches nothing on the disk, so the
+/// watchdog can do it while that stands still.
+pub fn call_off() -> Result<()> {
+    match Fence::there()? {
+        Some(fence) if fence.unsure()? => Ok(()),
+        Some(mut fence) => fence.decide(Decision::CalledOff).map(drop),
+        None => Ok(()),
     }
 }
 
@@ -243,7 +275,7 @@ pub fn remember() -> Result<()> {
 
 /// What a server that starts does when it finds what `keep` wrote.
 pub fn at_start(ssh: &str) -> Result<()> {
-    let mut fence = Fence::build(ssh)?;
+    let mut fence = Fence::build(ssh, &[])?;
     fence.raised.set(0, &AT_START, 0)?;
     if Path::new(MARK).exists() {
         fence.decide(Decision::Committed)?;
@@ -302,5 +334,15 @@ mod tests {
         for wrong in ["", "198.51.100.7", "here 1 there 22", "198.51.100.7 1 192.0.2.10 ssh"] {
             assert!(Friend::read(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_receiver_may_be_reached_either_way() {
+        let to: Vec<SocketAddr> =
+            ["[2001:db8::7]:30001", "198.51.100.7:30001"].iter().map(|at| at.parse().unwrap()).collect();
+        let [four, six] = Friend::receivers(&to);
+        assert_eq!((&four.address[..4], four.version, four.port), (&[198, 51, 100, 7][..], 4, 30001));
+        assert_eq!((six.address[15], six.version, six.port), (7, 6, 30001));
+        assert_eq!(Friend::receivers(&to[1..]), [four, Friend::default()]);
     }
 }

@@ -122,6 +122,8 @@ impl Landing<'_> {
             self.longest.as_secs_f32()
         );
         self.unchanged().await?;
+        // The old server serves, so this could only be mistaken for the new one later.
+        site::sweep(self.client, self.name).await.context("removing what an earlier landing left")?;
         let began = Instant::now();
         let new = self.hangar.take_off(self.name, &self.passed.prepared, self.wishes, true).await?;
         let new = waiting.insert(new);
@@ -157,6 +159,11 @@ impl Landing<'_> {
         tokio::select! {
             down = Self::touch_down(self.name, self.site, self.hangar, self.passed, new, &mut clock, until) => down?,
             _ = call_off.wait_for(|off| *off) => bail!("told to go around"),
+            // Whatever it hangs in.
+            () = tokio::time::sleep_until(until) => bail!(
+                "the new server had not started all that the old one has within {} s, which --pause sets",
+                self.longest.as_secs()
+            ),
         }
         Ok(clock)
     }
@@ -264,7 +271,15 @@ impl Landing<'_> {
     }
 
     async fn open_up(&self, new: &Waiting, mut clock: Clock) -> Result<Value> {
-        let open = site::open_up(self.client, self.name, &new.id).await?;
+        // Nobody is served until this is done, and it cannot do harm twice.
+        let mut tries = 1;
+        let open = loop {
+            match site::open_up(self.client, self.name, &new.id).await {
+                Err(_) if tries < 10 => tries += 1,
+                open => break open?,
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
         clock.step("open");
         let pause = clock.held.elapsed();
         site::hand_over(self.client, self.name, &new.id).await?;
@@ -328,17 +343,20 @@ pub async fn settle(
         );
         return landed(machine).await;
     }
-    let machine = site::server(client, site::LANDING, name).await?;
     let how = how_it_ended(way, program, false).await?;
-    match (how, machine) {
-        (How::Moved, Some(machine)) => return landed(machine).await,
-        (How::Stays, _) => {}
-        (How::Unsure, Some(_)) => {
+    let there = !client.machines().list().label(site::LANDING, name).await?.is_empty();
+    match how {
+        How::Stays => {}
+        How::Moved if there => {
+            let machine = site::server(client, site::LANDING, name).await?.context("the new server is gone")?;
+            return landed(machine).await;
+        }
+        How::Unsure if there => {
             // It never served, as that would show on it. Once it is gone it never will.
             site::clear(client, name).await?;
             how_it_ended(way, program, true).await?;
         }
-        (How::Moved | How::Unsure, None) => {
+        How::Moved | How::Unsure => {
             ensure!(
                 take_back,
                 "the old server is fenced, but nothing on this cluster belongs to a landing called {name}. If its new \

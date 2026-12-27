@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
-use std::net::ToSocketAddrs;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
@@ -164,9 +164,13 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
 
     let mut id = [0; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut id)?;
+    // Looked up once, and not in a freeze, when the server may be unable to answer. The fence lets one through of each
+    // kind.
+    let mut to: Vec<SocketAddr> = options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect();
+    to.sort_by_key(SocketAddr::is_ipv6);
+    to.dedup_by_key(|at| at.is_ipv6());
     let receiver = Receiver {
-        // Looked up once, and not in a freeze, when the server may be unable to answer.
-        addresses: options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect(),
+        addresses: to.clone(),
         key,
         id,
         disk: options.disk.clone(),
@@ -203,6 +207,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         orders,
         audit: options.audit,
         hold: options.hold,
+        receiver: to,
         cuts: 0,
         doubts: Doubts::default(),
     };
@@ -285,6 +290,7 @@ struct State<'a, D, M, T: Dial> {
     orders: Orders,
     audit: u64,
     hold: Duration,
+    receiver: Vec<SocketAddr>,
     cuts: u32,
     doubts: Doubts,
 }
@@ -357,7 +363,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// which is not so once that is done.
     fn leave(&mut self, longest: Duration) -> Result<bool> {
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
-        let built = Fence::build(&ssh).and_then(|fence| {
+        let built = Fence::build(&ssh, &self.receiver).and_then(|fence| {
             // This goes through it too.
             say(json!({"event": "fence"}));
             fence.prove()?;
@@ -366,7 +372,10 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             Ok(fence)
         });
         let ended = match built {
-            Ok(mut fence) => self.hold(longest).and_then(|()| self.leave_or_stay(&mut fence)),
+            Ok(fence) => {
+                self.freezer.fence = Some(fence);
+                self.hold(longest).and_then(|()| self.leave_or_stay())
+            }
             Err(why) => {
                 fence::settle(false)?;
                 say(json!({"event": "thawed", "held": false, "why": format!("{why:#}")}));
@@ -381,36 +390,38 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             return Ok(false);
         }
         // In this order, as what is written to a server that is held waits until it is not.
-        let held = self.freezer.thaw()?;
+        let held = self.freezer.thaw();
+        self.freezer.fence = None;
         fence::settle(false)?;
-        let ended = ended?;
+        let (ended, held) = (ended?, held?);
         say(json!({"event": "thawed", "held": held && !matches!(ended, Left::TooLate)}));
         Ok(!matches!(ended, Left::Stopped))
     }
 
-    /// Waits for word of how the landing went.
-    fn leave_or_stay(&mut self, fence: &mut Fence) -> Result<Left> {
+    /// Waits for word of how the landing went, for as long as the server is held.
+    fn leave_or_stay(&mut self) -> Result<Left> {
         loop {
-            match self.orders.next(Duration::from_secs(3600)).as_deref() {
-                Some("commit") => return Ok(if self.commit(fence)? { Left::Moved } else { Left::TooLate }),
+            match self.orders.next(Duration::from_millis(500)).as_deref() {
+                Some("commit") => return Ok(if self.commit()? { Left::Moved } else { Left::TooLate }),
                 Some("thaw") => return Ok(Left::Stays),
                 Some("stop") => return Ok(Left::Stopped),
                 Some(other) => say(json!({"event": "ignored", "order": other, "waiting_for": "commit"})),
+                // The one who would tell may be gone without a word.
+                None if !self.freezer.held()? => return Ok(Left::TooLate),
                 None => {}
             }
         }
     }
 
-    /// Fences the server for good, if it was held until now. Nothing that it did since the last cut may have been heard
-    /// by anyone: until the watchdog is told, because the server is held, and from before that on because of the fence.
-    fn commit(&mut self, fence: &mut Fence) -> Result<bool> {
+    /// Fences the server for good, if it was held until now. Nobody has heard of anything that it did since the last cut,
+    /// as the fence went up before that.
+    fn commit(&mut self) -> Result<bool> {
         let began = Instant::now();
-        if !self.freezer.held()? {
+        if !self.freezer.stand_down()? {
             return Ok(false);
         }
-        fence.raise(true)?;
-        if !self.freezer.stand_down()? || fence.decide(Decision::Committed)? != Decision::Committed {
-            fence.raise(false)?;
+        let fence = self.freezer.fence.as_mut().context("there is no fence")?;
+        if fence.decide(Decision::Committed)? != Decision::Committed {
             return Ok(false);
         }
         say(json!({"event": "fenced", "fence_ms": began.elapsed().as_secs_f64() * 1e3}));

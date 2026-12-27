@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::copier;
+use crate::fence::{self, Fence};
 use crate::server::{self, Server};
-use crate::{copier, fence};
 
 const FIFREEZE: libc::c_ulong = 0xC004_5877;
 const FITHAW: libc::c_ulong = 0xC004_5878;
@@ -38,6 +39,8 @@ pub struct Filesystems {
     watchdog: Child,
     say: ChildStdin,
     hear: ChildStdout,
+    /// Goes up before the writes are held, and is opened when they go on.
+    pub fence: Option<Fence>,
 }
 
 impl Filesystems {
@@ -77,6 +80,7 @@ impl Filesystems {
             watchdog,
             say,
             hear,
+            fence: None,
         })
     }
 
@@ -126,7 +130,8 @@ impl copier::Freezer for Filesystems {
     fn freeze(&mut self, longest: Duration) -> Result<()> {
         self.server.is_as_it_was()?;
         self.tell(ARM, longest)?;
-        let held = self.hold();
+        // In this order: once it is up, the watchdog has to know when to open it.
+        let held = self.fence.as_mut().map_or(Ok(()), |fence| fence.raise(true)).and_then(|()| self.hold());
         if held.is_err() {
             self.thaw()?;
         }
@@ -143,7 +148,9 @@ impl copier::Freezer for Filesystems {
         for filesystem in self.freeze.iter().rev() {
             held &= thaw(filesystem).is_ok();
         }
-        Ok(self.tell(DISARM, Duration::ZERO)? && held)
+        let open = self.fence.as_mut().map_or(Ok(()), |fence| fence.raise(false));
+        held &= self.tell(DISARM, Duration::ZERO)?;
+        open.map(|()| held)
     }
 }
 
@@ -193,6 +200,8 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
         for filesystem in filesystems.iter().rev() {
             let _ = thaw(filesystem);
         }
+        // Nobody would be served otherwise. This does nothing once the landing was committed.
+        let _ = fence::call_off();
     };
     say(DONE)?;
 
