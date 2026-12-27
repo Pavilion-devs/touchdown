@@ -12,7 +12,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use touchdown_wire::{self as wire, CHUNK, Hash, Kind, MOST_DATA, MoveId};
 
 /// The disk of one move, which outlives the link that fills it.
@@ -43,6 +43,7 @@ impl Copy {
         let room = io::Seek::seek(&mut &file, io::SeekFrom::End(0))?;
         ensure!(room >= size, "the disk {name} has {room} bytes, and the server's has {size}");
         blank(&file, 0, room)?;
+        file.sync_all().map_err(broken_disk)?;
         Ok(Self {
             id,
             name: name.to_owned(),
@@ -56,13 +57,16 @@ impl Copy {
     }
 
     fn write(&mut self, first: u64, length: usize, from: &mut impl Read) -> Result<()> {
+        // Whole chunks, but for the last of the disk, as each has one hash.
+        let count = length.div_ceil(CHUNK) as u64;
+        let fits = first.checked_add(count).is_some_and(|end| end <= wire::chunks(self.size));
         ensure!(
-            length > 0 && first * CHUNK as u64 + length as u64 <= self.size && length.is_multiple_of(512),
+            count > 0 && fits && wire::length(self.size, first, count) == length as u64,
             "{length} bytes at chunk {first} do not fit on the disk"
         );
         let bytes = &mut self.pages.bytes()[..length];
         from.read_exact(bytes)?;
-        self.file.write_all_at(bytes, first * CHUNK as u64)?;
+        self.file.write_all_at(bytes, first * CHUNK as u64).map_err(broken_disk)?;
         for (chunk, bytes) in (first as usize..).zip(bytes.chunks(CHUNK)) {
             self.hashes[chunk] = wire::hash(bytes);
             self.unread[chunk] = true;
@@ -78,8 +82,8 @@ impl Copy {
         );
         let length = wire::length(self.size, first, count);
         blank(&self.file, first * CHUNK as u64, length)?;
+        let zeros = [0; CHUNK];
         for chunk in first..first + count {
-            let zeros = [0; CHUNK];
             self.hashes[chunk as usize] =
                 wire::hash(&zeros[..wire::length(self.size, chunk, 1) as usize]);
             self.unread[chunk as usize] = true;
@@ -100,7 +104,7 @@ impl Copy {
             let end = (first..most).find(|chunk| !self.unread[*chunk]).unwrap_or(most);
             let length = wire::length(self.size, first as u64, (end - first) as u64) as usize;
             let bytes = &mut self.pages.bytes()[..length];
-            self.file.read_exact_at(bytes, (first * CHUNK) as u64)?;
+            self.file.read_exact_at(bytes, (first * CHUNK) as u64).map_err(broken_disk)?;
             for (chunk, bytes) in (first..).zip(bytes.chunks(CHUNK)) {
                 ensure!(
                     wire::hash(bytes) == self.hashes[chunk],
@@ -119,10 +123,11 @@ pub fn serve(link: &TcpStream, copy: &mut Option<Copy>) -> Result<()> {
     let mut from = BufReader::with_capacity(256 << 10, link);
     let mut to = BufWriter::new(link);
     let served = answer(&mut from, &mut to, copy);
-    // A link that broke cannot be told that it did.
+    // Only when it was the link that broke does the copy hold what this program knows of it.
     if let Err(why) = &served
         && why.downcast_ref::<io::Error>().is_none_or(|why| why.kind() == io::ErrorKind::InvalidData)
     {
+        *copy = None;
         let why = format!("{why:#}");
         let _ = wire::write(&mut to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
     }
@@ -162,13 +167,13 @@ fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) ->
             Kind::Data => copy.write(head.a, head.bytes as usize, from)?,
             Kind::Blank => copy.write_blank(head.a, head.b)?,
             Kind::Sync => {
-                copy.file.sync_all()?;
+                copy.file.sync_all().map_err(broken_disk)?;
                 wire::write(to, Kind::Synced, head.a, 0, &[])?;
                 to.flush()?;
             }
             Kind::Cut => {
                 let began = Instant::now();
-                copy.file.sync_all()?;
+                copy.file.sync_all().map_err(broken_disk)?;
                 let hash = copy.read_back()?;
                 eprintln!("cut {} read back in {:.2} s", head.a, began.elapsed().as_secs_f32());
                 wire::write(to, Kind::CutDone, head.a, 0, &hash)?;
@@ -177,6 +182,12 @@ fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) ->
             other => bail!("a message the agent does not send: {other:?}"),
         }
     }
+}
+
+/// No longer an `io::Error`, which stands for a broken link. After an error the kernel may take what it could not write
+/// as written, so the copy cannot be trusted any more.
+fn broken_disk(why: io::Error) -> anyhow::Error {
+    anyhow!("the disk of the copy: {why}")
 }
 
 /// The disk that Virtax gave this machine under `name`. A path is taken as it is, for trying things out.
@@ -203,7 +214,7 @@ fn blank(file: &File, at: u64, length: u64) -> Result<()> {
         if file.metadata()?.file_type().is_block_device() {
             // SAFETY: this call reads two numbers, which live across it.
             if unsafe { libc::ioctl(file.as_raw_fd(), BLKZEROOUT as _, range.as_ptr()) } != 0 {
-                return Err(io::Error::last_os_error()).context("blanking the disk");
+                return Err(broken_disk(io::Error::last_os_error()));
             }
             return Ok(());
         }
@@ -218,7 +229,7 @@ fn blank(file: &File, at: u64, length: u64) -> Result<()> {
     let mut done = 0;
     while done < length {
         let some = (length - done).min(MOST_DATA as u64);
-        file.write_all_at(&pages.bytes()[..some as usize], at + done)?;
+        file.write_all_at(&pages.bytes()[..some as usize], at + done).map_err(broken_disk)?;
         done += some;
     }
     Ok(())
@@ -239,5 +250,74 @@ impl Pages {
         let length = self.0.len() * 4096;
         // SAFETY: the pages are plain bytes, one after the other, and borrowed for as long as the answer is.
         unsafe { std::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), length) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::thread;
+
+    use super::*;
+
+    /// Says `messages` to a receiver that holds `copy`, and answers what it says after its welcome.
+    fn tell(copy: &mut Option<Copy>, name: &str, messages: &[(Kind, u64, u64, Vec<u8>)]) -> Vec<(Kind, Vec<u8>)> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut agent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (link, _) = listener.accept().unwrap();
+        let hello = [&[1; 16], name.as_bytes()].concat();
+        let messages = messages.to_vec();
+        let agent = thread::spawn(move || {
+            let mut heard = Vec::new();
+            let _ = wire::write(&mut agent, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello);
+            for (kind, a, b, bytes) in &messages {
+                let _ = wire::write(&mut agent, *kind, *a, *b, bytes);
+            }
+            let _ = agent.shutdown(std::net::Shutdown::Write);
+            while let Ok(head) = wire::read_head(&mut agent) {
+                let mut bytes = vec![0; head.bytes as usize];
+                agent.read_exact(&mut bytes).unwrap();
+                heard.push((head.kind, bytes));
+            }
+            heard
+        });
+        let _ = serve(&link, copy);
+        drop(link);
+        agent.join().unwrap().split_off(1)
+    }
+
+    fn file(name: &str) -> String {
+        let path = std::env::temp_dir().join(format!("touchdown-{name}-{}", std::process::id()));
+        fs::write(&path, vec![9; 5 * CHUNK]).unwrap();
+        path.display().to_string()
+    }
+
+    #[test]
+    fn a_disk_that_fails_ends_the_move_and_is_not_trusted_again() {
+        let name = file("fails");
+        let mut copy = None;
+        assert_eq!(tell(&mut copy, &name, &[(Kind::Sync, 1, 0, vec![])]), [(Kind::Synced, vec![])]);
+        // From here on writing to it fails, as to a disk that broke.
+        copy.as_mut().unwrap().file = File::open(&name).unwrap();
+        let heard = tell(&mut copy, &name, &[(Kind::Data, 0, 0, vec![1; CHUNK]), (Kind::Sync, 2, 0, vec![])]);
+        assert_eq!(heard.len(), 1, "something was confirmed: {heard:?}");
+        assert_eq!(heard[0].0, Kind::Failed);
+        assert!(copy.is_none(), "the copy is still trusted");
+        fs::remove_file(name).unwrap();
+    }
+
+    #[test]
+    fn what_does_not_fit_is_refused() {
+        let name = file("fits");
+        for (first, length) in [(4, CHUNK), (3, 2 * CHUNK), (0, 512), (u64::MAX, CHUNK), (u64::MAX / CHUNK as u64 + 1, CHUNK)] {
+            let heard = tell(&mut None, &name, &[(Kind::Data, first, 0, vec![1; length])]);
+            assert!(matches!(heard[..], [(Kind::Failed, _)]), "{length} bytes at {first}: {heard:?}");
+        }
+        for (first, count) in [(4, 1), (0, 5), (1, u64::MAX), (0, 0)] {
+            let heard = tell(&mut None, &name, &[(Kind::Blank, first, count, vec![])]);
+            assert!(matches!(heard[..], [(Kind::Failed, _)]), "{count} blank at {first}: {heard:?}");
+        }
+        assert!(fs::read(&name).unwrap()[..4 * CHUNK].iter().all(|byte| *byte == 0));
+        fs::remove_file(name).unwrap();
     }
 }

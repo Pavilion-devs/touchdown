@@ -50,7 +50,6 @@ for i in 1 2; do
   kill "$(cat "$W/new.pid")"; sleep 1; rm -f "$W/new.pid" "$W/new.raw"; done
 A=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A" seconds) s, no write went unseen" || fail "audit"
 echo land >&3; C=$(event landed 60) || fail "landing"; sleep .3; moving && fail "orders came in during the landing"
-sum(){ dd if="$1" bs=1M iflag=direct status=none | sha256sum | cut -c1-32; }
-a=$(sum "$W/old.raw") b=$(sum "$W/copy.raw"); [ "$a" = "$b" ] && ok "landing: orders held, and the whole disk is the same: $a" || fail "landing: the copy differs"
+cmp "$W/old.raw" "$W/copy.raw" && ok "landing: orders held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and the whole disk is the same: $(sha256sum < "$W/copy.raw" | cut -c1-32)" || fail "landing: the copy differs"
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] && moving && ok "called off: the old server takes orders again, $(confirmed) so far" || fail "the old server did not go on"
 say "PASSED"

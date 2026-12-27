@@ -1,18 +1,17 @@
 //! Loads the programs in `agent/ebpf` into the kernel and reads what they mark.
 
-use std::fs;
-use std::os::fd::{AsFd, AsRawFd};
-use std::path::{Path, PathBuf};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering, fence};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use aya::maps::{Map, MapData};
-use aya::programs::TracePoint;
+use aya::programs::RawTracePoint;
 use aya::{Ebpf, EbpfLoader, include_bytes_aligned};
 use touchdown_wire::{self as wire, CHUNK};
 
+use crate::btf::Btf;
 use crate::chunks::Chunks;
 use crate::copier::Marks;
 use crate::server::{self, Server};
@@ -22,7 +21,6 @@ static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touch
 /// These have to be as in `agent/ebpf/src/main.rs`.
 const PAGE: usize = 4096;
 const MOST_RANGES: u64 = 4096;
-const LETTERS: u32 = 32;
 
 #[repr(C)]
 struct Range {
@@ -33,8 +31,10 @@ struct Range {
 
 #[repr(C)]
 struct Counts {
-    marked: AtomicU64,
+    issued: AtomicU64,
+    completed: AtomicU64,
     ranges: AtomicU64,
+    raw: AtomicU64,
     lost: AtomicU64,
 }
 
@@ -45,45 +45,71 @@ pub struct Tracker {
     chunks: u64,
     /// Ranges read so far.
     read: u64,
-    /// Requests lost at the time of the last look.
-    lost: u64,
+    /// Requests that may have written anywhere, at the time of the last look.
+    unknown: u64,
+    /// The programs, to ask the kernel how often it left one out.
+    asked: Vec<OwnedFd>,
     /// Keeps the programs attached, and lets them go with the agent, however it ends.
     _programs: Ebpf,
 }
 
 impl Tracker {
-    /// From when this answers, every write to the disk is marked.
+    /// From when this answers, every write to the disk is marked, or known to have been missed.
     pub fn start(server: &Server) -> Result<Self> {
         let chunks = wire::chunks(server.size);
         let device = server::kernel_number(server.number);
-        let events = events()?;
-        let issue = letters(&events, "block_rq_issue")?;
-        let complete = letters(&events, "block_rq_complete")?;
+        let btf = Btf::of_this_kernel()?;
+        btf.expect_event("block_rq_issue", 1, "request")?;
+        btf.expect_event("block_rq_complete", 3, "request")?;
+        // In the order that `agent/ebpf/src/main.rs` has them.
+        let places = [
+            btf.place("request", "q", 8)?,
+            btf.place("request", "cmd_flags", 4)?,
+            btf.place("request", "__data_len", 4)?,
+            btf.place("request", "__sector", 8)?,
+            btf.place("request_queue", "disk", 8)?,
+            btf.place("gendisk", "major", 4)?,
+            btf.place("gendisk", "first_minor", 4)?,
+        ];
         let mut programs = EbpfLoader::new()
             .override_global("DEVICE", &device, true)
             .override_global("CHUNKS", &chunks, true)
-            .override_global("LETTERS_AT_ISSUE", &issue, true)
-            .override_global("LETTERS_AT_COMPLETE", &complete, true)
+            .override_global("PLACES", &places[..], true)
             .map_max_entries("MARKS", u32::try_from(chunks.div_ceil(PAGE as u64))?)
             .load(PROGRAMS)
             .context("loading the tracker into the kernel; is this run as root?")?;
+        let mut asked = Vec::new();
+        // The end of a request before its start, so that none is seen to start and not to end.
         for (program, event) in [("completed", "block_rq_complete"), ("issued", "block_rq_issue")] {
-            let program: &mut TracePoint = programs
+            let program: &mut RawTracePoint = programs
                 .program_mut(program)
                 .context("a program is missing")?
                 .try_into()?;
             program.load().with_context(|| format!("the kernel refused the tracker's program for {event}"))?;
-            program.attach("block", event)?;
+            program.attach(event).with_context(|| format!("attaching the tracker to {event}"))?;
+            asked.push(program.fd()?.as_fd().try_clone_to_owned()?);
         }
-        Ok(Self {
+        let mut tracker = Self {
             marks: Shared::new(&programs, "MARKS", chunks as usize)?,
             ranges: Shared::new(&programs, "RANGES", MOST_RANGES as usize)?,
             counts: Shared::new(&programs, "COUNTS", 1)?,
             chunks,
             read: 0,
-            lost: 0,
+            unknown: 0,
+            asked,
             _programs: programs,
-        })
+        };
+        tracker.unknown = tracker.unknown()?;
+        Ok(tracker)
+    }
+
+    /// Requests that the kernel did not show to a program, and raw commands that may have written anything.
+    fn unknown(&self) -> Result<u64> {
+        let mut unknown = self.counts[0].raw.load(Ordering::SeqCst);
+        for program in &self.asked {
+            unknown += left_out(program)?;
+        }
+        Ok(unknown)
     }
 
     /// Writes to every filesystem on the disk and looks for the mark, as there are disks and drivers whose writes the
@@ -112,7 +138,10 @@ impl Tracker {
         }
         ensure!(checked > 0, "nothing on {} can be written to, so the tracker cannot be checked", server.name);
         let counts = &self.counts[0];
-        ensure!(counts.marked.load(Ordering::SeqCst) > 0, "the tracker saw no write at all");
+        ensure!(
+            counts.issued.load(Ordering::SeqCst) > 0 && counts.completed.load(Ordering::SeqCst) > 0,
+            "the tracker saw writes begin or end, and not both"
+        );
         ensure!(counts.lost.load(Ordering::SeqCst) == 0, "the tracker lost sight of a write");
         Ok(())
     }
@@ -168,49 +197,46 @@ impl Marks for Tracker {
                 }
             }
         }
+        let unknown = self.unknown()?;
+        if unknown != self.unknown {
+            self.unknown = unknown;
+            into.add_run(0, self.chunks);
+        }
         // The disk is read only after the marks are down.
         fence(Ordering::SeqCst);
-        let lost = self.counts[0].lost.load(Ordering::SeqCst);
-        if lost != self.lost {
-            bail!("the tracker lost sight of {} writes", lost - self.lost);
-        }
+        ensure!(self.counts[0].lost.load(Ordering::SeqCst) == 0, "the tracker lost sight of a write");
         Ok(())
     }
 }
 
-/// Where the kernel describes the tracepoints of its block layer.
-fn events() -> Result<PathBuf> {
-    ["/sys/kernel/tracing", "/sys/kernel/debug/tracing"]
-        .iter()
-        .map(|root| Path::new(root).join("events/block"))
-        .find(|events| events.is_dir())
-        .context("the kernel does not show its tracepoints; is this run as root, with tracefs mounted?")
-}
-
-/// How far past `LETTERS` this kernel puts the letters, after making sure that all the rest is where the programs look.
-fn letters(events: &Path, event: &str) -> Result<u32> {
-    let format = events.join(event).join("format");
-    let format = fs::read_to_string(&format).with_context(|| format.display().to_string())?;
-    let at = |name: &str| -> Result<u32> {
-        let line = format
-            .lines()
-            .find(|line| {
-                line.split(';').next().is_some_and(|field| {
-                    field.trim_start().starts_with("field:")
-                        && field.rsplit(' ').next().is_some_and(|last| last.split('[').next() == Some(name))
-                })
-            })
-            .with_context(|| format!("{event} has no {name} on this kernel"))?;
-        let at = line.split("offset:").nth(1).and_then(|rest| rest.split(';').next());
-        Ok(at.context("a field without a place")?.parse()?)
-    };
-    for (name, place) in [("dev", 8), ("sector", 16), ("nr_sector", 24)] {
-        ensure!(at(name)? == place, "{event} has {name} in another place on this kernel");
+/// How often the kernel did not run a program because it was running already, on the same processor.
+fn left_out(program: &OwnedFd) -> Result<u64> {
+    const BPF_OBJ_GET_INFO_BY_FD: libc::c_long = 15;
+    /// Where the kernel's `bpf_prog_info` has the count, since Linux 5.12, as so many numbers of 8 bytes.
+    const AT: usize = 26;
+    #[repr(C)]
+    struct Question {
+        program: u32,
+        length: u32,
+        answer: u64,
     }
-    at("rwbs")?
-        .checked_sub(LETTERS)
-        .filter(|past| *past < 8)
-        .with_context(|| format!("{event} has its letters in another place on this kernel"))
+    let mut answer = [0_u64; AT + 1];
+    let mut question = Question {
+        program: program.as_raw_fd() as u32,
+        length: size_of_val(&answer) as u32,
+        answer: answer.as_mut_ptr() as u64,
+    };
+    // SAFETY: the kernel writes no more than `length` bytes to `answer`. All of it is nought before, so that the kernel
+    // takes none of it for the address of a list to fill.
+    let asked = unsafe { libc::syscall(libc::SYS_bpf, BPF_OBJ_GET_INFO_BY_FD, &raw mut question, size_of::<Question>()) };
+    if asked != 0 {
+        return Err(std::io::Error::last_os_error()).context("asking the kernel about the tracker");
+    }
+    ensure!(
+        question.length as usize == size_of_val(&answer),
+        "this kernel does not count when it leaves out a tracker"
+    );
+    Ok(answer[AT])
 }
 
 /// One of the programs' maps, in the agent's own memory.
@@ -269,34 +295,5 @@ impl<T> Drop for Shared<T> {
     fn drop(&mut self) {
         // SAFETY: mapped by `new`, and nothing borrows from it any more.
         unsafe { libc::munmap(self.at.as_ptr().cast(), self.mapped) };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn letters_are_found_where_each_kernel_has_them() {
-        let events = std::env::temp_dir().join(format!("touchdown-events-{}", std::process::id()));
-        let write = |event: &str, sector: u32, letters: u32| {
-            fs::create_dir_all(events.join(event)).unwrap();
-            let format = format!(
-                "name: {event}\nformat:\n\tfield:unsigned short common_type;\toffset:0;\tsize:2;\tsigned:0;\n\n\
-                 \tfield:dev_t dev;\toffset:8;\tsize:4;\tsigned:0;\n\tfield:sector_t sector;\toffset:{sector};\tsize:8;\tsigned:0;\n\
-                 \tfield:unsigned int nr_sector;\toffset:24;\tsize:4;\tsigned:0;\n\
-                 \tfield:char rwbs[8];\toffset:{letters};\tsize:8;\tsigned:0;\n"
-            );
-            fs::write(events.join(event).join("format"), format).unwrap();
-        };
-        write("old", 16, 32);
-        write("new", 16, 34);
-        write("moved", 20, 32);
-        write("far", 16, 48);
-        assert_eq!(letters(&events, "old").unwrap(), 0);
-        assert_eq!(letters(&events, "new").unwrap(), 2);
-        assert!(letters(&events, "moved").is_err());
-        assert!(letters(&events, "far").is_err());
-        fs::remove_dir_all(&events).unwrap();
     }
 }

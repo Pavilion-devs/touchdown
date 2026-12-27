@@ -20,8 +20,9 @@ use aya_ebpf::{
     Global,
     bindings::BPF_F_MMAPABLE,
     btf_maps::Array,
-    macros::{btf_map, tracepoint},
-    programs::TracePointContext,
+    helpers::bpf_probe_read_kernel,
+    macros::{btf_map, raw_tracepoint},
+    programs::RawTracePointContext,
 };
 
 /// Sectors are 512 bytes in the block layer, whatever the disk itself uses, so a chunk of 64 KiB is 128 of them.
@@ -34,18 +35,28 @@ const MOST_CHUNKS: u64 = 128;
 /// How many ranges are kept between two readings. When more come, the agent sees it by their turns and copies everything.
 const MOST_RANGES: u32 = 4096;
 
-/// The disk that is tracked, as the kernel numbers it: the whole disk, as requests to its partitions carry its number.
+/// The disk that is tracked, by the number that the kernel keeps for it.
 #[unsafe(no_mangle)]
 static DEVICE: Global<u32> = Global::new(0);
 /// How many chunks the disk has.
 #[unsafe(no_mangle)]
 static CHUNKS: Global<u64> = Global::new(0);
-/// How far past `LETTERS` the kernel puts the letters that say what a request does. It differs between kernels and between the two
-/// tracepoints, so the agent reads both from the kernel's own description of them.
+/// Where this kernel keeps what is read here. The agent takes it from the kernel's own description of its types.
 #[unsafe(no_mangle)]
-static LETTERS_AT_ISSUE: Global<u32> = Global::new(0);
-#[unsafe(no_mangle)]
-static LETTERS_AT_COMPLETE: Global<u32> = Global::new(0);
+static PLACES: Global<[u32; 7]> = Global::new([0; 7]);
+/// What the numbers in `PLACES` are, one after the other.
+const REQUEST_QUEUE: usize = 0;
+const REQUEST_FLAGS: usize = 1;
+const REQUEST_LENGTH: usize = 2;
+const REQUEST_SECTOR: usize = 3;
+const QUEUE_DISK: usize = 4;
+const DISK_MAJOR: usize = 5;
+const DISK_MINOR: usize = 6;
+
+/// The kernel has the kind of a request in the lowest byte of its flags. From `RAW` on they are a drive's own commands,
+/// of which the odd ones send something to it.
+const READ: u8 = 0;
+const RAW: u8 = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -62,10 +73,14 @@ pub struct Range {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Counts {
-    /// Requests that were marked. The agent writes to the disk itself before it starts, and expects to see it here.
-    pub marked: u64,
+    /// Requests marked when they were handed to the disk, and when the disk had done them. The agent writes to the disk
+    /// itself before it starts, and expects to see both go up.
+    pub issued: u64,
+    pub completed: u64,
     /// Ranges added to `RANGES` since the start.
     pub ranges: u64,
+    /// Raw commands sent to the drive. They may have written anywhere, so the agent copies everything again.
+    pub raw: u64,
     /// Requests that could not be marked. Anything but nought means that the marks cannot be trusted.
     pub lost: u64,
 }
@@ -80,51 +95,79 @@ static RANGES: Array<Range, { MOST_RANGES as usize }, MAPPED> = Array::new();
 #[btf_map]
 static COUNTS: Array<Counts, 1, MAPPED> = Array::new();
 
-#[tracepoint(category = "block", name = "block_rq_issue")]
-pub fn issued(ctx: TracePointContext) -> u32 {
-    mark(&ctx, LETTERS_AT_ISSUE.load());
+// These are raw tracepoints. The kernel leaves out a program on a plain one when an interrupt brings it up while any such
+// program runs on the same processor, and Linux 5.15 and 6.1 do so without a word. A raw one is not left out by 5.15, and
+// by later ones only while that same program runs, which the kernel counts and the agent looks at.
+#[raw_tracepoint(tracepoint = "block_rq_issue")]
+pub fn issued(ctx: RawTracePointContext) -> i32 {
+    if let Some(counts) = mark(ctx.arg(0), None) {
+        // SAFETY: the map gave the place.
+        unsafe { add(&raw mut (*counts).issued) };
+    }
     0
 }
 
-#[tracepoint(category = "block", name = "block_rq_complete")]
-pub fn completed(ctx: TracePointContext) -> u32 {
-    mark(&ctx, LETTERS_AT_COMPLETE.load());
+/// Runs before anyone who waits for the request hears that it is done.
+#[raw_tracepoint(tracepoint = "block_rq_complete")]
+pub fn completed(ctx: RawTracePointContext) -> i32 {
+    // A disk may do a request in parts, and the third argument is how many bytes of it are done now.
+    if let Some(counts) = mark(ctx.arg(0), Some(ctx.arg(2))) {
+        // SAFETY: the map gave the place.
+        unsafe { add(&raw mut (*counts).completed) };
+    }
     0
 }
 
-/// Both tracepoints start with the same three fields, at these places, on every kernel since 2.6.
-const DEV: usize = 8;
-const SECTOR: usize = 16;
-const SECTORS: usize = 24;
-/// The letters start here, or two bytes on where the kernel also says the request's priority.
-const LETTERS: usize = 32;
-
+/// Reads a field of one of the kernel's own structs.
 #[inline(always)]
-fn mark(ctx: &TracePointContext, letters: u32) {
-    // SAFETY: the three fields are inside the record of both tracepoints, and are read through the kernel's own copy.
-    let (Ok(dev), Ok(sector), Ok(sectors)) = (unsafe {
-        (
-            ctx.read_at::<u32>(DEV),
-            ctx.read_at::<u64>(SECTOR),
-            ctx.read_at::<u32>(SECTORS),
-        )
-    }) else {
+fn field<T>(of: *const u8, place: u32) -> Option<T> {
+    // SAFETY: the kernel checks the address, and a wrong one only fails.
+    unsafe { bpf_probe_read_kernel(of.wrapping_add(place as usize).cast::<T>()) }.ok()
+}
+
+/// Marks what a request writes, and answers where to count it.
+#[inline(always)]
+fn mark(request: *const u8, length: Option<u32>) -> Option<*mut Counts> {
+    let places = PLACES.load();
+    let queue = field::<*const u8>(request, places[REQUEST_QUEUE]);
+    let Some(disk) = queue.and_then(|queue| field::<*const u8>(queue, places[QUEUE_DISK])) else {
         return lost();
     };
-    // A flush carries no sectors, and a request that is not for a place on the disk carries sector -1.
-    if dev != DEVICE.load() || sectors == 0 || sector == u64::MAX {
-        return;
+    if disk.is_null() {
+        return None;
     }
+    let (Some(major), Some(minor)) = (field::<u32>(disk, places[DISK_MAJOR]), field::<u32>(disk, places[DISK_MINOR])) else {
+        return lost();
+    };
+    if major << 20 | minor != DEVICE.load() {
+        return None;
+    }
+    let flags = field::<u32>(request, places[REQUEST_FLAGS]);
+    let (Some(flags), Some(sector)) = (flags, field::<u64>(request, places[REQUEST_SECTOR])) else {
+        return lost();
+    };
+    let Some(length) = length.or_else(|| field::<u32>(request, places[REQUEST_LENGTH])) else {
+        return lost();
+    };
     // Only a plain read leaves the disk as it was. Everything else is marked: writes, discards, blank writes, and
-    // whatever a newer kernel adds. The letters are at 32 or 34, and the verifier wants a fixed place to read from.
-    // SAFETY: both tracepoints have at least 8 more bytes there.
-    match unsafe { ctx.read_at::<u64>(LETTERS) } {
-        Ok(eight) if (eight >> ((letters & 7) * 8)) as u8 == b'R' => return,
-        Ok(_) => {}
-        Err(_) => return lost(),
+    // whatever a newer kernel adds.
+    let kind = flags as u8;
+    if kind == READ {
+        return None;
     }
-
-    let sectors = u64::from(sectors);
+    let counts = COUNTS.get_ptr_mut(0)?;
+    if kind >= RAW {
+        if kind & 1 == 1 {
+            // SAFETY: the map gave the place.
+            unsafe { add(&raw mut (*counts).raw) };
+        }
+        return None;
+    }
+    // A flush carries nothing.
+    let sectors = u64::from(length) >> 9;
+    if sectors == 0 {
+        return None;
+    }
     let Some(end) = sector.checked_add(sectors - 1) else {
         return lost();
     };
@@ -134,7 +177,7 @@ fn mark(ctx: &TracePointContext, letters: u32) {
         return lost();
     }
     if last - first >= MOST_CHUNKS {
-        keep_range(sector, sectors);
+        keep_range(counts, sector, sectors);
     } else {
         for at in 0..MOST_CHUNKS {
             // Hidden from the compiler, which would otherwise count chunks and not steps, and the verifier could no
@@ -150,21 +193,16 @@ fn mark(ctx: &TracePointContext, letters: u32) {
             unsafe { core::ptr::write_volatile(page.cast::<u8>().add((chunk % PAGE) as usize), 1) };
         }
     }
-    if let Some(counts) = COUNTS.get_ptr_mut(0) {
-        // SAFETY: as above. Added to from every processor at once, so it has to be atomic.
-        unsafe { add(&raw mut (*counts).marked) };
-    }
+    Some(counts)
 }
 
 #[inline(always)]
-fn keep_range(sector: u64, sectors: u64) {
-    let Some(counts) = COUNTS.get_ptr_mut(0) else {
-        return;
-    };
+fn keep_range(counts: *mut Counts, sector: u64, sectors: u64) {
     // SAFETY: the map gave the place.
     let at = unsafe { add(&raw mut (*counts).ranges) };
     let Some(range) = RANGES.get_ptr_mut((at % u64::from(MOST_RANGES)) as u32) else {
-        return lost();
+        lost();
+        return;
     };
     // SAFETY: as above. Three writes in this order, which the compiler keeps because they are volatile.
     unsafe {
@@ -175,11 +213,11 @@ fn keep_range(sector: u64, sectors: u64) {
 }
 
 #[inline(always)]
-fn lost() {
-    if let Some(counts) = COUNTS.get_ptr_mut(0) {
-        // SAFETY: the map gave the place.
-        unsafe { add(&raw mut (*counts).lost) };
-    }
+fn lost() -> Option<*mut Counts> {
+    let counts = COUNTS.get_ptr_mut(0)?;
+    // SAFETY: the map gave the place.
+    unsafe { add(&raw mut (*counts).lost) };
+    None
 }
 
 /// Adds one, and answers what was there before, which needs BPF v3 (Linux 5.12). Not `Relaxed`: for that the compiler

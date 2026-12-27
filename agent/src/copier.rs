@@ -8,6 +8,7 @@
 //! Nothing here knows about Linux, so all of it is tested against a disk that writes at the worst moments.
 
 use std::io;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,10 @@ pub trait Disk {
 pub trait Marks {
     /// Moves every mark into `into`. Fails when a write may have gone unmarked.
     fn take(&mut self, into: &mut Chunks) -> Result<()>;
+    /// Gives the disk a moment to report a write.
+    fn wait(&self) {
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// The way to the receiver. An error of the kind `InvalidData` is final, and any other means that the link broke.
@@ -53,6 +58,8 @@ pub trait Freezer {
     fn settle(&mut self) -> Result<()>;
     /// Holds all writes, for `longest` at the most: past that they go on, whatever becomes of the agent.
     fn freeze(&mut self, longest: Duration) -> Result<()>;
+    /// Whether writes have been held since the freeze, and still are.
+    fn held(&mut self) -> Result<bool>;
     /// Lets writes go on, and answers whether they had been held until now.
     fn thaw(&mut self) -> Result<bool>;
 }
@@ -70,6 +77,8 @@ pub struct Rules {
     pub longest_freeze: Duration,
     /// How often to try a cut before giving up.
     pub tries: u32,
+    /// How long after a write is on the disk the disk may take to say so.
+    pub slowest_write: Duration,
 }
 
 impl Default for Rules {
@@ -81,6 +90,8 @@ impl Default for Rules {
             most_left: 128 << 20,
             longest_freeze: Duration::from_secs(5),
             tries: 5,
+            // After this long Linux itself takes a request as failed.
+            slowest_write: Duration::from_secs(30),
         }
     }
 }
@@ -193,11 +204,19 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                     break;
                 }
             }
+            // The receiver reads back what it has so far, so that it has little left to do while the server is held.
+            // Not if the link broke at the end of the last round: some of what was sent is then still to be sent again.
+            if self.doubtful.is_empty() && self.finish_cut()?.is_none() {
+                why = "the link broke".into();
+                continue;
+            }
+            freezer.settle()?;
+            self.round(&mut |_, _| Ok(()))?;
             freezer.settle()?;
             let began = Instant::now();
             freezer.freeze(self.rules.longest_freeze)?;
             let tried = if hold {
-                self.cut_and_hold(began)
+                self.cut_and_hold(freezer, began)
             } else {
                 self.cut_and_go_on(freezer, began)
             };
@@ -270,6 +289,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     #[allow(clippy::type_complexity)]
     fn cut_and_hold(
         &mut self,
+        freezer: &mut dyn Freezer,
         began: Instant,
     ) -> Result<Result<(u64, Option<Duration>, Hash), String>> {
         let mut left = 0;
@@ -286,17 +306,21 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             }
         };
         self.marks.take(&mut self.dirty)?;
-        if self.dirty.is_empty() {
-            return Ok(Ok((left, None, hash)));
-        }
         let written = self.dirty.count();
-        Ok(Err(format!(
-            "{written} chunks were written during the freeze"
-        )))
+        if written > 0 {
+            return Ok(Err(format!("{written} chunks were written during the freeze")));
+        }
+        // Asked last. A server that was let go writes into its memory first, so the marks may not tell for a while.
+        if !freezer.held()? {
+            return Ok(Err("the freeze ran out of time".into()));
+        }
+        Ok(Ok((left, None, hash)))
     }
 
     /// Has the receiver read back what it holds, and compares. Without an answer the link broke, and is there again.
+    /// Nothing may be in doubt when this is called.
     fn finish_cut(&mut self) -> Result<Option<Hash>> {
+        debug_assert!(self.doubtful.is_empty());
         match self.link.cut() {
             Ok(theirs) => {
                 self.synced();
@@ -315,8 +339,9 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     /// Reads a little of the disk and compares it with the copy, to find a write that was never marked. There should
     /// be none, and one that is found ends the move. Answers whether it has now looked at the whole disk once more.
     ///
-    /// This can be done while the server writes. A write is marked before the disk gets it, so if a chunk reads
-    /// differently from the copy, its mark is there by the time it has been read.
+    /// This can be done while the server writes. A chunk that reads differently has its mark set, or gets it as soon as
+    /// the disk reports the write: the mark from before the write may be gone, if a round took it and read the chunk
+    /// when the write was still on its way.
     pub fn audit(&mut self) -> Result<bool> {
         let chunks = wire::chunks(self.size);
         let first = self.audit_at;
@@ -329,11 +354,18 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             }
         }
         if !differ.is_empty() {
-            self.marks.take(&mut self.dirty)?;
-            if let Some(chunk) = differ.iter().find(|chunk| !self.dirty.has(**chunk)) {
-                bail!(
-                    "chunk {chunk} of the disk changed and no write to it was seen: this disk cannot be copied safely"
-                );
+            let began = Instant::now();
+            loop {
+                self.marks.take(&mut self.dirty)?;
+                let Some(chunk) = differ.iter().find(|chunk| !self.dirty.has(**chunk)) else {
+                    break;
+                };
+                if began.elapsed() > self.rules.slowest_write {
+                    bail!(
+                        "chunk {chunk} of the disk changed and no write to it was seen: this disk cannot be copied safely"
+                    );
+                }
+                self.marks.wait();
             }
         }
         self.audit_at = (first + count) % chunks;

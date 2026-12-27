@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
@@ -73,7 +74,10 @@ impl Options {
             to: to.context(USAGE)?,
             disk: disk.context(USAGE)?,
             audit: audit << 20,
-            hold: Duration::from_secs(hold),
+            hold: {
+                ensure!((1..=600).contains(&hold), "a server can be held for 1 to 600 seconds");
+                Duration::from_secs(hold)
+            },
         })
     }
 }
@@ -109,7 +113,13 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         "swap is in use on this disk ({}), and a freeze does not hold it back: turn it off with `swapoff -a`",
         server.swaps.join(", ")
     );
+    // The agent would wait for its own freeze.
+    ensure!(
+        !server.has(&io::stdout())? && !server.has(&io::stderr())?,
+        "the output goes to a file on the disk that is copied: send it elsewhere"
+    );
     let mut freezer = Filesystems::new(&server)?;
+    freezer::stay_in_memory()?;
     let mut tracker = Tracker::start(&server)?;
     tracker.check(&server)?;
     say(json!({"event": "tracking"}));
@@ -117,7 +127,8 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let mut id = [0; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut id)?;
     let receiver = Receiver {
-        address: options.to.clone(),
+        // Looked up once, and not in a freeze, when the server may be unable to answer.
+        addresses: options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect(),
         id,
         disk: options.disk.clone(),
         size: server.size,

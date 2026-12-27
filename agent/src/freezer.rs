@@ -4,6 +4,7 @@
 //! the program that froze it dies. So before the first freeze the agent starts itself once more as a watchdog, which
 //! lets go when the time is up, or as soon as the agent is gone. The watchdog opens all it needs before anything is
 //! frozen, is kept in memory, and touches no file after that: writing one line to a frozen disk would hang it too.
+//! It ignores the signals that ask a program to end, as a shutdown sends them to the agent and to it alike.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -13,7 +14,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 use crate::copier;
 use crate::server::{self, Server};
@@ -24,10 +25,12 @@ const FITHAW: libc::c_ulong = 0xC004_5878;
 /// What the agent says to the watchdog, each followed by a time in milliseconds, and what it hears back.
 const ARM: u8 = b'A';
 const DISARM: u8 = b'D';
+const ASK: u8 = b'?';
 const DONE: u8 = b'd';
 const TOO_LATE: u8 = b'x';
 
 pub struct Filesystems {
+    server: Server,
     /// Those whose writes the kernel can hold, in the order to freeze.
     freeze: Vec<File>,
     /// Those it cannot, such as the one that the firmware reads.
@@ -53,6 +56,8 @@ impl Filesystems {
             .args(&frozen)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            // Which may be a file on the disk that is frozen.
+            .stderr(Stdio::null())
             // Not in the agent's group, so that what is sent to the group does not end both.
             .process_group(0);
         let mut watchdog = watchdog.spawn().context("starting the watchdog")?;
@@ -61,6 +66,7 @@ impl Filesystems {
         let mut ready = [0];
         hear.read_exact(&mut ready).context("the watchdog did not start")?;
         Ok(Self {
+            server: server.clone(),
             freeze: frozen.into_iter().map(open).collect::<Result<_>>()?,
             rest: server
                 .mounts
@@ -74,7 +80,20 @@ impl Filesystems {
         })
     }
 
-    /// Answers whether the watchdog was in time, or had let go already.
+    fn hold(&self) -> Result<()> {
+        for filesystem in &self.freeze {
+            server::ioctl(filesystem.as_raw_fd(), FIFREEZE, std::ptr::null_mut())
+                .context("the kernel would not hold the server's writes")?;
+        }
+        // What cannot be frozen is at least written out, and seen by the tracker if it is written to again. The others
+        // must be left alone: writing out a frozen filesystem can wait for its thaw, and keep the thaw waiting too.
+        for filesystem in &self.rest {
+            server::sync_filesystem(filesystem)?;
+        }
+        Ok(())
+    }
+
+    /// Answers whether the watchdog has not let go since it was armed.
     fn tell(&mut self, what: u8, longest: Duration) -> Result<bool> {
         let mut message = [what, 0, 0, 0, 0];
         message[1..].copy_from_slice(&(longest.as_millis() as u32).to_le_bytes());
@@ -96,22 +115,17 @@ impl copier::Freezer for Filesystems {
     }
 
     fn freeze(&mut self, longest: Duration) -> Result<()> {
+        self.server.is_as_it_was()?;
         self.tell(ARM, longest)?;
-        for (at, filesystem) in self.freeze.iter().enumerate() {
-            if let Err(why) = server::ioctl(filesystem.as_raw_fd(), FIFREEZE, std::ptr::null_mut()) {
-                for frozen in self.freeze[..at].iter().rev() {
-                    let _ = thaw(frozen);
-                }
-                self.tell(DISARM, Duration::ZERO)?;
-                bail!("the kernel would not hold the server's writes: {why}");
-            }
+        let held = self.hold();
+        if held.is_err() {
+            self.thaw()?;
         }
-        // What cannot be frozen is at least written out, and seen by the tracker if it is written to again. The others
-        // are left alone, as they were written out by the freeze, and nothing should touch them now.
-        for filesystem in &self.rest {
-            server::sync_filesystem(filesystem)?;
-        }
-        Ok(())
+        held
+    }
+
+    fn held(&mut self) -> Result<bool> {
+        self.tell(ASK, Duration::ZERO)
     }
 
     fn thaw(&mut self) -> Result<bool> {
@@ -138,6 +152,21 @@ fn thaw(filesystem: &File) -> io::Result<()> {
     server::ioctl(filesystem.as_raw_fd(), FITHAW, std::ptr::null_mut())
 }
 
+/// For the agent itself, so that it does not have to wait for memory while it holds the server. It is also the first
+/// to be ended when the server runs out of memory, and not one of the server's own programs.
+pub fn stay_in_memory() -> Result<()> {
+    fs::write("/proc/self/oom_score_adj", "1000").context("/proc/self/oom_score_adj")?;
+    lock_memory()
+}
+
+fn lock_memory() -> Result<()> {
+    // SAFETY: no memory of ours is involved.
+    match unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()).context("staying in memory"),
+    }
+}
+
 /// What the watchdog runs. It ends with the agent.
 pub fn watchdog(mounts: &[String]) -> Result<()> {
     let filesystems: Vec<File> = mounts
@@ -146,9 +175,10 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
         .collect::<Result<_>>()?;
     // The last to be ended when memory runs out, and never waiting for memory that was written to disk.
     fs::write("/proc/self/oom_score_adj", "-1000").context("/proc/self/oom_score_adj")?;
-    // SAFETY: no memory of ours is involved.
-    if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } != 0 {
-        return Err(io::Error::last_os_error()).context("keeping the watchdog in memory");
+    lock_memory()?;
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT, libc::SIGTSTP, libc::SIGUSR1, libc::SIGUSR2] {
+        // SAFETY: ignoring a signal runs no code of ours.
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
     let let_go = || {
         for filesystem in filesystems.iter().rev() {
@@ -174,7 +204,13 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
         };
         // SAFETY: one entry, which lives across the call.
         let ready = unsafe { libc::poll(&raw mut from, 1, wait) };
-        if ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+        if ready < 0 {
+            // It cannot wait, as when the kernel is out of memory. Then it does not trust the clock either.
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                late = until.is_some();
+                let_go();
+                std::thread::sleep(Duration::from_millis(50));
+            }
             continue;
         }
         if ready == 0 {
@@ -195,6 +231,7 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
                 until = Some(Instant::now() + Duration::from_millis(time.into()));
                 say(DONE)?;
             }
+            ASK => say(if late || until.is_none_or(|until| Instant::now() >= until) { TOO_LATE } else { DONE })?,
             _ => {
                 until = None;
                 if late {

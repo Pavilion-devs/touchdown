@@ -1,7 +1,7 @@
 //! The way to the receiver, over TCP.
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,10 +21,10 @@ pub struct Tcp {
 }
 
 impl Tcp {
-    fn connect(address: &str, id: &MoveId, disk: &str, size: u64) -> io::Result<(Self, bool)> {
+    fn connect(addresses: &[SocketAddr], id: &MoveId, disk: &str, size: u64) -> io::Result<(Self, bool)> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "the address leads nowhere");
-        for at in address.to_socket_addrs()? {
-            match TcpStream::connect_timeout(&at, Duration::from_secs(5)) {
+        for at in addresses {
+            match TcpStream::connect_timeout(at, Duration::from_secs(5)) {
                 Ok(stream) => return Self::greet(stream, id, disk, size),
                 Err(why) => last = why,
             }
@@ -118,7 +118,7 @@ impl Link for Tcp {
 
 /// Finds the receiver again whenever the link breaks.
 pub struct Receiver {
-    pub address: String,
+    pub addresses: Vec<SocketAddr>,
     pub id: MoveId,
     /// The disk's name on the receiver's machine.
     pub disk: String,
@@ -133,17 +133,123 @@ impl Dial for Receiver {
         let began = Instant::now();
         let mut wait = Duration::from_millis(100);
         loop {
-            match Tcp::connect(&self.address, &self.id, &self.disk, self.size) {
+            match Tcp::connect(&self.addresses, &self.id, &self.disk, self.size) {
                 Ok(linked) => return Ok(linked),
                 Err(why) if why.kind() == io::ErrorKind::InvalidData => {
                     return Err(why).context("the receiver");
                 }
                 Err(why) if began.elapsed() > self.patience => {
-                    return Err(why).with_context(|| format!("no way to the receiver at {}", self.address));
+                    return Err(why).with_context(|| format!("no way to the receiver at {:?}", self.addresses));
                 }
                 Err(_) => thread::sleep(wait),
             }
             wait = (wait * 2).min(Duration::from_secs(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::net::{Shutdown, TcpListener};
+    use std::rc::Rc;
+
+    use touchdown_wire::CHUNK;
+
+    use super::*;
+    use crate::chunks::Chunks;
+    use crate::copier::{Copier, Disk, Freezer, Marks, Rules};
+
+    /// A disk in memory, and which of its chunks were written to.
+    #[derive(Clone)]
+    struct Memory(Rc<RefCell<(Vec<u8>, Chunks)>>, Vec<u8>);
+
+    impl Disk for Memory {
+        fn size(&self) -> u64 {
+            self.0.borrow().0.len() as u64
+        }
+        fn read(&mut self, first: u64, count: u64) -> io::Result<&[u8]> {
+            let at = first as usize * CHUNK;
+            let length = wire::length(self.size(), first, count) as usize;
+            self.1 = self.0.borrow().0[at..at + length].to_vec();
+            Ok(&self.1)
+        }
+    }
+
+    impl Marks for Memory {
+        fn take(&mut self, into: &mut Chunks) -> Result<()> {
+            into.add_all(&self.0.borrow_mut().1.take());
+            Ok(())
+        }
+    }
+
+    impl Freezer for Memory {
+        fn settle(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn freeze(&mut self, _: Duration) -> Result<()> {
+            Ok(())
+        }
+        fn held(&mut self) -> Result<bool> {
+            Ok(true)
+        }
+        fn thaw(&mut self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn a_disk_arrives_over_links_that_break() {
+        // Neither whole chunks nor all of it full.
+        let size = 700 * CHUNK + 5 * 512;
+        let mut disk: Vec<u8> = (0..size).map(|at| (at / 512 * 7 + at) as u8).collect();
+        disk[100 * CHUNK..400 * CHUNK].fill(0);
+        let file = std::env::temp_dir().join(format!("touchdown-link-{}", std::process::id()));
+        // As Virtax gives it: larger, and with something on it.
+        std::fs::write(&file, vec![7; size + 9 * 512]).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addresses = vec![listener.local_addr().unwrap()];
+        thread::spawn(move || {
+            let mut copy = None;
+            for (number, link) in listener.incoming().flatten().enumerate() {
+                if number < 4 {
+                    let link = link.try_clone().unwrap();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(5 + 10 * number as u64));
+                        let _ = link.shutdown(Shutdown::Both);
+                    });
+                }
+                let _ = touchdown_receiver::serve(&link, &mut copy);
+            }
+        });
+        let receiver = Receiver {
+            addresses,
+            id: *b"one move of many",
+            disk: file.display().to_string(),
+            size: size as u64,
+            patience: Duration::from_secs(10),
+        };
+        let chunks = wire::chunks(size as u64);
+        let mut memory = Memory(Rc::new(RefCell::new((disk, Chunks::none(chunks)))), Vec::new());
+        let rules = Rules {
+            sync_every: 1 << 20,
+            ..Rules::default()
+        };
+        let mut copier = Copier::new(memory.clone(), memory.clone(), receiver, rules).unwrap();
+        copier.round(&mut |_, _| Ok(())).unwrap();
+        for step in 1..20_usize {
+            let at = step * 35 * CHUNK + step * 512;
+            {
+                let (disk, marks) = &mut *memory.0.borrow_mut();
+                disk[at..at + 3 * CHUNK].fill([0, step as u8][step % 2]);
+                marks.add_run((at / CHUNK) as u64, 4);
+            }
+            copier.cut(&mut memory.clone(), step == 19).unwrap();
+            let there = std::fs::read(&file).unwrap();
+            assert!(there[..size] == memory.0.borrow().0, "the copy differs after cut {step}");
+        }
+        memory.1.clear();
+        std::fs::remove_file(&file).unwrap();
     }
 }

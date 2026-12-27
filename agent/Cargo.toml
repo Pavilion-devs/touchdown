@@ -12,6 +12,9 @@ serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }
 touchdown-wire.workspace = true
 
+[dev-dependencies]
+touchdown-receiver = { path = "../receiver" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 aya = "0.16"
 libc.workspace = true

@@ -54,6 +54,8 @@ struct World {
     leaky: bool,
     /// Freezes that run out of time before the agent is done.
     slow_freezes: u32,
+    /// Messages until the watchdog lets go of a server that is held, if it does.
+    patience: Option<u32>,
     /// Something happens one in `calm` times, and then up to `busy` things.
     calm: u64,
     busy: u64,
@@ -88,6 +90,7 @@ impl World {
             spoils: 0,
             leaky: false,
             slow_freezes: 0,
+            patience: None,
             calm: 6,
             busy: 3,
             breaks_seen: 0,
@@ -190,6 +193,7 @@ impl Marks for FakeMarks {
         world.live();
         Ok(())
     }
+    fn wait(&self) {}
 }
 
 struct FakeLink(Shared);
@@ -198,6 +202,12 @@ impl FakeLink {
     fn message(&mut self) -> io::Result<()> {
         let mut world = self.0.borrow_mut();
         world.live();
+        if world.frozen && let Some(left) = &mut world.patience {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                world.frozen = false;
+            }
+        }
         let breaks = world.breaks;
         if world.random.one_in(breaks) {
             world.breaks_seen += 1;
@@ -277,6 +287,9 @@ impl Freezer for FakeFreezer {
         }
         Ok(())
     }
+    fn held(&mut self) -> Result<bool> {
+        Ok(self.0.borrow().frozen)
+    }
     fn thaw(&mut self) -> Result<bool> {
         Ok(std::mem::replace(&mut self.0.borrow_mut().frozen, false))
     }
@@ -291,6 +304,7 @@ fn copier(world: &Shared) -> FakeCopier {
         most_rounds: 6,
         most_left: 40 * CHUNK as u64,
         tries: 40,
+        slowest_write: Duration::from_secs(5),
         ..Rules::default()
     };
     Copier::new(
@@ -315,6 +329,8 @@ fn move_it(world: &Shared) -> Result<()> {
             assert!(world.copy == world.at_freeze, "the cut is not the disk at the freeze");
         }
         for _ in 0..5 {
+            copier.audit()?;
+            copier.round(&mut |_, _| Ok(()))?;
             copier.audit()?;
         }
     }
@@ -360,6 +376,7 @@ fn a_write_that_is_never_marked_is_found() {
             let mut copier = copier(&world);
             copier.round(&mut |_, _| Ok(())).unwrap();
             world.borrow_mut().unmarked = 1;
+            copier.rules.slowest_write = Duration::from_millis(5);
             // Goes over the whole disk a few times, as the write may land behind it.
             (0..12).any(|_| {
                 copier.audit().is_err_and(|why| why.to_string().contains("no write to it was seen"))
@@ -419,6 +436,26 @@ fn a_freeze_that_ran_out_is_tried_again() {
     assert!(cut.tries >= 3, "{cut:?}");
     let world = world.borrow();
     assert!(world.copy == world.at_freeze);
+}
+
+#[test]
+fn a_server_that_was_let_go_is_never_said_to_be_held() {
+    let (mut held, mut let_go) = (0, 0);
+    for seed in 0..200 {
+        let world = World::new(seed);
+        let mut copier = copier(&world);
+        copier.round(&mut |_, _| Ok(())).unwrap();
+        // What the server writes once it is let go may stay in its memory for long, where no mark tells of it.
+        world.borrow_mut().busy = 0;
+        world.borrow_mut().patience = Some(1 + seed as u32 % 12);
+        if copier.cut(&mut FakeFreezer(world.clone()), true).is_ok() {
+            assert!(world.borrow().frozen, "seed {seed}: the server is said to be held, and is not");
+            held += 1;
+        } else {
+            let_go += 1;
+        }
+    }
+    assert!(held > 20 && let_go > 5, "held {held}, let go {let_go}");
 }
 
 #[test]

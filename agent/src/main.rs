@@ -5,6 +5,8 @@
 //! the server goes on as if it had never been there.
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod btf;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod chunks;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod copier;

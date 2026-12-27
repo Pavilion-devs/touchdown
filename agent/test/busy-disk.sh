@@ -14,7 +14,7 @@ event(){ # name seconds [how many of them]: waits for it and prints the last one
 of(){ python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
 acks(){ echo $((10#$(cat "$W/ack1") + 10#$(cat "$W/ack2"))); }
 moving(){ local a; a=$(acks); for _ in $(seq 40); do sleep .05; [ "$(acks)" != "$a" ] && return 0; done; return 1; }
-sum(){ dd if="$1" bs=1M count="$2" iflag=direct status=none | sha256sum | cut -c1-32; }
+same(){ cmp -s -n $((MB << 20)) "$W/src.img" "$W/dst.img"; } # the files behind both disks; fails if either is shorter
 start(){ # number, then the agent's options
   E=$O/events$1.txt; : > "$E"; rm -f "$W/orders"; mkfifo "$W/orders"; "$BIN/touchdown-agent" copy "$W/one" --to 127.0.0.1:9000 --disk "$DST" "${@:2}" < "$W/orders" > "$E" 2> "$O/agent$1.err" & A=$!; exec 3> "$W/orders"; }
 
@@ -32,7 +32,7 @@ start 1 --audit 400
 event tracking 20 > /dev/null || fail "tracking"; sleep .5
 ss -K dst 127.0.0.1 dport = 9000 > /dev/null 2>&1; echo "      link cut during the first round"
 C=$(event copied 120) || fail "first round"; say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s, while $(acks) writes were confirmed"
-[ "$(sum "$SRC" $MB)" != "$(sum "$DST" $MB)" ] && ok "after the first round alone the copy differs, as it should" || say "note: nothing changed during the first round"
+! same && ok "after the first round alone the copy differs, as it should" || fail "the server wrote nothing during the first round, or the comparison does not work"
 for i in 1 2 3; do
   [ $i = 2 ] && { ss -K dst 127.0.0.1 dport = 9000 > /dev/null 2>&1; echo "      link cut again"; }
   [ $i = 3 ] && { rm -rf "$W/one/include"; fstrim "$W/one"; fallocate -l 300M "$W/one/large"; }
@@ -48,7 +48,7 @@ A1=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A1" sec
 
 echo land >&3; C=$(event landed 60) || fail "landing"
 moving && fail "writes went on during the landing"
-a=$(sum "$SRC" $MB) b=$(sum "$DST" $MB); [ "$a" = "$b" ] && ok "landing: writes held, and all $MB MiB are the same: $a" || fail "landing: the copy differs"
+same && ok "landing: writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and all $MB MiB are the same: $(head -c $((MB << 20)) "$W/dst.img" | sha256sum | cut -c1-32)" || fail "landing: the copy differs"
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] || fail "the hold did not last"
 moving && ok "the server goes on after the landing was called off" || fail "the server stands still after the thaw"
 
@@ -56,11 +56,11 @@ dd if=/dev/urandom of="$W/src.img" bs=64K count=1 seek=$(((MB - 60) * 16)) conv=
 C=$(event failed 60) && [[ $(of "$C" why) == *"no write to it was seen"* ]] && ok "a write that the kernel did not report was found, and ended the move" || fail "a write that went unseen was not found"
 wait $A; moving || fail "the server stands still after the agent gave up"
 
-start 2 --hold 3; event copied 120 > /dev/null || fail "second move"
+start 2 --hold 8; event copied 120 > /dev/null || fail "second move"
 echo land >&3; event landed 60 > /dev/null || fail "second landing"; moving && fail "writes went on during the second landing"
-sleep 2; moving && ok "the watchdog let the server go on when the time was up" || fail "the watchdog did not let go in time"
+sleep 6; moving && ok "the watchdog let the server go on when the time was up" || fail "the watchdog did not let go in time"
 echo thaw >&3; C=$(event thawed 10); [ "$(of "$C" held)" = False ] && ok "and the agent knows that the landing is void" || fail "the agent takes a landing as good that ran out"
 echo land >&3; event landed 60 2 > /dev/null || fail "third landing"; moving && fail "writes went on during the third landing"
-kill -9 $A; sleep .2; moving && ok "the agent was killed while it held the server, and the server went on" || fail "the server stands still after the agent was killed"
+pkill -TERM -f 'touchdown-agent watchdog'; kill -9 $A; sleep .2; moving && ok "the agent was killed while it held the server, and the server went on" || fail "the server stands still after the agent was killed"
 sleep .3; pgrep -f 'touchdown-agent watchdog' > /dev/null && fail "the watchdog outlived the agent"
 say "PASSED"

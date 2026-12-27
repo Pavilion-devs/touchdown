@@ -13,7 +13,7 @@ use touchdown_wire::{self as wire, CHUNK, MOST_DATA};
 
 use crate::copier::Disk;
 
-/// How the kernel writes a device's number in its tracepoints, which is not how it hands it to programs.
+/// How the kernel keeps a device's number, which is not how it hands it to programs.
 pub fn kernel_number((major, minor): (u32, u32)) -> u32 {
     major << 20 | minor
 }
@@ -65,6 +65,8 @@ impl Server {
         // Requests to a disk with several paths carry the number of the path, and not of the disk.
         let paths = fs::read_dir(disk.join("multipath")).map_or(0, |all| all.count());
         ensure!(paths < 2, "{name} is reached over {paths} paths, which is not supported yet");
+        let zoned = fs::read_to_string(disk.join("queue/zoned")).unwrap_or_default();
+        ensure!(matches!(zoned.trim(), "" | "none"), "{name} is a zoned disk, which is not supported yet");
 
         let number = numbers(&fs::read_to_string(disk.join("dev"))?)?;
         let mounts = mounts(&disk, &fs::read_to_string("/proc/self/mountinfo")?)?;
@@ -90,6 +92,34 @@ impl Server {
             mounts,
             swaps,
         })
+    }
+
+    /// Fails when something came to use the disk since it was found, which the agent would neither freeze nor write out.
+    pub fn is_as_it_was(&self) -> Result<()> {
+        let now = Self::find(&self.device())?;
+        let new = |mount: &&Mount| self.mounts.iter().all(|old| (old.starts, old.freezes) != (mount.starts, mount.freezes));
+        if let Some(mount) = now.mounts.iter().find(new) {
+            bail!("{} was mounted while the disk was copied; start again", mount.at.display());
+        }
+        ensure!(now.swaps.is_empty() && now.size == self.size, "swap was turned on, or the disk resized, while it was copied; start again");
+        Ok(())
+    }
+
+    /// Whether what is written to `file` goes to this disk.
+    pub fn has(&self, file: &impl AsRawFd) -> Result<bool> {
+        // SAFETY: plain numbers, for which nought is a value.
+        let mut at: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: filled in by this call.
+        if unsafe { libc::fstat(file.as_raw_fd(), &raw mut at) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        if at.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Ok(false);
+        }
+        let Ok(block) = block((libc::major(at.st_dev), libc::minor(at.st_dev))) else {
+            return Ok(false);
+        };
+        Ok(whole(&block)? == self::block(self.number)?)
     }
 
     pub fn device(&self) -> PathBuf {
@@ -129,7 +159,19 @@ fn mounts(disk: &Path, info: &str) -> Result<Vec<Mount>> {
     for line in info.lines() {
         let (before, after) = line.split_once(" - ").context("/proc/self/mountinfo")?;
         let before: Vec<&str> = before.split(' ').collect();
-        let Ok(block) = block(numbers(before[2])?) else { continue };
+        let Ok(block) = block(numbers(before[2])?) else {
+            // Some have no device of their own, such as btrfs, and are only known by where they came from.
+            let mut after = after.split(' ');
+            let (kind, from) = (after.next().unwrap_or_default(), after.next().unwrap_or_default());
+            let at = fs::metadata(unescape(from)).ok().filter(|at| at.mode() & libc::S_IFMT == libc::S_IFBLK);
+            let from = at.and_then(|at| self::block((libc::major(at.rdev()), libc::minor(at.rdev()))).ok());
+            ensure!(
+                from.is_none_or(|from| whole(&from).is_ok_and(|from| from != disk)),
+                "{} is {kind}, which is not supported yet",
+                unescape(before[4])
+            );
+            continue;
+        };
         if whole(&block)? != disk {
             continue;
         }
@@ -143,7 +185,7 @@ fn mounts(disk: &Path, info: &str) -> Result<Vec<Mount>> {
             block,
             Mount {
                 at: unescape(before[4]).into(),
-                freezes: matches!(kind.as_str(), "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "f2fs"),
+                freezes: matches!(kind.as_str(), "ext2" | "ext3" | "ext4" | "xfs" | "f2fs"),
                 kind,
                 starts,
             },
@@ -315,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_are_as_the_tracepoints_have_them() {
+    fn numbers_are_as_the_kernel_has_them() {
         assert_eq!(kernel_number((8, 1)), 0x80_0001);
         assert_eq!(numbers("259:3\n").unwrap(), (259, 3));
     }
