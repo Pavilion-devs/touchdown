@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use touchdown_wire::tunnel::{End, NAME, PORT};
+use touchdown_wire::tunnel::NAME;
 use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
@@ -264,43 +264,37 @@ pub fn redirect(card: &str, old: &str, ports: &[u16], nft: bool) -> Result<Strin
 pub const MARK: &str = "0x20000000/0x20000000";
 
 /// The rules that mark connections which came by the tunnel, and what answers them. They also tell both sides of a
-/// connection how long a packet may be that fits into the tunnel, as a container does not know.
-///
-/// And they drop what comes from outside with one of the old server's addresses, but for the tunnel itself. Those are this
-/// server's own now, and it has to take packets from them for the tunnel's sake.
-pub fn way_back(end: &End, nft: bool) -> String {
-    let (tunnel, card) = (NAME, &end.card);
+/// connection how long a packet may be that fits into the tunnel, as neither of them knows of it. A side that says less
+/// is left alone, by `nft` as by `iptables`.
+pub fn way_back(mtu: u32, nft: bool) -> String {
     let (bit, _) = MARK.split_once('/').unwrap_or_default();
+    // Without the headers of IP and TCP.
+    let most = mtu.saturating_sub(40);
     if nft {
         let answers = format!("ct direction reply ct mark and {bit} == {bit} meta mark set meta mark or {bit}");
+        let fits = format!("tcp flags & (syn | rst) == syn tcp option maxseg size set {most}");
         let table = "table ip touchdown_way";
-        let forged = end.addresses.iter().map(|old| {
-            let from = format!("    iifname \"{card}\" ip saddr {old}");
-            format!("{from} ip protocol != udp drop\n{from} udp dport != {PORT} drop\n")
-        });
-        let forged: String = forged.collect();
         // It is made anew, whether it was there or not.
         return format!(
-            "{table} {{}}\ndelete {table}\n{table} {{\n  chain forged {{\n    type filter hook prerouting priority -300;\n{forged}  }}\n  \
-             chain arrives {{\n    type filter hook prerouting priority -150;\n    \
-             iifname \"{tunnel}\" ct mark set ct mark or {bit}\n    iifname != \"{tunnel}\" {answers}\n  }}\n  \
+            "{table} {{}}\ndelete {table}\n{table} {{\n  chain arrives {{\n    type filter hook prerouting priority -150;\n    \
+             iifname \"{NAME}\" ct mark set ct mark or {bit}\n    iifname \"{NAME}\" {fits}\n    \
+             iifname != \"{NAME}\" {answers}\n  }}\n  \
              chain answers {{\n    type route hook output priority -150;\n    {answers}\n  }}\n  \
-             chain passes {{\n    type filter hook forward priority -150;\n    \
-             oifname \"{tunnel}\" tcp flags syn tcp option maxseg size set rt mtu\n  }}\n}}\n"
+             chain leaves {{\n    type filter hook postrouting priority -150;\n    oifname \"{NAME}\" {fits}\n  }}\n}}\n"
         );
     }
     let answers = format!("-m conntrack --ctdir REPLY -m connmark --mark {MARK} -j MARK --or-mark {bit}");
-    let forged = end.addresses.iter().flat_map(|old| {
-        let from = format!("PREROUTING -i {card} -s {old}");
-        [format!("{from} ! -p udp -j DROP"), format!("{from} -p udp ! --dport {PORT} -j DROP")]
-    });
-    let rules = [
-        format!("PREROUTING -i {tunnel} -j CONNMARK --or-mark {bit}"),
-        format!("PREROUTING ! -i {tunnel} {answers}"),
+    let fits = format!("-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {most}");
+    [
+        format!("PREROUTING -i {NAME} -j CONNMARK --or-mark {bit}"),
+        format!("PREROUTING -i {NAME} {fits}"),
+        format!("PREROUTING ! -i {NAME} {answers}"),
         format!("OUTPUT {answers}"),
-        format!("FORWARD -o {tunnel} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"),
-    ];
-    forged.chain(rules).map(|rule| format!("iptables -t mangle -C {rule} 2> /dev/null || iptables -t mangle -A {rule}\n")).collect()
+        format!("POSTROUTING -o {NAME} {fits}"),
+    ]
+    .iter()
+    .map(|rule| format!("iptables -t mangle -C {rule} 2> /dev/null || iptables -t mangle -A {rule}\n"))
+    .collect()
 }
 
 /// The chains by which a firewall made with `nft` looks at what comes to the server itself, as family, table and name.
@@ -366,15 +360,14 @@ mod tests {
 
     #[test]
     fn answers_go_back_by_the_way_that_the_question_came() {
-        let addresses = vec!["203.0.113.10".parse().unwrap(), "203.0.113.11".parse().unwrap()];
-        let end = End { card: "ens3".into(), addresses, ..End::default() };
-        let nft = way_back(&end, true);
-        assert!(nft.contains("iifname \"ens3\" ip saddr 203.0.113.11 udp dport != 17462 drop\n"), "{nft}");
+        let nft = way_back(1420, true);
         assert!(nft.contains("iifname \"touchdown\" ct mark set ct mark or 0x20000000\n"), "{nft}");
         assert_eq!(nft.matches("ct direction reply ct mark and 0x20000000 == 0x20000000").count(), 2);
         assert_eq!(nft.matches('{').count(), nft.matches('}').count());
-        let iptables = way_back(&end, false);
-        assert_eq!(iptables.lines().count(), 8);
+        assert_eq!(nft.matches(" tcp option maxseg size set 1380\n").count(), 2);
+        let iptables = way_back(1420, false);
+        assert_eq!(iptables.lines().count(), 5);
+        assert_eq!(iptables.matches("--set-mss 1380\n").count(), 2);
         assert!(iptables.lines().all(|line| line.matches("iptables -t mangle -").count() == 2), "{iptables}");
     }
 

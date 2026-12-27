@@ -62,7 +62,7 @@ end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
 for _ in 1 2; do on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"; done # twice, as at a second start of the unit
 is old || fail "the new server's end leads people away before the landing"
 watch td0 sudo; watch new-0 sudo; watch touchdown sudo ip netns exec new
-[ "$(on new ip rule | grep -c -E "lookup (local|main|17462)")" = 4 ] || fail "the new server's rules: $(on new ip rule)"
+[ "$(on new ip rule | grep -c -E "lookup (local|main|17462)|blackhole")" = 6 ] || fail "the new server's rules: $(on new ip rule)"
 say "      it has: $(old 'for p in nft iptables; do command -v $p; done; modinfo -F filename wireguard' | tr '\n' ' ')"
 remains(){ old "ls -d /sys/class/net/touchdown /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-* /etc/systemd/system/*/touchdown-* 2> /dev/null; tc filter show dev $C2 ingress 2> /dev/null"; }
 

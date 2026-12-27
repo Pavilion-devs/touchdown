@@ -33,51 +33,57 @@ pub fn open(path: &str) -> Result<Value> {
         run("ip", &["address", "replace", &format!("{address}/32"), "dev", "lo"], None)?;
     }
     tunnel::listen(&end, PORT, OUTSIDE).context("this kernel's WireGuard")?;
-    between_the_two(&end.card)?;
-    tunnel::meet(&end, None)?;
     // People come from everywhere, and not only from where the routes would send them an answer by the tunnel.
     fs::write(format!("/proc/sys/net/ipv4/conf/{NAME}/rp_filter"), "2").context("rp_filter")?;
-    run("ip", &["route", "replace", "default", "dev", NAME, "table", ROUTES], None)?;
+    run("ip", &["route", "replace", "default", "dev", NAME, "table", ROUTES, "protocol", "kernel"], None)?;
     let (nft, iptables) = (has("nft"), has("iptables"));
-    let who = who_goes_back(&end, nft || iptables);
-    for one in &who {
-        look_up(one, ROUTES, ROUTES)?;
+    for one in &who_goes_back(&end, nft || iptables) {
+        rule(ROUTES, one, &["lookup", ROUTES])?;
     }
+    let mtu = fs::read_to_string(format!("/sys/class/net/{NAME}/mtu"))?.trim().parse()?;
     if nft {
-        run("nft", &["-f", "-"], Some(&settings::way_back(&end, true)))?;
+        run("nft", &["-f", "-"], Some(&settings::way_back(mtu, true)))?;
     } else if iptables {
-        run("sh", &["-e"], Some(&settings::way_back(&end, false)))?;
+        run("sh", &["-e"], Some(&settings::way_back(mtu, false)))?;
     }
+    between_the_two(&end)?;
+    tunnel::meet(&end, None)?;
     let let_in = let_in(nft, iptables)?;
     Ok(json!({"event": "tunnel", "let_in": let_in}))
 }
 
 /// Lets the tunnel's own packets go between the two servers. They come from the old one, whose address is one of this
 /// server's own now, and Linux takes such packets for forged, and would send the answers to itself. So what the tunnel sends
-/// does not look among this server's own addresses, for which that has to be the second place to look and no longer the
-/// first (as the kernel's own guide does for VRF). What else comes from outside with such an address is still dropped, by
-/// `settings::way_back`.
-fn between_the_two(card: &str) -> Result<()> {
-    for (what, value) in [("accept_local", "1"), ("rp_filter", "2")] {
-        fs::write(format!("/proc/sys/net/ipv4/conf/{card}/{what}"), value).with_context(|| what.to_owned())?;
+/// does not look among this server's own addresses, for which that has to be a later place to look and no longer the first
+/// (as the kernel's own guide does for VRF). Everything else from outside that claims to be the old server is still dropped.
+fn between_the_two(end: &End) -> Result<()> {
+    let (card, port) = (end.card.as_str(), PORT.to_string());
+    rule("1", &["fwmark".into(), format!("{OUTSIDE:#x}/{OUTSIDE:#x}")], &["lookup", "main"])?;
+    for address in &end.addresses {
+        let from = ["iif".to_owned(), card.to_owned(), "from".to_owned(), address.to_string()];
+        let tunnel = ["ipproto", "udp", "dport", &port].map(str::to_owned);
+        rule("2", &[&from[..], &tunnel].concat(), &["lookup", "local"])?;
+        rule("3", &from, &["blackhole"])?;
     }
-    look_up(&["fwmark".into(), format!("{OUTSIDE:#x}/{OUTSIDE:#x}")], "main", "1")?;
     // Never without one that leads to its own addresses.
     let there = run("ip", &["rule"], None)?;
-    if !there.lines().any(|line| line.starts_with("2:") && line.trim_end().ends_with("lookup local")) {
-        run("ip", &["rule", "add", "lookup", "local", "priority", "2", "protocol", "kernel"], None)?;
+    if !there.lines().any(|line| line.split_whitespace().eq(["4:", "from", "all", "lookup", "local"])) {
+        run("ip", &["rule", "add", "lookup", "local", "priority", "4", "protocol", "kernel"], None)?;
     }
     if there.lines().any(|line| line.starts_with("0:")) {
         run("ip", &["rule", "del", "priority", "0"], None)?;
     }
+    for (what, value) in [("accept_local", "1"), ("rp_filter", "2")] {
+        fs::write(format!("/proc/sys/net/ipv4/conf/{card}/{what}"), value).with_context(|| what.to_owned())?;
+    }
     Ok(())
 }
 
-/// Has some packets look up their way in this table. The rule is said to be the kernel's own, as systemd-networkd takes all
-/// others away that it did not make.
-fn look_up(who: &[String], table: &str, place: &str) -> Result<()> {
-    let which = ["lookup", table, "priority", place, "protocol", "kernel"];
-    let rule: Vec<&str> = who.iter().map(String::as_str).chain(which).collect();
+/// Says where some packets look up their way, or that they have none. The rule is said to be the kernel's own, as
+/// systemd-networkd takes all others away that it did not make.
+fn rule(place: &str, who: &[String], what: &[&str]) -> Result<()> {
+    let who: Vec<&str> = who.iter().map(String::as_str).collect();
+    let rule = [&who, what, &["priority", place, "protocol", "kernel"]].concat();
     // That of an earlier try, as the kernel takes the same one twice.
     while run("ip", &[&["rule", "del"], &rule[..]].concat(), None).is_ok() {}
     run("ip", &[&["rule", "add"], &rule[..]].concat(), None).map(drop)
