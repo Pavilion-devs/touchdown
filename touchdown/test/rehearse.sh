@@ -46,6 +46,8 @@ M=$(of "$E" machine); [ "$(left shop)" = 0 ] && [ "$(vx machine list --label tou
 sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server still serves"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2:8080/ && bad "the old shop still serves"
 [ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one is silent to all, and lets us in" || bad "the old server"
 new 'systemd-analyze; systemd-analyze critical-chain orders.service; systemd-analyze blame | head -20; journalctl -b -o short-monotonic -u touchdown-report -u orders -u postgresql@* -u ssh -u networking --no-pager' > "$O/start.txt" 2>&1 # where the time goes
+# By itself the old server would not start again, moved or not: it waits for the disk that is gone.
+old "sed -i '/0dead000/s/defaults/nofail,x-systemd.device-timeout=1s/' /etc/fstab; grep -q '0dead000.*nofail' /etc/fstab; sync" || bad "mending the old server's mount"
 old 'systemctl reboot' 2>/dev/null & new 'systemctl reboot' 2>/dev/null; sleep 8; t=$(now); for _ in $(seq 120); do new true 2>/dev/null && break; sleep .5; done
 [[ $(new cat /proc/cmdline) != *rdinit* ]] && flows 200 && ok "started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: $(new 'ls /etc/touchdown | tr "\n" " "')" || bad "after a restart: $(new 'cat /proc/cmdline; systemctl --failed' 2>&1)"
 for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || bad "the old server did not come back"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server serves again after a restart"
