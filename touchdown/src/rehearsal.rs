@@ -257,6 +257,10 @@ impl Hangar {
         let mut told_stuck = None;
         loop {
             let until = told_stuck.unwrap_or(until);
+            // One that starts again and again is not silent, and is given up all the same.
+            if tokio::time::Instant::now() >= until {
+                return Ok(last(&listener));
+            }
             let bytes = match tokio::time::timeout_at(until, port.next()).await {
                 Err(_) => return Ok(last(&listener)),
                 Ok(Some(bytes)) => bytes.context("the copy's serial port")?,
