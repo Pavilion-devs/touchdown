@@ -12,9 +12,10 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use touchdown_fitter::compare;
+use touchdown_wire::tunnel::End;
 use virtax::Client;
 
-use crate::hangar::{Hangar, Waiting, Wishes};
+use crate::hangar::{Hangar, Waiting, Wishes, at_the_old};
 use crate::rehearsal::Passed;
 use crate::site::{self, Site};
 use crate::source::{Agent, Way};
@@ -36,6 +37,8 @@ pub struct Landing<'a> {
     pub fitter: &'a [u8],
     pub passed: &'a Passed,
     pub wishes: &'a Wishes,
+    /// The old server's end of the tunnel to the new one, if it is to pass people on.
+    pub tunnel: Option<&'a End>,
     /// How long the old server may be held.
     pub longest: Duration,
     /// Turns true when the user wants to go around.
@@ -132,6 +135,10 @@ impl Landing<'_> {
         (self.say)(&json!({"event": "waiting", "seconds": began.elapsed().as_secs_f32()}));
         ensure!(!*self.call_off.borrow(), "told to go around");
 
+        if let Some(end) = self.tunnel {
+            let end = at_the_old(end.clone(), &self.passed.prepared.old)?;
+            self.agent.order(&format!("tunnel {}", serde_json::to_string(&end)?)).await?;
+        }
         *leaving = true;
         self.agent.order(&format!("leave {}", self.longest.as_secs())).await?;
         let mut call_off = self.call_off.clone();
@@ -274,7 +281,7 @@ impl Landing<'_> {
         }
     }
 
-    async fn open_up(&self, new: &Waiting, mut clock: Clock) -> Result<Value> {
+    async fn open_up(&mut self, new: &Waiting, mut clock: Clock) -> Result<Value> {
         // Nobody is served until this is done, and it cannot do harm twice.
         let mut tries = 1;
         let open = loop {
@@ -286,6 +293,8 @@ impl Landing<'_> {
         };
         clock.step("open");
         let pause = clock.held.elapsed();
+        // The old server can pass people on from now on. If it cannot be told, it finds out by itself.
+        let _ = self.agent.order("opened").await;
         site::hand_over(self.client, self.name, &new.id).await?;
         Ok(json!({
             "event": "landed", "name": self.name, "machine": new.id.to_string(), "open": open,
@@ -324,6 +333,22 @@ pub async fn how_it_ended(way: &Way, program: &[u8], alone: bool) -> Result<How>
     }
 }
 
+/// Sees to it that the old server knows that another serves, which it may have forgotten with its power, and has it pass
+/// people on. That changes nothing for the new server, so what goes wrong with it is only told.
+pub async fn moved(way: &Way, program: &[u8], say: &(dyn Fn(&Value) + Sync)) {
+    let told = async {
+        let mut agent = Agent::start(way, program, &["moved"]).await?;
+        while let Some(event) = agent.next().await? {
+            say(&event);
+        }
+        anyhow::Ok(())
+    };
+    let told = tokio::time::timeout(Duration::from_secs(60), told).await;
+    if let Err(why) = told.context("the old server does not answer").and_then(|told| told) {
+        say(&json!({"event": "no_way_on", "why": format!("{why:#}")}));
+    }
+}
+
 /// Finds out how a landing ended whose `touchdown` was lost, and brings it to that end.
 pub async fn settle(
     client: &Client,
@@ -337,6 +362,7 @@ pub async fn settle(
         let open = site::open_up(client, name, &machine).await?;
         site::clear(client, name).await?;
         say(&json!({"event": "settled", "server": "new", "machine": machine.to_string(), "open": open}));
+        moved(way, program, say).await;
         anyhow::Ok(())
     };
     // It got as far as this only after the old server was fenced.

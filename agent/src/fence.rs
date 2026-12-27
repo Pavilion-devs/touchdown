@@ -30,15 +30,22 @@ use aya::programs::links::FdLink;
 use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType};
 use aya::{EbpfLoader, Pod, include_bytes_aligned};
 use touchdown_wire::FENCE;
+use touchdown_wire::tunnel::End;
+
+use crate::way;
 
 static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touchdown-fence-ebpf"));
 
 /// Where all of it is pinned, in memory.
-const PINS: &str = "/sys/fs/bpf/touchdown";
+pub const PINS: &str = "/sys/fs/bpf/touchdown";
 /// What has to outlast a start of the server.
 const WANTED: &str = FENCE[0];
 const UNIT: &str = FENCE[1];
 const KEPT: &str = FENCE[2];
+const WAY_WANTED: &str = FENCE[3];
+const WAY_UNIT: &str = FENCE[4];
+/// How to pass people on, with the keys of the tunnel.
+const WAY: &str = "/etc/touchdown-fence/way.json";
 /// There once a landing was committed, for the next start of the server.
 const MARK: &str = "/etc/touchdown-fence/committed";
 
@@ -48,7 +55,7 @@ const AT_START: u32 = 2;
 /// As `agent/ebpf/src/fence.rs` has it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Friend {
+pub struct Friend {
     address: [u8; 16],
     version: u16,
     port: u16,
@@ -59,7 +66,7 @@ unsafe impl Pod for Friend {}
 
 impl Friend {
     /// From the four words that sshd says of a connection: the address and port of who came, and then the server's own.
-    fn read(ssh: &str) -> Result<Self> {
+    pub fn read(ssh: &str) -> Result<Self> {
         let words: Vec<&str> = ssh.split_whitespace().collect();
         let [from, _, _, port] = words[..] else {
             bail!(
@@ -71,7 +78,7 @@ impl Friend {
         Ok(Self::at(from, port.parse()?))
     }
 
-    fn at(address: IpAddr, port: u16) -> Self {
+    pub fn at(address: IpAddr, port: u16) -> Self {
         let ip = address.to_canonical();
         let mut address = [0; 16];
         let version = match ip {
@@ -108,8 +115,8 @@ pub struct Fence {
 
 impl Fence {
     /// Puts it in place, open. `ssh` is what sshd says of the connection that may still come when it is up, and `receiver`
-    /// where the last blocks go.
-    pub fn build(ssh: &str, receiver: &[SocketAddr]) -> Result<Self> {
+    /// where the last blocks go. `far` is where the tunnel to the new server leads, if there is one.
+    pub fn build(ssh: &str, receiver: &[SocketAddr], far: Option<SocketAddr>) -> Result<Self> {
         let friend = Friend::read(ssh)?;
         ensure!(
             !Path::new(PINS).exists(),
@@ -122,6 +129,7 @@ impl Fence {
         let mut programs = EbpfLoader::new()
             .override_global("FRIEND", &friend, true)
             .override_global("RECEIVER", &Friend::receivers(receiver), true)
+            .override_global("FAR", &far.map(|far| Friend::at(far.ip(), far.port())).unwrap_or_default(), true)
             .load(PROGRAMS)
             .context("loading the fence into the kernel")?;
         fs::create_dir(PINS).with_context(|| format!("{PINS}: is the kernel's own filesystem for this there?"))?;
@@ -214,9 +222,13 @@ pub fn call_off() -> Result<()> {
     }
 }
 
-/// Takes the fence away. What holds its programs goes first, as without them the rest does nothing.
+/// Takes the fence away, and before it what passes people on, as they are to come to this server again. What holds the
+/// fence's programs goes first, as without them the rest does nothing.
 fn unpin() -> Result<()> {
-    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION"] {
+    if way::there() {
+        way::remove()?;
+    }
+    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", "OPEN", "PASSED"] {
         let _ = fs::remove_file(Path::new(PINS).join(name));
     }
     match fs::remove_dir(PINS) {
@@ -225,9 +237,9 @@ fn unpin() -> Result<()> {
     }
 }
 
-/// Has the server put up a fence when it starts, until the landing is called off. This goes to the disk, so it has to
-/// be done before the server is held.
-pub fn keep(ssh: &str) -> Result<()> {
+/// Has the server put up a fence when it starts, until the landing is called off, and pass people on once it was
+/// committed. This goes to the disk, so it has to be done before the server is held.
+pub fn keep(ssh: &str, end: Option<&End>) -> Result<()> {
     Friend::read(ssh)?;
     // To systemd a percent sign means something else.
     let ssh = ssh.replace('%', "%%");
@@ -251,7 +263,32 @@ pub fn keep(ssh: &str) -> Result<()> {
     if fs::symlink_metadata(WANTED).is_err() {
         symlink(UNIT, WANTED)?;
     }
+    let Some(end) = end else {
+        return Ok(());
+    };
+    // The card may come late, so this is tried until it is there. It does no harm to be late, as the fence is up.
+    let unit = format!(
+        "# Touchdown moved this server to Virtax.\n\
+         [Unit]\nDescription=Passes on who still comes to this server, as it moved to Virtax\n\
+         After=network.target\nStartLimitIntervalSec=0\nConditionPathExists={MARK}\n\n[Service]\nType=oneshot\n\
+         RemainAfterExit=yes\nRestart=on-failure\nRestartSec=5\nExecStart={KEPT}/agent way \"{ssh}\"\n"
+    );
+    write(WAY, &serde_json::to_vec(end)?, 0o600)?;
+    write(WAY_UNIT, unit.as_bytes(), 0o644)?;
+    fs::create_dir_all(Path::new(WAY_WANTED).parent().context("no folder")?)?;
+    if fs::symlink_metadata(WAY_WANTED).is_err() {
+        symlink(WAY_UNIT, WAY_WANTED)?;
+    }
     Ok(())
+}
+
+/// How to pass people on, if that is wanted on this server.
+pub fn kept() -> Result<Option<End>> {
+    match fs::read(WAY) {
+        Ok(end) => Ok(Some(serde_json::from_slice(&end).context(WAY)?)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why).context(WAY),
+    }
 }
 
 /// Takes away what `keep` wrote. The link comes first, as that is what has the fence put up. The watchdog and someone who
@@ -261,8 +298,9 @@ fn forget() -> Result<()> {
         Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why).context(path.to_owned()),
         _ => Ok(()),
     };
-    gone(WANTED, fs::remove_file(WANTED))?;
-    gone(UNIT, fs::remove_file(UNIT))?;
+    for path in [WANTED, UNIT, WAY_WANTED, WAY_UNIT] {
+        gone(path, fs::remove_file(path))?;
+    }
     gone(KEPT, fs::remove_dir_all(KEPT))
 }
 
@@ -275,12 +313,31 @@ pub fn remember() -> Result<()> {
 
 /// What a server that starts does when it finds what `keep` wrote.
 pub fn at_start(ssh: &str) -> Result<()> {
-    let mut fence = Fence::build(ssh, &[])?;
+    // Better a fence that keeps the tunnel out than none.
+    let far = kept().ok().flatten().and_then(|end| way::far(&end).ok());
+    let mut fence = Fence::build(ssh, &[], far)?;
     fence.raised.set(0, &AT_START, 0)?;
     if Path::new(MARK).exists() {
         fence.decide(Decision::Committed)?;
     }
     Ok(())
+}
+
+/// For when it is known that another serves in this server's place, and this one may not have heard of it, as it lost its
+/// power in the moment after that was decided.
+pub fn moved() -> Result<()> {
+    if !Path::new(KEPT).exists() {
+        bail!("this server was not about to move, or was told that it stays");
+    }
+    let mut fence = match Fence::there()? {
+        Some(fence) => fence,
+        None => {
+            at_start(&std::env::var("SSH_CONNECTION").unwrap_or_default())?;
+            Fence::there()?.context("the fence is gone")?
+        }
+    };
+    ensure!(fence.decide(Decision::Committed)? == Decision::Committed, "the landing was called off on this server");
+    remember()
 }
 
 /// How a landing ended.

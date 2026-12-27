@@ -1797,6 +1797,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "touchdown-fitter",
+ "touchdown-wire",
  "virtax",
 ]
 
@@ -1839,6 +1840,8 @@ name = "touchdown-wire"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "libc",
+ "serde",
  "snow",
 ]
 

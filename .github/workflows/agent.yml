@@ -4,6 +4,8 @@ on:
     branches-ignore: ["measure/**"]
     paths: ["agent/**", "receiver/**", "wire/**", "Cargo.*", ".github/workflows/agent.yml"]
   workflow_dispatch:
+    inputs:
+      only: { description: "way-on for that part of live-server only", default: "" }
 permissions:
   contents: read
 concurrency:
@@ -44,6 +46,7 @@ jobs:
           path: |
             target/x86_64-unknown-linux-musl/release/touchdown-agent
             target/x86_64-unknown-linux-musl/release/touchdown-receiver
+            target/x86_64-unknown-linux-musl/release/touchdown-fitter
 
   checks:
     runs-on: ubuntu-24.04
@@ -73,6 +76,7 @@ jobs:
 
   busy-disk:
     needs: build
+    if: ${{ !inputs.only }}
     strategy:
       fail-fast: false
       matrix:
@@ -113,8 +117,8 @@ jobs:
           chmod +x bin/*; sudo chmod 666 /dev/kvm
           # The mirror sometimes stands still, and then the job would too.
           get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools && break; done
-          agent/test/live-server.sh bin out ${{ matrix.server }}
+          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools && break; done
+          agent/test/live-server.sh bin out ${{ matrix.server }} ${{ inputs.only }}
       - name: Summary
         if: always()
         run: (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"

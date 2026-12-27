@@ -4,7 +4,10 @@
 //! answers a `Hello`, a `Sync` and a `Cut`, in order. Everything else goes one way, so the link's delay is not paid for
 //! each chunk.
 
+#[cfg(target_os = "linux")]
+pub mod netlink;
 pub mod seal;
+pub mod tunnel;
 
 use std::io::{self, Read, Write};
 
@@ -21,10 +24,12 @@ pub type Hash = [u8; 16];
 
 /// What the agent has on the old server's disk while it lands: the link comes first, which has a fence put up around a
 /// server that starts with it. The copy has them too, and must never start with them.
-pub const FENCE: [&str; 3] = [
+pub const FENCE: [&str; 5] = [
     "/etc/systemd/system/sysinit.target.wants/touchdown-fence.service",
     "/etc/systemd/system/touchdown-fence.service",
     "/etc/touchdown-fence",
+    "/etc/systemd/system/multi-user.target.wants/touchdown-way-on.service",
+    "/etc/systemd/system/touchdown-way-on.service",
 ];
 
 const MAGIC: [u8; 3] = *b"TD1";

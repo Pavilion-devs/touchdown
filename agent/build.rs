@@ -31,7 +31,7 @@ fn main() {
     }
     let built = cargo.status().expect("running cargo for the kernel's programs");
     assert!(built.success(), "the kernel's programs did not build");
-    for name in ["touchdown-agent-ebpf", "touchdown-fence-ebpf"] {
+    for name in ["touchdown-agent-ebpf", "touchdown-fence-ebpf", "touchdown-way-ebpf"] {
         std::fs::copy(target.join("bpfel-unknown-none/release").join(name), out.join(name)).expect(name);
     }
 }

@@ -7,6 +7,8 @@ mod look;
 #[cfg(target_os = "linux")]
 mod serial;
 #[cfg(target_os = "linux")]
+mod tunnel;
+#[cfg(target_os = "linux")]
 mod wait;
 
 #[cfg(target_os = "linux")]
@@ -35,7 +37,7 @@ mod linux {
     use touchdown_fitter::facts::Facts;
     use touchdown_fitter::said::Listener;
 
-    use crate::{fit, look, serial, wait};
+    use crate::{fit, look, serial, tunnel, wait};
 
     const USAGE: &str = "usage:
   touchdown-fitter look            what this server is, and what runs on it
@@ -47,6 +49,7 @@ mod linux {
                                    which of the ports answer
   touchdown-fitter report FILE     says over the serial port what this copy is, after the checks in FILE
   touchdown-fitter warm            uses all free memory once, as the first use of it is slow in a machine
+  touchdown-fitter tunnel FILE     lets those in who are passed on by the old server, as FILE says
   touchdown-fitter compare FACTS LOG
                                    what a copy lacks, by what it wrote on its serial port
 
@@ -69,6 +72,7 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             ["reach", address, ref ports @ ..] => reach(address, ports),
             ["report", checks] => report(checks),
             ["warm"] => wait::warm(),
+            ["tunnel", path] => tunnel::open(path),
             ["compare", facts, log] => compared(facts, log),
             _ => {
                 eprintln!("{USAGE}");

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use touchdown_wire::tunnel::{self, End};
 use touchdown_wire::{MOST_DATA, seal};
 
 use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
@@ -17,6 +18,7 @@ use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
 use crate::server::{Device, Server};
 use crate::tracker::Tracker;
+use crate::way;
 
 const USAGE: &str = "usage:
   touchdown-agent check PATH
@@ -30,8 +32,12 @@ const USAGE: &str = "usage:
         thaw   lets the server go on, and goes on copying
         leave SECONDS
                as `land`, for so long at the most, and with a fence in place around the server
-        commit after `leave`: raises the fence for good, so that another can take the server's place, and ends. If the
-               server had been let go before, it stays as it is, as after `thaw`
+        tunnel END
+               has `leave` prepare to pass people on to the new server by a tunnel, whose end is END in JSON
+        commit after `leave`: raises the fence for good, so that another can take the server's place. If the server had
+               been let go before, it stays as it is, as after `thaw`
+        opened after `commit`: the new server can be reached. Has the people who still come here passed on to it, ends the
+               connections that they have, and then the agent
         before WORDS
                has a shell run WORDS before each time that the server is held from now on. If that fails, it is not held.
                Without WORDS nothing is run any more
@@ -39,8 +45,14 @@ const USAGE: &str = "usage:
   touchdown-agent settle [alone]
       finds out whether a landing was committed, and calls it off if it was not. A server that stopped in the middle of
       one may not know, and stays fenced. With `alone` nobody serves in its place, and the fence goes in any case
+  touchdown-agent moved
+      after a landing that is known to be committed: sees to it that this server knows too, and passes people on
+  touchdown-agent visitors
+      how many still came to this server since it moved, and when the last one did
   touchdown-agent fence SSH_CONNECTION
-      raises the fence when a server starts that had moved, or was about to when it stopped";
+      raises the fence when a server starts that had moved, or was about to when it stopped
+  touchdown-agent way SSH_CONNECTION
+      passes people on when a server starts that had moved";
 
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,7 +62,10 @@ pub fn main() -> ExitCode {
         ["check", path] => check(path.into()),
         ["settle"] => settle(false),
         ["settle", "alone"] => settle(true),
+        ["moved"] => moved(),
+        ["visitors"] => visitors(),
         ["fence", ssh] => fence::at_start(ssh),
+        ["way", ssh] => pass_on(ssh).map(drop),
         ["copy", path, options @ ..] => Options::read(options).and_then(|options| copy(path.into(), &options)),
         _ => {
             eprintln!("{USAGE}");
@@ -112,6 +127,40 @@ fn settle(alone: bool) -> Result<()> {
         Settled::Unsure => "unsure",
     };
     say(json!({"event": "settled", "how": how}));
+    Ok(())
+}
+
+/// Has people passed on who come to this server, if that was wanted, and ends the connections that they still have.
+fn pass_on(ssh: &str) -> Result<Value> {
+    // Those who wait for an answer from here find out, and come again.
+    let bye = || way::say_goodbye(ssh).unwrap_or(0);
+    let Some(end) = fence::kept()? else {
+        return Ok(json!({"event": "way_on", "wanted": false, "ended": bye()}));
+    };
+    if !way::there() {
+        way::build(&end, ssh)?;
+    }
+    let met = way::open(&end)?;
+    Ok(json!({"event": "way_on", "wanted": true, "met": met, "to": end.to, "ended": bye()}))
+}
+
+/// That nobody is passed on does not change how the landing ended, so it is told as what it is.
+fn say_pass_on(ssh: &str) {
+    say(pass_on(ssh).unwrap_or_else(|why| json!({"event": "no_way_on", "why": format!("{why:#}")})));
+}
+
+fn moved() -> Result<()> {
+    fence::moved()?;
+    say(json!({"event": "left"}));
+    say_pass_on(&std::env::var("SSH_CONNECTION").unwrap_or_default());
+    Ok(())
+}
+
+fn visitors() -> Result<()> {
+    ensure!(way::there(), "this server passes nobody on");
+    let (number, last) = way::visitors()?;
+    let met = tunnel::state()?.unwrap_or_default().met;
+    say(json!({"event": "visitors", "number": number, "seconds_ago": last, "met": met}));
     Ok(())
 }
 
@@ -212,6 +261,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         hold: options.hold,
         receiver: to,
         before: String::new(),
+        tunnel: None,
         cuts: 0,
         doubts: Doubts::default(),
     };
@@ -307,6 +357,8 @@ struct State<'a, D, M, T: Dial> {
     receiver: Vec<SocketAddr>,
     /// What a shell runs before each time that the server is held.
     before: String,
+    /// This server's end of a tunnel to the new one, if people are to be passed on.
+    tunnel: Option<End>,
     cuts: u32,
     doubts: Doubts,
 }
@@ -342,6 +394,12 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 }
                 Some(order) if order == "before" || order.starts_with("before ") => {
                     order["before".len()..].trim().clone_into(&mut self.before);
+                }
+                Some(order) if order.starts_with("tunnel ") => {
+                    let mut end: End = serde_json::from_str(&order["tunnel ".len()..]).context("the tunnel's end")?;
+                    // Looked up now, as this server cannot ask for it once it is fenced.
+                    end.to = way::far(&end)?.to_string();
+                    self.tunnel = Some(end);
                 }
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {
@@ -426,12 +484,17 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
         let wanted = self.orders.none().and_then(|()| self.before());
-        let built = wanted.and_then(|()| Fence::build(&ssh, &self.receiver)).and_then(|fence| {
+        let end = self.tunnel.as_ref();
+        let far = end.map(way::far).transpose()?;
+        let built = wanted.and_then(|()| Fence::build(&ssh, &self.receiver, far)).and_then(|fence| {
             // This goes through it too.
             say(json!({"event": "fence"}));
             fence.prove()?;
+            if let Some(end) = end {
+                way::build(end, &ssh).context("this server cannot pass people on, and --no-way-on lands without that")?;
+            }
             // Written before the server is held, so the copy has it too, where the fitter takes it away.
-            fence::keep(&ssh)?;
+            fence::keep(&ssh, end)?;
             // The user may have thought better of it, and then nobody has to wait at all.
             self.orders.none()?;
             Ok(fence)
@@ -452,6 +515,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             // For the next start of the server, as the kernel forgets.
             fence::remember()?;
             say(json!({"event": "left"}));
+            self.opened();
+            say_pass_on(&ssh);
             return Ok(false);
         }
         // In this order, as what is written to a server that is held waits until it is not.
@@ -461,6 +526,19 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         let (ended, held) = (ended?, held?);
         say(json!({"event": "thawed", "held": held && !matches!(ended, Left::TooLate)}));
         Ok(!matches!(ended, Left::Stopped))
+    }
+
+    /// Waits until the new server can be reached. If nobody is there any more to say so, it is as good as it gets: who is
+    /// passed on too early is so again, as they ask again.
+    fn opened(&mut self) {
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(120) {
+            match self.orders.next(Duration::from_secs(1)).as_deref() {
+                Some("opened" | "stop") => return,
+                Some(other) => say(json!({"event": "ignored", "order": other, "waiting_for": "opened"})),
+                None => {}
+            }
+        }
     }
 
     /// Waits for word of how the landing went, for as long as the server is held.

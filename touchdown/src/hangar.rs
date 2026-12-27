@@ -19,6 +19,7 @@ use tokio_stream::{Stream, StreamExt};
 use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::Facts;
 use touchdown_fitter::said::Listener;
+use touchdown_wire::tunnel::End;
 use virtax::{
     Block, Bytes, Client, Conflict, DiskId, Egress, Ended, Exec, MachineId, Net, NetworkId, Size, Typed, WhenItEnds,
     Written,
@@ -51,6 +52,17 @@ pub struct Wishes {
     pub checks: Vec<String>,
     pub cpus: Option<u32>,
     pub memory: Option<u64>,
+    /// The new server's end of a tunnel from the old one, but for what only a look at that one tells.
+    pub tunnel: Option<End>,
+}
+
+/// Completes one end of the tunnel by where people come in at the old server.
+pub fn at_the_old(mut end: End, old: &Facts) -> Result<End> {
+    let card = old.card.as_ref().context("the old server has no network card with a way out")?;
+    end.card.clone_from(&card.name);
+    end.addresses = card.addresses.iter().map(|address| address.parse()).collect::<Result<_, _>>()?;
+    ensure!(!end.addresses.is_empty(), "the old server has no address of IPv4 that people could still come to");
+    Ok(end)
 }
 
 /// A disk to start from, made for one state of a server.
@@ -164,6 +176,7 @@ impl Hangar {
     pub async fn prepare(&self, disk: &DiskId, old: Facts, from: &str, wishes: &Wishes) -> Result<Prepared> {
         let order = json!({
             "facts": old, "disk": from, "report": true, "checks": wishes.checks, "fixes": wishes.fixes,
+            "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?,
         });
         let start = self.copy(&self.boot, &format!("{}-start", self.name)).await?;
         let example = self.copy(disk, &format!("{}-example", self.name)).await?;

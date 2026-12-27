@@ -258,6 +258,60 @@ pub fn redirect(card: &str, old: &str, ports: &[u16], nft: bool) -> Result<Strin
     })
 }
 
+/// On what came by the tunnel from the old server: one bit that hardly anyone else uses, and the same one as what to look
+/// at.
+pub const MARK: &str = "0x20000000/0x20000000";
+
+/// The rules that mark connections which came by the tunnel, and what answers them. They also tell both sides of a
+/// connection how long a packet may be that fits into the tunnel, as a container does not know.
+pub fn way_back(tunnel: &str, nft: bool) -> String {
+    let (bit, _) = MARK.split_once('/').unwrap_or_default();
+    if nft {
+        let answers = format!("ct direction reply ct mark and {bit} == {bit} meta mark set meta mark or {bit}");
+        let table = "table ip touchdown_way";
+        // It is made anew, whether it was there or not.
+        return format!(
+            "{table} {{}}\ndelete {table}\n{table} {{\n  chain arrives {{\n    type filter hook prerouting priority -150;\n    \
+             iifname \"{tunnel}\" ct mark set ct mark or {bit}\n    iifname != \"{tunnel}\" {answers}\n  }}\n  \
+             chain answers {{\n    type route hook output priority -150;\n    {answers}\n  }}\n  \
+             chain passes {{\n    type filter hook forward priority -150;\n    \
+             oifname \"{tunnel}\" tcp flags syn tcp option maxseg size set rt mtu\n  }}\n}}\n"
+        );
+    }
+    let answers = format!("-m conntrack --ctdir REPLY -m connmark --mark {MARK} -j MARK --or-mark {bit}");
+    [
+        format!("PREROUTING -i {tunnel} -j CONNMARK --or-mark {bit}"),
+        format!("PREROUTING ! -i {tunnel} {answers}"),
+        format!("OUTPUT {answers}"),
+        format!("FORWARD -o {tunnel} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"),
+    ]
+    .iter()
+    .map(|rule| format!("iptables -t mangle -C {rule} 2> /dev/null || iptables -t mangle -A {rule}\n"))
+    .collect()
+}
+
+/// The chains by which a firewall made with `nft` looks at what comes to the server itself, as family, table and name.
+/// Those that `iptables` made are its own, and are left out if it is there: it does not understand what others put in.
+pub fn doors(rules: &str, iptables: bool) -> Vec<[String; 3]> {
+    let (mut table, mut chain, mut found) = (None, None, Vec::new());
+    for line in rules.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["table", family, name, "{"] => table = Some((family, name)),
+            ["chain", name, "{"] => chain = Some(name),
+            ["type", "filter", "hook", "input", ..] => {
+                let (Some((family, table)), Some(chain)) = (table, chain) else { continue };
+                let theirs = iptables && chain == "INPUT" && family == "ip";
+                if ["ip", "inet"].contains(&family) && !theirs {
+                    found.push([family, table, chain].map(str::to_owned));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// How a server starts unless someone at its screen chooses otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Start {
@@ -296,6 +350,30 @@ pub fn start(menu: &str, running: &str) -> Option<Start> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_go_back_by_the_way_that_the_question_came() {
+        let nft = way_back("touchdown", true);
+        assert!(nft.contains("iifname \"touchdown\" ct mark set ct mark or 0x20000000\n"), "{nft}");
+        assert_eq!(nft.matches("ct direction reply ct mark and 0x20000000 == 0x20000000").count(), 2);
+        assert_eq!(nft.matches('{').count(), nft.matches('}').count());
+        let iptables = way_back("touchdown", false);
+        assert_eq!(iptables.lines().count(), 4);
+        assert!(iptables.lines().all(|line| line.matches("iptables -t mangle -").count() == 2), "{iptables}");
+    }
+
+    #[test]
+    fn a_firewall_is_found_by_where_it_stands() {
+        let rules = "table inet filter {\n\tset friends {\n\t\ttype ipv4_addr\n\t}\n\n\tchain input {\n\t\ttype filter hook \
+             input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t}\n\n\tchain forward {\n\t\ttype filter hook forward \
+             priority filter; policy accept;\n\t}\n}\ntable ip filter {\n\tchain INPUT {\n\t\ttype filter hook input priority \
+             filter; policy drop;\n\t}\n}\ntable ip6 filter {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; \
+             policy drop;\n\t}\n}\n";
+        let found = |iptables| doors(rules, iptables).iter().map(|door| door.join(" ")).collect::<Vec<_>>();
+        assert_eq!(found(true), ["inet filter input"]);
+        assert_eq!(found(false), ["inet filter input", "ip filter INPUT"]);
+        assert!(doors("", false).is_empty());
+    }
 
     fn placed(what: &str) -> Place {
         match what {

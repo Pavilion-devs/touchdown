@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use touchdown_fitter::compare;
 use touchdown_fitter::facts::Facts;
+use touchdown_wire::tunnel::{self, End};
 use virtax::{Client, DiskId};
 
 use hangar::{Hangar, Wishes};
@@ -48,6 +49,8 @@ const USAGE: &str = "usage:
         stop       ends the move, as the end of the input and Ctrl-C do. The disks that were made stay
   touchdown settle SERVER --name NAME
       after a landing that was cut off: finds out from SERVER how it ended, and brings it to that end
+  touchdown visitors SERVER
+      how many still came to the old address of a server that has landed, and were passed on
   touchdown abort NAME
       removes what a move left on Virtax
 
@@ -60,6 +63,8 @@ options:
   --range RANGE     the cluster's range that the receiver's public port comes from (any)
   --open PORT       a port of SERVER, such as 443 or 53/udp, that everyone may reach once it has landed; more than once
                     if need be. With PORT=PUBLIC the cluster's public port is PUBLIC, and else any that is free
+  --no-way-on       after a landing nobody is passed on who still comes to SERVER. Else it leads them to the new server
+                    by a tunnel (WireGuard), and they see no difference
   --before WORDS    the same as the line `before WORDS`
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
   --take-back       for `settle`, when the new server is gone for good: has SERVER take over again, as it was then
@@ -99,6 +104,7 @@ async fn run() -> ExitCode {
         "check" => check(&options).await,
         "approach" => approach(&options).await,
         "settle" => settle(&options).await,
+        "visitors" => visitors(&options).await,
         _ => abort(&options).await,
     };
     if let Err(why) = ran {
@@ -127,6 +133,7 @@ struct Options {
     pause: Duration,
     before: Option<String>,
     take_back: bool,
+    way_on: bool,
 }
 
 impl Options {
@@ -134,7 +141,7 @@ impl Options {
         let [command, of, rest @ ..] = words else {
             bail!("what to do, and with which server?");
         };
-        ensure!(["check", "approach", "settle", "abort"].contains(&command.as_str()), "there is no command {command}");
+        ensure!(["check", "approach", "settle", "visitors", "abort"].contains(&command.as_str()), "there is no command {command}");
         ensure!(!of.starts_with('-'), "{command} needs to know with what first, and then come the options");
         let mut options = Self {
             command: command.clone(),
@@ -154,15 +161,17 @@ impl Options {
             pause: Duration::from_secs(60),
             before: None,
             take_back: false,
+            way_on: true,
         };
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
             match word.as_str() {
                 "--json" => options.json = true,
                 "--take-back" => options.take_back = true,
+                "--no-way-on" => options.way_on = false,
                 _ => {}
             }
-            if ["--json", "--take-back"].contains(&word.as_str()) {
+            if ["--json", "--take-back", "--no-way-on"].contains(&word.as_str()) {
                 continue;
             }
             let value = rest.next().cloned().with_context(|| format!("{word} needs a value, or does not exist"))?;
@@ -191,6 +200,11 @@ impl Options {
                 _ => bail!("there is no option {word}"),
             }
         }
+        ensure!(
+            !options.way_on || !options.open.iter().any(|open| open.udp && open.port == tunnel::PORT),
+            "UDP port {} is the one by which the old server passes people on: --no-way-on lands without that",
+            tunnel::PORT
+        );
         let named = !["approach", "settle"].contains(&command.as_str()) || !options.name.is_empty();
         ensure!(named, "{command} needs the --name of the move");
         Ok(options)
@@ -271,6 +285,28 @@ fn in_words(event: &Value) -> Option<String> {
                 steps.collect::<Vec<_>>().join(", ")
             )
         }
+        "way_on" => {
+            let ended = match event["ended"].as_u64() {
+                None | Some(0) => String::new(),
+                Some(ended) => format!(". {ended} connections with the old server were ended, so that they come again"),
+            };
+            match (event["wanted"] == true, event["met"] == true) {
+                (false, _) => format!("nobody is passed on who still comes to the old server{ended}"),
+                (true, true) => format!("who still comes to the old address is passed on to the new server{ended}"),
+                (true, false) => format!(
+                    "who still comes to the old address reaches nobody yet, as the new server does not answer the old one: \
+                     may that send UDP to {}? It goes on trying{ended}",
+                    text("to")
+                ),
+            }
+        }
+        "no_way_on" => format!("who still comes to the old address reaches nobody: {}", text("why")),
+        "visitors" => {
+            let ago = event["seconds_ago"].as_u64();
+            let last = ago.map_or_else(String::new, |ago| format!(", the last one {}", since(ago)));
+            let tunnel = if event["met"] == true { "" } else { ". The new server does not answer the old one" };
+            format!("{} connections came by the old address since the old server last started{last}{tunnel}", event["number"])
+        }
         "went_around" => format!("went around, and the old server goes on: {}", text("why")),
         "unsettled" => format!(
             "nobody serves now. It is not known whether the landing was done: {}\n  nothing was thrown away. `touchdown \
@@ -289,6 +325,16 @@ fn in_words(event: &Value) -> Option<String> {
         "failed" => format!("failed: {}", text("why")),
         _ => return None,
     })
+}
+
+/// How long ago something was, as people say it.
+fn since(seconds: u64) -> String {
+    match seconds {
+        0..=119 => format!("{seconds} s ago"),
+        120..=7199 => format!("{} minutes ago", seconds / 60),
+        7200..=172_799 => format!("{} hours ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86400),
+    }
 }
 
 fn list(all: &Value, between: &str, words: impl Fn(&Value) -> Option<String>) -> String {
@@ -379,6 +425,15 @@ async fn settle(options: &Options) -> Result<()> {
     landing::settle(&client, &options.name, &options.way(), &agent, options.take_back, &say).await
 }
 
+async fn visitors(options: &Options) -> Result<()> {
+    let agent = options.part("touchdown-agent").await?;
+    let mut agent = Agent::start(&options.way(), &agent, &["visitors"]).await?;
+    while let Some(event) = agent.next().await? {
+        options.say(&event);
+    }
+    Ok(())
+}
+
 async fn approach(options: &Options) -> Result<()> {
     let (agent, receiver) = tokio::try_join!(options.part("touchdown-agent"), options.part("touchdown-receiver"))?;
     let (fitter, boot) = tokio::try_join!(options.part("touchdown-fitter"), options.part("touchdown-boot.img"))?;
@@ -393,6 +448,7 @@ async fn approach(options: &Options) -> Result<()> {
         image: options.image.clone(),
         key: new_key().await?,
         open: options.open.clone(),
+        way_on: options.way_on,
     };
     let began = Instant::now();
     let site = {
@@ -411,7 +467,12 @@ async fn approach(options: &Options) -> Result<()> {
     options.say(&json!({"event": "ready", "receiver": site.receiver, "open": site.open, "seconds": began.elapsed().as_secs_f32()}));
 
     let disk = found["disk"].as_str().context("the agent did not say which disk it is")?;
+    let [old_end, new_end] = tunnel::pair().context("the keys of the tunnel")?;
     let mut rehearsals = Rehearsals::new(options, &client, disk, fitter, boot);
+    if let Some(to) = &site.tunnel {
+        rehearsals.tunnel = Some(End { to: to.clone(), ..old_end });
+        rehearsals.wishes.tunnel = Some(new_end);
+    }
     let mut unsettled = false;
     let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals, &mut unsettled).await;
     // What one is making cannot be found and removed, so it ends first.
@@ -445,6 +506,8 @@ struct Rehearsals {
     way: Way,
     disk: String,
     wishes: Wishes,
+    /// The old server's end of the tunnel to the new one.
+    tunnel: Option<End>,
     /// The fitter's program, and what its boot disk holds.
     parts: Arc<(Vec<u8>, Vec<u8>)>,
     number: usize,
@@ -465,6 +528,7 @@ impl Rehearsals {
             way: options.way(),
             disk: disk.to_owned(),
             wishes: options.wishes.clone(),
+            tunnel: None,
             parts: Arc::new((fitter, boot)),
             number: 0,
             hangar: Arc::default(),
@@ -722,6 +786,7 @@ async fn land(
         fitter: &rehearsals.parts.0,
         passed,
         wishes: &rehearsals.wishes,
+        tunnel: rehearsals.tunnel.as_ref(),
         longest: options.pause,
         call_off: call_off.subscribe(),
         say: &|event| options.say(event),
@@ -802,6 +867,20 @@ mod tests {
         assert!(words.contains("last blocks 0.2") && words.contains("start 3.3"), "{words}");
         let ready = in_words(&json!({"event": "ready", "receiver": "192.0.2.1:30001", "open": open})).unwrap();
         assert!(ready.ends_with("The new server will be at 192.0.2.1:30080 for port 80"), "{ready}");
+    }
+
+    #[test]
+    fn who_is_passed_on_is_told_in_words() {
+        let said = |event: Value| in_words(&event).unwrap();
+        let on = json!({"event": "way_on", "wanted": true, "met": true, "to": "192.0.2.1:30001", "ended": 3});
+        assert!(said(on).contains("passed on to the new server. 3 connections"));
+        let not_yet = said(json!({"event": "way_on", "wanted": true, "met": false, "to": "192.0.2.1:30001", "ended": 0}));
+        assert!(not_yet.contains("UDP to 192.0.2.1:30001") && !not_yet.contains("connections"), "{not_yet}");
+        let came = said(json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true}));
+        assert!(came.starts_with("12 connections") && came.ends_with("5 minutes ago"), "{came}");
+        assert!(!said(json!({"event": "visitors", "number": 0, "seconds_ago": null, "met": true})).contains("ago"));
+        assert!(!read("approach old --name x --no-way-on --open 17462/udp").unwrap().way_on);
+        assert!(read("approach old --name x --open 17462/udp").is_err());
     }
 
     #[test]

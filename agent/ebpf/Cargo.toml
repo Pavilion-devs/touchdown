@@ -22,6 +22,12 @@ path = "src/fence.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "touchdown-way-ebpf"
+path = "src/way.rs"
+test = false
+bench = false
+
 [profile.release]
 debug = 2
 codegen-units = 1

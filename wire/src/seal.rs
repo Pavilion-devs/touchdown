@@ -11,7 +11,7 @@ use snow::{Builder, HandshakeState, StatelessTransportState};
 
 pub type Key = [u8; 32];
 
-const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
+pub(crate) const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
 const PROLOGUE: &[u8] = b"touchdown";
 /// The longest frame Noise knows, and how much of it is its tag.
 const FRAME: usize = 65535;

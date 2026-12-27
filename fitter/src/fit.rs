@@ -26,6 +26,7 @@ use touchdown_fitter::cpio;
 use touchdown_fitter::facts::{Card, Facts, State, Step};
 use touchdown_fitter::settings::{self, Place, Start};
 use touchdown_wire as wire;
+use touchdown_wire::tunnel;
 
 /// Where the copy's root goes.
 const ROOT: &str = "/touchdown/copy";
@@ -43,6 +44,8 @@ const POSTGRESQL: [&str; 2] = ["/etc/touchdown/postgresql", "/etc/systemd/system
 const PROGRAM: &str = "/etc/touchdown/fitter";
 const EXPECTED: &str = "/etc/touchdown/expected.json";
 const REPORT: &str = "touchdown-report.service";
+/// The way by which those come who still go to the old server. The program is this one, and stays there.
+const TUNNEL: [&str; 3] = ["touchdown-tunnel.service", "/etc/touchdown/tunnel", "/etc/touchdown/tunnel.json"];
 /// By which order the copy was fitted.
 const FITTED: &str = "/etc/touchdown/fitted";
 
@@ -61,6 +64,8 @@ pub struct Order {
     pub checks: Vec<String>,
     /// The user's own changes, as commands for a shell in the copy.
     pub fixes: Vec<String>,
+    /// The copy's end of a tunnel to the old server, if that is to pass people on.
+    pub tunnel: Option<tunnel::End>,
     /// The copy's partitions by number, with all the names they have. Filled in here.
     pub partitions: BTreeMap<u32, BTreeSet<String>>,
     /// Where those are while the copy is fitted.
@@ -458,6 +463,9 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         network(&order.facts, &mut changes)?;
         clock.step("network");
         old_address(&order.facts, &mut changes)?;
+        if let Some(end) = &order.tunnel {
+            way_in(end, &mut changes)?;
+        }
         clock.step("old address");
         old_host(&mut changes)?;
         // Who reports takes it away again.
@@ -647,6 +655,23 @@ fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
             list.join(", ")
         ));
     }
+    Ok(())
+}
+
+/// Has the copy let those in who are passed on by the old server.
+fn way_in(end: &tunnel::End, changes: &mut Vec<String>) -> Result<()> {
+    let [unit, program, settings] = TUNNEL;
+    write(program, fs::read("/proc/self/exe")?, 0o755)?;
+    write(settings, serde_json::to_vec(end)?, 0o600)?;
+    let text = format!(
+        "[Unit]\nDescription=Lets those in who still come to the address that this server had before it moved\n\
+         After=network-pre.target systemd-modules-load.service nftables.service ufw.service netfilter-persistent.service \
+         firewalld.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={program} tunnel {settings}\n\n\
+         [Install]\nWantedBy=multi-user.target\n"
+    );
+    enable(unit, &text)?;
+    let addresses: Vec<String> = end.addresses.iter().map(ToString::to_string).collect();
+    changes.push(format!("those who still come to {} are let in by a tunnel from the old server", addresses.join(", ")));
     Ok(())
 }
 
@@ -865,7 +890,13 @@ pub struct Expected {
 
 /// Has the copy look at itself while it starts, also in emergency mode, and say what it sees.
 fn report(order: &Order) -> Result<()> {
-    let expected = Expected { facts: order.facts.clone(), checks: order.checks.clone() };
+    let mut expected = Expected { facts: order.facts.clone(), checks: order.checks.clone() };
+    if order.tunnel.is_some() {
+        // Its last line says why, if it is not there.
+        let [unit, ..] = TUNNEL;
+        let why = format!("journalctl -b -o cat -u {unit} | grep -o '\"why\":.*' | tail -1");
+        expected.checks.push(format!("systemctl is-active --quiet {unit} || {{ {why}; false; }}"));
+    }
     write(PROGRAM, fs::read("/proc/self/exe")?, 0o755)?;
     write(EXPECTED, serde_json::to_vec(&expected)?, 0o600)?;
     let unit = format!(

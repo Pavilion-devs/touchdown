@@ -23,6 +23,8 @@ mod run;
 mod server;
 #[cfg(target_os = "linux")]
 mod tracker;
+#[cfg(target_os = "linux")]
+mod way;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {

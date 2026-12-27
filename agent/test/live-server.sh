@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Copies the boot disk of a running server that takes orders into PostgreSQL, from inside that server, and starts the
-# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04
+# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04 [way-on]
+# With `way-on` only that part of it.
 # Needs KVM, qemu, mtools, dosfstools and 20 GB. The server is a virtual machine made from the distribution's image.
 set -uo pipefail
-BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); WHICH=$3; W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
+BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); WHICH=$3; ONLY=${4:-}; W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
 case $WHICH in # each with another kind of disk, as each has its own driver
   debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2; DISK="virtio-blk-pci,drive=d,bootindex=1";;
   ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img; DISK="virtio-scsi-pci -device scsi-hd,drive=d,bootindex=1";;
@@ -16,7 +17,7 @@ SSH="ssh -i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -
 server(){ # name disk port: starts one
   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial "file:$O/serial-$1.txt" -daemonize -pidfile "$W/$1.pid" \
     -drive if=none,id=d,file="$2",format=raw,cache=none,discard=unmap -device $DISK \
-    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$3-:22,hostfwd=tcp:127.0.0.1:$(($3 + 1000))-:8000"
+    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$3-:22,hostfwd=tcp:127.0.0.1:$(($3 + 1000))-:8000" ${NIC2:-}
   local until=$((SECONDS + 150)); while [ $SECONDS -lt $until ]; do $SSH -p "$3" root@127.0.0.1 true 2>/dev/null && return 0; sleep 1; done; return 1; }
 old(){ $SSH -p 2222 root@127.0.0.1 "$@"; }; new(){ $SSH -p 2223 root@127.0.0.1 "$@"; }
 event(){ for _ in $(seq $(($2 * 20))); do [ "$(grep -c "\"event\":\"$1\"" "$O/events.txt")" -ge "${3:-1}" ] && { grep "\"event\":\"$1\"" "$O/events.txt" | tail -1; return; }
@@ -41,7 +42,9 @@ agent(){ # words: starts a receiver and an agent, and waits for the first round
   KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); "$BIN/touchdown-receiver" 127.0.0.1:9000 <<< $KEY 2> "$O/receiver.txt" & RECEIVER=$!; sleep 1
   $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --to 10.0.2.2:9000 --disk $W/copy.raw $*" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & AGENT=$!; exec 3> "$W/orders"; echo $KEY >&3
   event tracking 20 > /dev/null || fail "tracking"; C=$(event copied 200) || fail "first round"; }
-RECEIVER=; AGENT=; agent --audit 300; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
+RECEIVER=; AGENT=; NIC2=
+if [ -z "$ONLY" ]; then
+agent --audit 300; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
 say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s; $(confirmed) orders confirmed so far"
 for i in 1 2; do
   # Many small files, every other one deleted, on a disk that is slow to take discards: the kernel then joins discards of
@@ -60,5 +63,7 @@ N=$(grep -c '"event":"audited"' "$O/events.txt"); A=$(event audited 200 $((N + 2
 echo land >&3; C=$(event landed 60) || fail "landing"; sleep .3; moving && fail "orders came in during the landing"
 cmp "$W/old.raw" "$W/copy.raw" && ok "landing: orders held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and the whole disk is the same: $(sha256sum < "$W/copy.raw" | cut -c1-32)" || fail "landing: the copy differs"
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] && moving && ok "called off: the old server takes orders again, $(confirmed) so far" || fail "the old server did not go on"
+fi
 . "$(dirname "$0")/fence.sh"
+. "$(dirname "$0")/way-on.sh"
 say "PASSED"

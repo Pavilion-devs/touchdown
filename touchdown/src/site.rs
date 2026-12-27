@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use touchdown_wire::tunnel;
 use virtax::{
     Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, PortProtocol, Ports,
     PublicPort, RangeUse, Size, Target, WhenItEnds,
@@ -49,6 +50,8 @@ pub struct Plan {
     pub key: String,
     /// What the new server is to be reached at.
     pub open: Vec<Opening>,
+    /// Whether the old server is to pass on who still comes there, for which the new one has a port of its own.
+    pub way_on: bool,
 }
 
 /// A port of the server that everyone may reach once it has landed.
@@ -83,6 +86,8 @@ pub struct Site {
     pub receiver: String,
     /// Where the new server will be found.
     pub open: Vec<Value>,
+    /// Where the old server will find it, to pass people on.
+    pub tunnel: Option<String>,
 }
 
 impl Site {
@@ -162,7 +167,8 @@ impl Site {
             .await?;
         // Now, so that people can be told where to go. What arrives there is dropped until the server has landed.
         let mut open = Vec::new();
-        for opening in &plan.open {
+        let for_the_old = Opening { port: tunnel::PORT, udp: true, public: None };
+        for opening in plan.open.iter().chain(plan.way_on.then_some(&for_the_old)) {
             let protocol = if opening.udp { PortProtocol::Udp } else { PortProtocol::Tcp };
             let mut asked = client.ports().allocate(&range.name, protocol);
             if let Some(public) = opening.public {
@@ -170,15 +176,18 @@ impl Site {
             }
             let asked = asked.name(name).label(PART_OF, name).label(LEADS_TO, opening.port.to_string());
             let port = asked.await.with_context(|| format!("a public port for the server's port {}", opening.port))?;
-            open.push(opened(&port));
+            open.push(port);
         }
+        let at = |port: &PublicPort| format!("{}:{}", plan.at.as_ref().unwrap_or(&port.address), port.port);
+        let tunnel = plan.way_on.then(|| open.pop()).flatten().map(|port| at(&port));
         Ok(Self {
             client: client.clone(),
             name: name.clone(),
             replica: replica.id,
             machine,
-            receiver: format!("{}:{}", plan.at.as_ref().unwrap_or(&port.address), port.port),
-            open,
+            receiver: at(&port),
+            open: open.iter().map(opened).collect(),
+            tunnel,
         })
     }
 
@@ -256,7 +265,9 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     for pointed in pointed.collect::<Vec<_>>() {
         pointed.await?.context("leading a public port to the server")?;
     }
-    Ok(ports.iter().map(|(port, _)| opened(port)).collect())
+    // The one for the old server is nobody else's business.
+    let told = ports.iter().filter(|(port, inside)| !(*inside == tunnel::PORT && port.protocol == PortProtocol::Udp));
+    Ok(told.map(|(port, _)| opened(port)).collect())
 }
 
 /// Marks what the server has as its own, so that it stays when the move is cleaned up.
