@@ -1,0 +1,53 @@
+"""Collects what every test run wrote down, those that failed too, into tests.json for the page with all tests.
+collect.py FOLDER   In FOLDER is what was fetched before, so that only what is new is fetched. Needs `gh`, signed in."""
+import collections
+import concurrent.futures
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO, HERE = "Pavilion-devs/touchdown", pathlib.Path(__file__).parent
+folder = pathlib.Path(sys.argv[1])
+MOST = 2_000_000  # bytes. What is larger was built, and holds no results
+
+
+def gh(*words):
+    return subprocess.run(["gh", *words], check=True, capture_output=True, text=True, timeout=60).stdout
+
+
+def listed(path, key, fields):
+    out = gh("api", "--paginate", f"repos/{REPO}/actions/{path}?per_page=100", "--jq", f".{key}[]|{{{fields}}}")
+    return [json.loads(line) for line in out.splitlines()]
+
+
+def fetch(artifact):
+    to = folder / f"{artifact['run']}-{artifact['name']}"
+    if not to.exists():
+        subprocess.run(["gh", "run", "download", str(artifact["run"]), "-R", REPO, "-n", artifact["name"], "-D", str(to)], capture_output=True)
+
+
+runs = {run["id"]: run for run in listed("runs", "workflow_runs", "id, name, at: .created_at, commit: .head_sha, end: .conclusion")}
+wanted = [a for a in listed("artifacts", "artifacts", "name, gone: .expired, size: .size_in_bytes, run: .workflow_run.id") if not a["gone"] and a["size"] < MOST]
+with concurrent.futures.ThreadPoolExecutor(8) as many:
+    list(many.map(fetch, wanted))
+
+tests, count = [], collections.Counter()
+for file in sorted(folder.glob("*/**/results.txt")):
+    number, name = file.relative_to(folder).parts[0].split("-", 1)
+    run = runs.get(int(number))
+    if not run:
+        continue
+    checks = []
+    for line in file.read_text(errors="replace").splitlines():
+        # Tests that look at several systems write the system's name in front.
+        found = re.match(r"(?:([a-z]+-[\d.]+): )?(ok   |FAILED:) *(.*)", line)
+        if found:
+            checks.append({"ok": found[2] != "FAILED:", "what": found[3][:400], **({"on": found[1]} if found[1] else {})})
+            count[checks[-1]["ok"]] += 1
+    part = "/".join(file.relative_to(folder).parts[1:-1])
+    tests.append({"run": int(number), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks})
+tests.sort(key=lambda test: (test["at"], test["name"], test.get("part", "")), reverse=True)
+(HERE / "tests.json").write_text(json.dumps(tests, ensure_ascii=False, separators=(",", ":")))
+print(f"{len(runs)} runs, {len(tests)} tests, {count[True]} checks passed and {count[False]} failed; {sum(not t['checks'] for t in tests)} tests without any")
