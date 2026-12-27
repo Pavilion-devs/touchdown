@@ -1,0 +1,135 @@
+title: Docs
+about: How to move a live Linux server into Virtax with Touchdown: check it, rehearse, land, and what to do when something breaks.
+---
+<style>
+.docs { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 40px; align-items: start; }
+.docs .menu { position: sticky; top: 24px; display: grid; gap: 2px; }
+.docs .menu a { min-height: 44px; display: grid; align-items: center; padding: 4px 16px; border-radius: 22px; color: inherit; text-decoration: none; transition: background 0.2s; }
+.docs .menu a:hover { background: var(--veil); }
+.docs .menu a[aria-current] { background: var(--surface); }
+.start .dark { margin-top: 16px; }
+.docs section { scroll-margin-top: 24px; }
+.docs section + section { margin-top: 80px; }
+.docs section > * { margin: 0; }
+.docs section > * + * { margin-top: 16px; }
+.docs section > p, .docs section > ul, .docs section > ol, .docs dl { max-width: 68ch; text-wrap: pretty; }
+.docs h2 + * { margin-top: 20px; }
+.docs h3 { font-size: 1.18rem; font-weight: 600; }
+.docs section > h3 { margin-top: 36px; }
+.docs h3 + * { margin-top: 8px; }
+.docs p code, .docs li code, .docs dt code, .docs dd code { background: var(--calm); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
+.command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; background: var(--calm); border-radius: 16px; padding: 4px 8px 4px 20px; min-height: 52px; }
+.command code { overflow-x: auto; white-space: pre; padding: 8px 0; }
+.copy:not(.dark) { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: none; font-weight: 500; }
+.copy:not(.dark):hover { background: var(--surface-blue); }
+.steps { display: grid; gap: 12px; counter-reset: step; }
+.steps li { position: relative; padding: 1px 0 0 40px; counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-blue); font-weight: 600; font-size: 0.94rem; }
+.docs ul { padding-left: 20px; display: grid; gap: 8px; }
+.recorded { background: var(--ink); color: var(--on-ink-soft); border-radius: 20px; padding: 20px 24px; font-size: 0.9rem; line-height: 1.55; display: grid; gap: 4px; }
+.recorded > span { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 16px; }
+.recorded i { font-style: normal; text-align: right; color: #a9b5b4; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recorded > span > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.recorded .typed > span { color: #fff; font-weight: 700; }
+.docs .note { color: var(--text-soft); font-size: 0.96rem; margin-top: 8px; }
+.docs dl { display: grid; gap: 20px; } .docs dt { font-weight: 600; } .docs dd { margin: 4px 0 0; }
+.usage { background: var(--calm); border-radius: 20px; padding: 20px 24px; overflow-x: auto; font-size: 0.85rem; line-height: 1.55; }
+@media (max-width: 900px) {
+  .docs { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .docs .menu { position: static; display: flex; overflow-x: auto; padding-bottom: 4px; } .docs .menu a { white-space: nowrap; }
+  .recorded { padding: 16px; } .recorded > span { grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
+  .command { padding-left: 16px; }
+}
+</style>
+<div class="wide">
+  <div class="start"><h1>How to move a server</h1><div><p>It is all on this page, and most people only need the first part. Would you rather leave it to your coding agent? Hand it these docs.</p><button type="button" class="dark copy" data-from="#docs"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg><span>Copy for your agent</span></button></div></div>
+  <div class="docs">
+    <nav class="menu" aria-label="On this page"><a href="#start">Start</a><a href="#rehearse">Rehearse</a><a href="#land">Land</a><a href="#around">Call it off</a><a href="#old-address">The old address</a><a href="#breaks">When it breaks</a><a href="#databases">Databases</a><a href="#command">The command</a><a href="#cannot">What it can’t do</a></nav>
+    <div class="sheet" id="docs">
+      <section id="start">
+        <h2>Start</h2>
+        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on any x86-64 Linux machine that reaches both. Nothing gets installed on the old server.</p>
+        <copy>curl -fsSL https://github.com/Pavilion-devs/touchdown/releases/latest/download/touchdown.tar.gz | tar xz && cd touchdown</copy>
+        <p>Say where your cluster is, and give its key:</p>
+        <copy>export VIRTAX_API=192.0.2.1 VIRTAX_API_KEY=…</copy>
+        <p>Ask whether your server can move. This changes nothing on it:</p>
+        <copy>./touchdown check root@old.example.com</copy>
+        <p>Then begin. Name the ports that people use:</p>
+        <copy>./touchdown approach root@old.example.com --name shop --open 80 --open 443</copy>
+        <ol class="steps"><li>The whole disk is copied while people go on using the server. From then on only what changes is sent.</li><li>Type <code>rehearse</code>. The copy starts on a network with no way out, and Touchdown says what it lacks.</li><li>Put that right and rehearse again, as often as you like, until it passes.</li><li>Type <code>land</code>. The new server takes over, and the old one is closed.</li></ol>
+        <p>Between those steps you can wait for hours or days. The copy stays up to date for as long as the command runs.</p>
+        <h3>What that looks like</h3>
+        <p>Every black box on this page is from one real move of a Debian 12 server, as it was printed, with the seconds since the first line of the box.</p>
+        <recorded>0-1</recorded>
+      </section>
+      <section id="rehearse">
+        <h2>Rehearse</h2>
+        <p>A rehearsal does all that a landing does, but on a throwaway copy that nobody can reach and that reaches nobody. It compares the copy with your server: every service, every open port, every mount, and the programs that somebody once started by hand and that would be gone after a restart. Your server’s writes stand still for about a tenth of a second for it.</p>
+        <p>On this server somebody had started a service and never enabled it. The first rehearsal finds that, <code>fix</code> puts it right, and the second one passes:</p>
+        <recorded>2-4</recorded>
+        <p><code>fix WORDS</code> has a shell run the words in every copy from now on, before it starts. Your old server is not touched. You can also put things right on the old server itself, and rehearse again.</p>
+        <p>Do you know what a healthy server has to answer? Say so with <code>--check</code>, as often as you like. The words run in the copy, and a rehearsal only passes if they succeed:</p>
+        <copy>--check 'curl -fsS http://127.0.0.1/health'</copy>
+      </section>
+      <section id="land">
+        <h2>Land</h2>
+        <p>Touchdown only lands after a rehearsal that passed. The new machine starts first and waits without a disk. Then the old server is held, the last blocks go over, both sides compare hashes, and the waiting machine gets its disk. It has to have all that it had in the rehearsal, and only then is the old server closed for good.</p>
+        <recorded>5</recorded>
+        <p>If anything is not as it was in the rehearsal, the old server goes on as before, and you are told why.</p>
+        <p>People who had a request open during those seconds get their answer from the new server, or their connection ends and they come again. An order that was confirmed is never lost.</p>
+      </section>
+      <section id="around">
+        <h2>Call it off</h2>
+        <p>Until the old server is closed for good, you can always go around. Type <code>around</code>, or press Ctrl-C to end the whole move. The old server serves again within about a second, with nothing left on it.</p>
+        <p>Touchdown does the same by itself when nobody was served for 60 seconds. <code>--pause SECONDS</code> changes that.</p>
+      </section>
+      <section id="old-address">
+        <h2>The old address</h2>
+        <p>After a landing, the old address keeps working. The old server serves nobody any more, but leads everyone who still comes to it to the new one, through an encrypted tunnel (WireGuard). The new server sees who they are, as before. You have all the time you need to change your DNS.</p>
+        <p>How many still come? Ask:</p>
+        <recorded>6</recorded>
+        <ul>
+          <li>The old server has to stay on for as long as people use its address. When nobody has come for some days, you can turn it off.</li>
+          <li>It passes people on again after a restart, and so does the new one.</li>
+          <li>You still reach the old server by SSH, from the address that you moved it from. Everyone else who comes by SSH gets to the new one.</li>
+          <li>The old server sends UDP to the cluster for this. If something in between does not let that through, Touchdown says so and goes on trying.</li>
+          <li><code>--no-way-on</code> does without all of it. Then nobody gets anywhere at the old address.</li>
+        </ul>
+      </section>
+      <section id="breaks">
+        <h2>When it breaks</h2>
+        <p>One of the two servers serves, never both. Whatever ends too early, these commands find out where things stand and finish the job.</p>
+        <dl>
+          <div><dt>Touchdown was killed, or your connection broke, in the middle of a landing</dt><dd><copy>./touchdown settle root@old.example.com --name shop</copy><p class="note">It asks the old server how the landing ended, and brings both sides to that end. You can run it again at any time.</p></dd></div>
+          <div><dt>The new server is gone for good, and the old one has to come back</dt><dd><copy>./touchdown settle root@old.example.com --name shop --take-back</copy><p class="note">The old server serves again, as it was when you landed. What people did on the new one since then is not on it.</p></dd></div>
+          <div><dt>You gave up on a move, and want its things off your cluster</dt><dd><copy>./touchdown abort shop</copy><p class="note">It refuses if that would remove a server that may be the only one left.</p></dd></div>
+        </dl>
+      </section>
+      <section id="databases">
+        <h2>Databases</h2>
+        <p>Memory does not come along, so a database starts on the new server as it does after a loss of power: it goes through its log first. A database that writes a lot has a long log, and people wait for that.</p>
+        <p>Have it write everything out just before each cut, while people are still served. Type this before you rehearse:</p>
+        <copy>before su postgres -c 'psql -qc checkpoint'</copy>
+        <p>When a rehearsal sees that the copy waited for PostgreSQL, it tells you so, with this very line.</p>
+      </section>
+      <section id="command">
+        <h2>The command</h2>
+        <pre class="usage"><usage/></pre>
+      </section>
+      <section id="cannot">
+        <h2>What it can’t do</h2>
+        <ul>
+          <li><strong>Keep programs running through the landing.</strong> They start again on the new server, and open connections end.</li>
+          <li><strong>Move every kind of server.</strong> It is tested with Debian 12, Ubuntu 22.04 and Ubuntu 24.04 on x86-64, with ext4 on one disk. LVM, RAID and encrypted disks are refused at the start, and it says why.</li>
+          <li><strong>Close what the old server only forwards for others</strong>, such as virtual machines that run on it. That does not go through the fence.</li>
+          <li><strong>Outlive the old server at the old address.</strong> That address belongs to the old server’s provider. When you turn that server off, the address is gone.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>
+<script>
+const links = [...document.querySelectorAll(".menu a")], parts = links.map((a) => document.querySelector(a.hash));
+const mark = () => { const at = Math.max(0, parts.findLastIndex((s) => s.getBoundingClientRect().top < 160)); links.forEach((a, i) => (i === at ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))); };
+addEventListener("scroll", mark, { passive: true }); mark();
+</script>

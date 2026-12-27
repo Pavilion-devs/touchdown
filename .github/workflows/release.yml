@@ -1,0 +1,46 @@
+name: release
+# A tag such as v0.1.0 makes a release with a download. Started by hand it only builds that, to see that it works.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST: "1.100"
+  TARGET: x86_64-unknown-linux-musl
+  LINKER: https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+  LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target "$TARGET" --no-self-update & a=$!
+          curl -fsSL --retry 3 -o /tmp/linker.tar.zst "$LINKER"; echo "$LINKER_SHA256  /tmp/linker.tar.zst" | sha256sum -c -
+          mkdir -p /tmp/linker; tar --zstd -xf /tmp/linker.tar.zst -C /tmp/linker; sudo install -m 755 /tmp/linker/bpf-linker /usr/local/bin/
+          get() { sudo timeout -k 5 120 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
+          for try in 1 2 3; do get update && get install -y musl-tools mtools dosfstools fdisk grub-efi-amd64-bin grub-common && break; done
+          wait $a
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' agent/ebpf/rust-toolchain.toml)" --profile minimal --component rust-src --no-self-update
+      - name: Build
+        run: |
+          cargo +$RUST build --release --locked --target $TARGET
+          mkdir touchdown-linux; for part in touchdown touchdown-agent touchdown-receiver touchdown-fitter; do strip -o "touchdown-linux/$part" "target/$TARGET/release/$part"; done
+          bash fitter/boot/make.sh touchdown-linux/touchdown-boot.img; cp LICENSE README.md touchdown-linux/
+          mkdir out; tar -C touchdown-linux --transform 's,^\.,touchdown,' --owner 0 --group 0 -czf out/touchdown.tar.gz .
+          cd out; sha256sum touchdown.tar.gz | tee touchdown.tar.gz.sha256; tar tvzf touchdown.tar.gz
+      - name: What was packed runs
+        run: tar -C /tmp -xzf out/touchdown.tar.gz; cd /tmp/touchdown; ./touchdown 2>&1 | grep -q "touchdown check SERVER"
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: out/, retention-days: 3 }
+      - name: Release
+        if: github.ref_type == 'tag'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Touchdown ${GITHUB_REF_NAME#v}" --notes "Download touchdown.tar.gz, and go on with https://usetouchdown.xyz/docs/"

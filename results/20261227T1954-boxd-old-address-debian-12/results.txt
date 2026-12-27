@@ -1,0 +1,29 @@
+== debian-12, Linux 6.1.0-59-cloud-amd64
+      shop: first round: 1556 MiB in 23.9 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      nobody was served for 5.1 s: copy 0.03, fence 0.02, fit 0.69, last blocks 0.1, open 0.01, plug 0, reach 0.02, start 4.23 s
+ok    visitors who know only the old address are served by the new server. 7 of their requests failed, and the longest wait was 1.1 s
+            7 ConnectionResetError(104, 'Connection reset by peer')
+ok    the new server sees who they are
+ok    all 28622 orders that the old server confirmed are on the new one, which confirmed 179 more. No number was given twice, and the clients went 5.3 s without an order
+ok    we still reach the old server by SSH
+ok    others who come by SSH get to the new server, though that port was not asked for by name
+ok    it counted 429 of them, the last one 0 s ago
+== the old server is started again, and after that the new one
+ok    the old server lost its power and started again, and passes people on 31.9 s later
+ok    so does the new one, and people get there again after 24.7 s
+FAILED: after a restart of its network nobody gets there: 1:	from all fwmark 0x40000000/0x40000000 lookup main
+2:	from 198.51.100.10 iif ens3 ipproto udp dport 17462 lookup local
+3:	from 198.51.100.10 iif ens3 blackhole
+4:	from all lookup local
+17462:	from all fwmark 0x20000000/0x20000000 lookup 17462
+32766:	from all lookup main
+32767:	from all lookup default
+default dev touchdown proto kernel scope link 
+== the new server is lost for good, and the old one takes over again
+ok    it serves by itself, and nothing is left on it
+FAILED: not all of it went well

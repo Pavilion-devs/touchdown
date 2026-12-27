@@ -1,0 +1,10 @@
+== ubuntu-24.04, Linux 6.8.0-155-generic
+      shop: first round: 2278 MiB in 63.6 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+FAILED: visitors had trouble before the landing: # 1798401888.220 ConnectionRefusedError(111, 'Connection refused') after 0.0 s
+# 1798401888.220 ConnectionRefusedError(111, 'Connection refused') after 0.0 s
+# 1798401888.222 ConnectionRefusedError(111, 'Connection refused') after 0.0 s

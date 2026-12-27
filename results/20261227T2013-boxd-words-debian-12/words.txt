@@ -1,0 +1,71 @@
+0.0 $ touchdown check old-server
+1.6 | vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+1.6 $ touchdown approach old-server --name shop --open 80
+14.0 | the receiver runs on Virtax, at 203.0.113.1:32535. The new server will be at 203.0.113.1:31033 for port 80
+15.0 | vda can be moved while it runs: 5.0 GiB, ?, Linux ?, starts by ?
+15.2 | the agent sees every write from now on
+16.3 |     5% copied
+17.3 |     6% copied
+18.3 |     8% copied
+19.3 |     9% copied
+20.4 |    10% copied
+21.7 |    11% copied
+22.7 |    12% copied
+23.7 |    13% copied
+24.7 |    14% copied
+25.7 |    15% copied
+26.8 |    18% copied
+27.7 |    19% copied
+28.8 |    20% copied
+29.9 |    21% copied
+30.8 |    22% copied
+31.8 |    23% copied
+32.8 |    24% copied
+33.8 |    27% copied
+34.8 |    29% copied
+35.8 |    30% copied
+36.8 |    34% copied
+37.9 |    41% copied
+38.9 |    42% copied
+39.9 |    46% copied
+41.0 |    47% copied
+41.9 |    48% copied
+43.1 |    49% copied
+44.0 |    50% copied
+45.1 |    51% copied
+46.1 |    52% copied
+47.1 |    55% copied
+48.1 |    60% copied
+49.1 |    77% copied
+50.1 |    96% copied
+50.3 | first round done: 1.5 GiB in 35 s
+50.4 > rehearse
+56.2 | rehearsing: the copy is fitted and started, which takes a minute or so
+151.1 |   changed: the network card is called ens3, as before
+151.1 |   changed: ens3 asks for its address, as Virtax gives one
+151.1 |   changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+151.1 |   changed: cloud-init is off, as it would set the server up again as a new one
+151.1 |   changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+151.2 |   ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+151.2 | rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+151.2 > fix systemctl enable reports.service
+151.2 > rehearse
+152.3 | rehearsing: the copy is fitted and started, which takes a minute or so
+218.2 |   changed: the network card is called ens3, as before
+218.2 |   changed: ens3 asks for its address, as Virtax gives one
+218.3 |   changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+218.3 |   changed: cloud-init is off, as it would set the server up again as a new one
+218.3 |   changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+218.3 |   changed: ran `systemctl enable reports.service`
+218.3 | rehearsal passed: 5.1 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@15-main.service 0.9 s
+218.4 > land
+218.4 | landing: a machine starts on Virtax, and waits for the server's last state
+263.0 | it waits. Now a fence is put in place around the old server, still open
+264.2 | the old server is held, and nobody is served from now on
+268.9 | landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 4.8 s
+268.9 |   in seconds: copy 0.0, fence 0.0, fit 0.8, last blocks 0.1, open 0.1, plug 0.0, reach 0.0, start 3.7
+268.9 |   port 80 is at 203.0.113.1:31033
+269.0 | who still comes to the old address is passed on to the new server. 8 connections with the old server were ended, so that they come again
+269.9 | removed 10 things from Virtax
+269.9 $ touchdown visitors old-server
+271.2 | 128 connections came by the old address since the old server last started, the last one 0 s ago

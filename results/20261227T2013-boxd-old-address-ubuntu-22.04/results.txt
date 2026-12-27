@@ -1,0 +1,11 @@
+== ubuntu-22.04, Linux 5.15.0-208-generic
+      shop: first round: 2188 MiB in 56.5 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      nobody was served for 16.9 s: copy 0.03, fence 0.02, fit 1.05, last blocks 0.1, open 0.03, plug 0, reach 0.02, start 15.64 s
+FAILED: nobody who comes to the old address is served: 1798402838.292 old 36480
+1798402838.294 old 36482
+1798402838.299 old 36481

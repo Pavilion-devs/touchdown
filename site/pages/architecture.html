@@ -1,0 +1,51 @@
+title: Architecture
+about: How Touchdown moves a live server: which parts there are, what each one decides, and why a landing can always end well.
+---
+<style>
+.drawing { margin: 24px 0 0; } .drawing img { display: block; width: 100%; height: auto; }
+.drawing div { overflow-x: auto; } .drawing div img { min-width: 860px; }
+.drawing figcaption { margin-top: 16px; color: var(--text-soft); font-size: 0.96rem; }
+.sheet + .sheet { margin-top: 16px; }
+.lead { max-width: 65ch; margin-top: 12px; text-wrap: pretty; }
+.why { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 40px 56px; margin-top: 32px; }
+.why h3 { font-size: 1.25rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.why p { max-width: 62ch; text-wrap: pretty; } .why p + p { margin-top: 12px; }
+.parts { width: 100%; border-collapse: collapse; margin-top: 24px; } .parts th, .parts td { text-align: left; vertical-align: top; padding: 12px 24px 12px 0; } .parts th { font-weight: 600; white-space: nowrap; } .parts tr + tr > * { border-top: 1px solid var(--quiet); } .parts td:last-child { padding-right: 0; }
+@media (max-width: 900px) { .why { grid-template-columns: minmax(0, 1fr); gap: 8px; } .why h3:not(:first-child) { margin-top: 24px; } .parts th { white-space: normal; } }
+</style>
+<div class="wide">
+  <div class="start"><h1>How a server stays alive while it moves</h1><p>One program on your computer drives two sides: a small agent in the old server’s memory, and machines on Virtax. Nothing is installed on the old server, and until the last moment it can go on alone.</p></div>
+  <section class="sheet">
+    <h2>The parts</h2>
+    <figure class="drawing"><div><img src="/drawings/parts.svg" width="1624" height="905" alt="touchdown on your computer sends an agent to the old server by SSH and drives Virtax by its SDK. The agent learns from eBPF what changed on the disk and sends those blocks, encrypted, to a receiver on Virtax, which keeps a copy up to date. Rehearsals and the new server are made from that copy. After the landing a tunnel leads people from the old address to the new server."></div><figcaption>Blue is what Touchdown brings. Open the drawing in <a href="/drawings/parts.excalidraw" download>Excalidraw</a>.</figcaption></figure>
+    <table class="parts">
+      <tr><th scope="row"><code>touchdown</code></th><td>What you run. It drives Virtax through its Rust SDK, and the old server over SSH.</td></tr>
+      <tr><th scope="row"><code>agent</code></th><td>Runs on the old server, from memory. It knows which blocks were written, sends them, holds the disk still, and puts up the fence.</td></tr>
+      <tr><th scope="row"><code>receiver</code></th><td>Runs in a Virtax machine, writes what arrives, reads it back and compares hashes.</td></tr>
+      <tr><th scope="row"><code>fitter</code></th><td>Makes a copy able to start on Virtax, waits for its disk, and says what runs on it.</td></tr>
+      <tr><th scope="row"><code>wire</code></th><td>How they talk: encryption (Noise), hashes, and the tunnel.</td></tr>
+    </table>
+  </section>
+  <section class="sheet">
+    <h2>The landing</h2>
+    <p class="lead">Everything slow happens before anybody has to wait: the new machine and its kernel already run, and only lack their disk. Then the fence closes, and from there on exactly one answer counts.</p>
+    <figure class="drawing"><div><img src="/drawings/landing.svg" width="1584" height="728" alt="Before the fence closes, people are served by the old server while a machine starts on Virtax and waits without a disk. Between the fence and the decision people wait, the old server is held, and on Virtax the last blocks arrive and all programs start. If all is there, the landing is committed and people are served by the new server. If not, or too late, it is called off and the old server serves as before."></div><figcaption>Lime is who serves. Open the drawing in <a href="/drawings/landing.excalidraw" download>Excalidraw</a>.</figcaption></figure>
+  </section>
+  <section class="sheet">
+    <h2>Why it is built like this</h2>
+    <div class="why">
+      <h3>A disk that is written to all the time cannot just be copied</h3>
+      <div><p>Its blocks would come from different moments. Every copy that starts, also in a rehearsal, begins from one moment at which writes were held and all blocks had arrived. Hashes of every 64 KiB prove that both sides have the same.</p></div>
+      <h3>The kernel may skip the program that watches the writes</h3>
+      <div><p>It does so when an interrupt comes in the middle of one. In one of our test runs that happened 506 times, and one missed write is a broken database.</p><p>So each program is attached three times. A disk that hides its writes is refused at the start, and the agent keeps reading the whole disk again, to look for a write that nobody told it of.</p></div>
+      <h3>Two servers that both serve are worse than none</h3>
+      <div><p>One entry in the old server’s kernel decides, and it takes only the first answer: committed, or called off. Nobody gets in from before the last block is sent until the answer is there. An answer that comes too late changes nothing.</p><p>If the old server loses its power in the middle, it comes back closed, and says that it does not know how the landing ended.</p></div>
+      <h3>A server that is held must never stay held</h3>
+      <div><p>A watchdog lets it go when the agent dies, even by <code>kill -9</code>. It is locked in memory and touches no file, because a single write to the held disk would stop the watchdog itself.</p></div>
+      <h3>A copied server does not start by itself somewhere else</h3>
+      <div><p>It meets another way to start, other disks, another network card and another address. The fitter changes that on the copy, never on the old server. One small boot disk, the same for all, hands over to the server’s own boot menu. So the server’s own kernel updates go on working.</p></div>
+      <h3>People still have the old address</h3>
+      <div><p>The same decision that closes the old server also opens the way on. From then on, small programs in its kernel put every packet for it into a tunnel to the new server, which answers through the same tunnel. The new server keeps the old address for this, so it sees who really came.</p></div>
+    </div>
+  </section>
+</div>

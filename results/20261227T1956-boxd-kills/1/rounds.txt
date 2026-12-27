@@ -1,0 +1,10 @@
+1 watchdog 898 ms: stays, stays
+2 connection 595 ms: nothing heard, stays
+3 agent 453 ms: nothing heard, stays
+4 late 467 ms: held, stays, stays
+5 watchdog 760 ms: stays, stays
+6 late 685 ms: held, stays, stays
+7 agent 958 ms: held, fenced, moved
+8 connection 399 ms: held, fenced, moved
+9 receiver 698 ms: held, fenced, moved
+10 power 748 ms: held, fenced, moved

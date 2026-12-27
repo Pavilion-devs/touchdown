@@ -30,11 +30,26 @@ button { border: 0; cursor: pointer; }
 .dark:active { background: #171a1a; }
 
 
+.scene { position: relative; margin-top: 16px; }
+.scene > svg { width: 100%; height: auto; overflow: visible; }
+.cloud { filter: drop-shadow(0 12px 14px rgb(74 124 180 / 0.2)); }
+.sign { position: absolute; top: 0; width: 232px; padding: 16px 20px 18px; border-radius: 24px; background: var(--surface); box-shadow: var(--far); }
+.sign.old { left: 0; } .sign.new { right: 0; }
+.sign h2 { font-size: 1rem; font-weight: 600; }
+.sign .state { display: inline-block; margin: 8px 0 10px -4px; padding: 3px 12px; border-radius: var(--pill); background: #e6eaef; color: var(--text); font-weight: 600; font-size: 0.94rem; transition: background 0.2s; }
+.sign .state.on { background: var(--serving); }
+.sign b { display: block; font-size: 1.9rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sign small { font-size: 0.88rem; color: var(--text-soft); }
+
+.runway { position: relative; height: 80px; margin-top: -1px; background: var(--ink); }
+.runway::before { content: ""; position: absolute; inset: 34px 0 auto; height: 4px; background: repeating-linear-gradient(90deg, #fff 0 46px, transparent 46px 82px); opacity: 0.9; }
+
 .start { padding: clamp(28px, 5vw, 56px) 0 clamp(28px, 4vw, 48px); display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 24px 64px; align-items: end; }
 .start p { font-size: 1.12rem; max-width: 46ch; text-wrap: pretty; }
 h1 { font-size: clamp(2.4rem, 5.6vw, 4.6rem); line-height: 1.02; letter-spacing: -0.028em; font-weight: 600; text-wrap: balance; }
 .sheet { background: var(--surface); border-radius: 32px; box-shadow: var(--near); padding: clamp(24px, 4vw, 56px); }
 .sheet h2 { font-size: clamp(1.6rem, 2.6vw, 2.2rem); line-height: 1.15; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance; }
+.sheet a { color: inherit; text-underline-offset: 3px; }
 code, pre { font-family: "Hyperlegible Mono", ui-monospace, monospace; font-size: 0.94em; }
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; padding: 56px 0 48px; color: var(--text-soft); font-size: 0.98rem; }
 .foot a { color: var(--text); }
@@ -44,6 +59,9 @@ code, pre { font-family: "Hyperlegible Mono", ui-monospace, monospace; font-size
 @media (max-width: 900px) {
   .top nav { position: fixed; z-index: 5; bottom: 12px; left: 12px; right: 12px; justify-content: space-between; background: var(--surface); box-shadow: var(--far); }
   .top nav a { padding: 0 12px; font-size: 0.96rem; }
+  .scene { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .sign { position: static; width: auto; padding: 14px 16px; }
+  .scene > svg { grid-column: 1 / -1; margin-top: 12px; }
   .start { grid-template-columns: minmax(0, 1fr); }
   .sheet { border-radius: 24px; }
   .foot { padding-bottom: 104px; }

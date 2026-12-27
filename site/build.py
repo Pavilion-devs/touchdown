@@ -1,4 +1,5 @@
 """Puts the pages together into `out`, which any web server can serve as it is.   build.py"""
+import html
 import pathlib
 import re
 import shutil
@@ -9,15 +10,41 @@ MENU = [("replay", "Replay"), ("tests", "Tests"), ("architecture", "Architecture
 MARK = '<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#2b2f2f"/><path d="M7 28h24" stroke="#d4ee24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5.500 4.500"/><path d="M8 9.500l4 .6 3 4 11.500 3.200a3 3 0 0 1-1.300 5.800L11 19.500a3 3 0 0 1-2-2Z" fill="#fff"/></svg>'
 COPY = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg>'
 
+
+def usage():
+    """What `touchdown` says of itself, from its source."""
+    return html.escape(re.search(r'const USAGE: &str = "(.*?)";', (HERE.parent / "touchdown/src/main.rs").read_text(), re.S)[1])
+
+
+def recorded(which, short):
+    """What a person saw in a real landing: the parts FROM-TO of the last recording, each of which begins with what they typed.
+    In short, without what is changed on the copy."""
+    file = sorted((HERE.parent / "results").glob("*-words-*/words.txt"))[-1]
+    parts = []
+    for line in file.read_text().splitlines():
+        seconds, kind, words = line.split(" ", 2) if line.count(" ") > 1 else (*line.split(" "), "")
+        if kind != "|":
+            parts.append([])
+        if not re.search(r"^ *\d+% copied" + (r"|^ *changed: " if short else ""), words):
+            parts[-1].append((float(seconds), kind, words))
+    first, _, last = which.partition("-")
+    lines = [line for part in parts[int(first) : int(last or first) + 1] for line in part]
+    began = lines[0][0]
+    rows = (f'<span class="{"typed" if kind != "|" else "said"}"><i>{seconds - began:.0f} s</i><span>{"$ " if kind == "$" else ""}{html.escape(words) or " "}</span></span>' for seconds, kind, words in lines)
+    return f'<pre class="recorded">{"".join(rows)}</pre>'
+
+
 shutil.rmtree(OUT, ignore_errors=True)
-shutil.copytree(HERE / "fonts", OUT / "fonts")
-for name in ("style.css", "tests.json"):
+for folder in ("fonts", "drawings"):
+    shutil.copytree(HERE / folder, OUT / folder)
+for name in ("style.css", "scene.js", "tests.json", "replays.json"):
     shutil.copy(HERE / name, OUT)
 for page in sorted((HERE / "pages").glob("*.html")):
     head, body = page.read_text().split("\n---\n", 1)
     about = dict(line.split(": ", 1) for line in head.splitlines())
     # A command to copy: <copy>words</copy>
     body = re.sub(r"<copy>(.*?)</copy>", lambda m: f'<div class="command"><code>{m[1]}</code><button type="button" class="copy">{COPY}<span>Copy</span></button></div>', body, flags=re.S)
+    body = re.sub(r"<recorded( short)?>(.*?)</recorded>", lambda m: recorded(m[2], m[1]), body).replace("<usage/>", usage())
     where = "" if page.stem in ("home", "404") else page.stem
     menu = "".join(f'<a href="/{to}/"{" aria-current=page" if to == page.stem else ""}>{word}</a>' for to, word in MENU)
     title = about["title"] if page.stem == "home" else f"{about['title']}, Touchdown"
