@@ -5,9 +5,9 @@
 set -uo pipefail
 BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); WHICH=$3; W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
 case $WHICH in # each with another kind of disk, as each has its own driver
-  debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2; DISK="virtio-blk-pci,drive=d";;
-  ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img; DISK="virtio-scsi-pci -device scsi-hd,drive=d";;
-  ubuntu-24.04) URL=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img; DISK="nvme,drive=d,serial=old";;
+  debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2; DISK="virtio-blk-pci,drive=d,bootindex=1";;
+  ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img; DISK="virtio-scsi-pci -device scsi-hd,drive=d,bootindex=1";;
+  ubuntu-24.04) URL=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img; DISK="nvme,drive=d,serial=old,bootindex=1";;
 esac
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -5 "$O/events.txt" "$O/agent.err" "$O/receiver.txt" "$O/orders.err" 2>/dev/null; tail -15 "$O"/serial-*.txt | cut -c1-200; exit 1; }
@@ -17,7 +17,7 @@ server(){ # name disk port: starts one
   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial "file:$O/serial-$1.txt" -daemonize -pidfile "$W/$1.pid" \
     -drive if=none,id=d,file="$2",format=raw,cache=none,discard=unmap -device $DISK \
     -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$3-:22"
-  for _ in $(seq 120); do $SSH -p "$3" root@127.0.0.1 true 2>/dev/null && return 0; sleep 1; done; return 1; }
+  local until=$((SECONDS + 150)); while [ $SECONDS -lt $until ]; do $SSH -p "$3" root@127.0.0.1 true 2>/dev/null && return 0; sleep 1; done; return 1; }
 old(){ $SSH -p 2222 root@127.0.0.1 "$@"; }; new(){ $SSH -p 2223 root@127.0.0.1 "$@"; }
 event(){ for _ in $(seq $(($2 * 20))); do [ "$(grep -c "\"event\":\"$1\"" "$O/events.txt")" -ge "${3:-1}" ] && { grep "\"event\":\"$1\"" "$O/events.txt" | tail -1; return; }
   grep -q '"event":"failed"' "$O/events.txt" && return 1; sleep .05; done; return 1; }
