@@ -1,0 +1,17 @@
+[package]
+name = "touchdown-agent"
+description = "Copies a running server's disk to Virtax while the server keeps writing to it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+socket2 = { version = "0.6", features = ["all"] }
+touchdown-wire.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aya = "0.16"
+libc.workspace = true

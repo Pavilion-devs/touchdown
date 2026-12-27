@@ -1,0 +1,473 @@
+//! Copies a disk that is being written to.
+//!
+//! The copy is made in rounds. The first sends every chunk, and each later one sends what was written during the one
+//! before. A chunk is unmarked first and read after, so a write that comes in between marks it again. What a copy of a
+//! disk holds between rounds is of no one moment, and must never be started. Only a cut is: the server's writes are
+//! held for the short while it takes to read the last chunks.
+//!
+//! Nothing here knows about Linux, so all of it is tested against a disk that writes at the worst moments.
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use touchdown_wire::{self as wire, CHUNK, Hash, MOST_DATA};
+
+use crate::chunks::Chunks;
+
+/// The most chunks read and sent at once.
+const MOST_RUN: u64 = (MOST_DATA / CHUNK) as u64;
+
+pub trait Disk {
+    fn size(&self) -> u64;
+    /// Reads from the disk itself, never from a memory of it.
+    fn read(&mut self, first: u64, count: u64) -> io::Result<&[u8]>;
+}
+
+/// What has been written to the disk.
+pub trait Marks {
+    /// Moves every mark into `into`. Fails when a write may have gone unmarked.
+    fn take(&mut self, into: &mut Chunks) -> Result<()>;
+}
+
+/// The way to the receiver. An error of the kind `InvalidData` is final, and any other means that the link broke.
+pub trait Link {
+    fn data(&mut self, first: u64, bytes: &[u8]) -> io::Result<()>;
+    fn blank(&mut self, first: u64, count: u64) -> io::Result<()>;
+    /// Answers when everything sent before would outlast a power cut.
+    fn sync(&mut self) -> io::Result<()>;
+    /// As `sync`, and answers the hash of the copy, which the receiver has read back.
+    fn cut(&mut self) -> io::Result<Hash>;
+}
+
+pub trait Dial {
+    type Link: Link;
+    /// Answers a link, and whether the receiver still has what was synced on the last one. If not, its disk is blank.
+    /// It tries for as long as it makes sense to, and an error is final.
+    fn dial(&mut self) -> Result<(Self::Link, bool)>;
+}
+
+/// Holds back the server's writes.
+pub trait Freezer {
+    /// Has the server write out what waits in its memory, so that there is little left to do in a freeze.
+    fn settle(&mut self) -> Result<()>;
+    /// Holds all writes, for `longest` at the most: past that they go on, whatever becomes of the agent.
+    fn freeze(&mut self, longest: Duration) -> Result<()>;
+    /// Lets writes go on, and answers whether they had been held until now.
+    fn thaw(&mut self) -> Result<bool>;
+}
+
+#[derive(Clone, Debug)]
+pub struct Rules {
+    /// Sync after this many bytes, so that a broken link costs no more than that.
+    pub sync_every: u64,
+    /// A round that sent no more than this is small enough to freeze after.
+    pub small: u64,
+    /// Freeze after this many rounds even if they do not get small.
+    pub most_rounds: u32,
+    /// The most that is read into memory during a freeze.
+    pub most_left: u64,
+    pub longest_freeze: Duration,
+    /// How often to try a cut before giving up.
+    pub tries: u32,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            sync_every: 256 << 20,
+            small: 16 << 20,
+            most_rounds: 12,
+            most_left: 128 << 20,
+            longest_freeze: Duration::from_secs(5),
+            tries: 5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Round {
+    /// Chunks that had been written to.
+    pub marked: u64,
+    /// Bytes that went over the link, without those that turned out to be as before.
+    pub sent: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    /// How long the server's writes were held, or are held so far when they still are.
+    pub frozen: Duration,
+    /// Chunks read during the freeze.
+    pub left: u64,
+    pub hash: Hash,
+    pub tries: u32,
+}
+
+/// How far a round has got: chunks done, chunks in all.
+pub type Progress<'a> = &'a mut dyn FnMut(u64, u64) -> Result<()>;
+
+pub struct Copier<D, M, T: Dial> {
+    disk: D,
+    marks: M,
+    dial: T,
+    link: T::Link,
+    pub rules: Rules,
+    size: u64,
+    /// What the receiver's copy holds, or will once all that was sent arrives.
+    copy: Vec<Hash>,
+    /// Chunks that may differ from the copy.
+    dirty: Chunks,
+    /// Chunks sent since the last sync.
+    unsynced: Chunks,
+    /// Chunks of which the receiver may not have what `copy` says, as the link broke before they were synced.
+    doubtful: Chunks,
+    sent: u64,
+    sent_since_sync: u64,
+    audit_at: u64,
+}
+
+impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
+    /// The marks must be set from before this is called, as the first round reads the disk without a mark.
+    pub fn new(disk: D, marks: M, mut dial: T, rules: Rules) -> Result<Self> {
+        let size = disk.size();
+        let chunks = wire::chunks(size);
+        let (link, _) = dial.dial()?;
+        Ok(Self {
+            disk,
+            marks,
+            dial,
+            link,
+            rules,
+            size,
+            copy: wire::blank_hashes(size),
+            dirty: Chunks::all(chunks),
+            unsynced: Chunks::none(chunks),
+            doubtful: Chunks::none(chunks),
+            sent: 0,
+            sent_since_sync: 0,
+            audit_at: 0,
+        })
+    }
+
+    /// Sends all that was written since the last round, and answers once it is safe on the other side.
+    pub fn round(&mut self, progress: Progress) -> Result<Round> {
+        let before = self.sent;
+        self.marks.take(&mut self.dirty)?;
+        let mut todo = self.dirty.take();
+        let marked = todo.count();
+        let mut at = 0;
+        while let Some((first, count)) = todo.take_run(at, MOST_RUN) {
+            at = first + count;
+            let sent = self.read_and_send(first, count)?;
+            let sent = match sent {
+                Ok(()) if self.sent_since_sync >= self.rules.sync_every => self.sync(),
+                other => other,
+            };
+            if let Err(why) = sent {
+                self.dirty.add_run(first, count);
+                self.dirty.add_all(&todo);
+                self.redial(why)?;
+                // The receiver may have lost everything, so start over with what is dirty now.
+                todo = self.dirty.take();
+                at = 0;
+            }
+            progress(marked.saturating_sub(todo.count()), marked)?;
+        }
+        if let Err(why) = self.sync() {
+            self.redial(why)?;
+        }
+        Ok(Round {
+            marked,
+            sent: self.sent - before,
+        })
+    }
+
+    /// Makes the copy the disk as it is at one moment. With `hold` the server's writes stay held after it, and else
+    /// they go on as soon as the last chunks are read, before they are even sent.
+    pub fn cut(&mut self, freezer: &mut dyn Freezer, hold: bool) -> Result<Cut> {
+        let mut why = String::new();
+        for tries in 1..=self.rules.tries {
+            for _ in 0..self.rules.most_rounds {
+                freezer.settle()?;
+                if self.round(&mut |_, _| Ok(()))?.sent <= self.rules.small {
+                    break;
+                }
+            }
+            freezer.settle()?;
+            let began = Instant::now();
+            freezer.freeze(self.rules.longest_freeze)?;
+            let tried = if hold {
+                self.cut_and_hold(began)
+            } else {
+                self.cut_and_go_on(freezer, began)
+            };
+            match tried {
+                Ok(Ok((left, frozen, hash))) => {
+                    return Ok(Cut {
+                        frozen: frozen.unwrap_or_else(|| began.elapsed()),
+                        left,
+                        hash,
+                        tries,
+                    });
+                }
+                Ok(Err(reason)) => why = reason,
+                Err(error) => {
+                    let _ = freezer.thaw();
+                    return Err(error);
+                }
+            }
+            freezer.thaw()?;
+        }
+        bail!(
+            "no clean cut in {} tries; the last time, {why}",
+            self.rules.tries
+        )
+    }
+
+    /// The outer error is final, and the inner one a reason to try again. Without a time, writes are still held.
+    #[allow(clippy::type_complexity)]
+    fn cut_and_go_on(
+        &mut self,
+        freezer: &mut dyn Freezer,
+        began: Instant,
+    ) -> Result<Result<(u64, Option<Duration>, Hash), String>> {
+        self.marks.take(&mut self.dirty)?;
+        let left = self.dirty.count();
+        if left * CHUNK as u64 > self.rules.most_left {
+            return Ok(Err(format!("{left} chunks were left to read")));
+        }
+        let mut last = self.dirty.take();
+        let all = last.clone();
+        let mut held = Vec::new();
+        while let Some((first, count)) = last.take_run(0, MOST_RUN) {
+            held.push((first, self.disk.read(first, count)?.to_vec()));
+        }
+        self.marks.take(&mut self.dirty)?;
+        let written = self.dirty.count();
+        let was_frozen = freezer.thaw()?;
+        let frozen = began.elapsed();
+        if written > 0 || !was_frozen {
+            self.dirty.add_all(&all);
+            return Ok(Err(if was_frozen {
+                format!("{written} chunks were written during the freeze")
+            } else {
+                "the freeze ran out of time".into()
+            }));
+        }
+        for (first, bytes) in &held {
+            if let Err(error) = self.send(*first, bytes) {
+                self.dirty.add_all(&all);
+                self.redial(error)?;
+                return Ok(Err("the link broke".into()));
+            }
+        }
+        match self.finish_cut()? {
+            Some(hash) => Ok(Ok((left, Some(frozen), hash))),
+            None => Ok(Err("the link broke".into())),
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn cut_and_hold(
+        &mut self,
+        began: Instant,
+    ) -> Result<Result<(u64, Option<Duration>, Hash), String>> {
+        let mut left = 0;
+        let hash = loop {
+            // The disk stands still, so that a round that has to be sent again reads the same.
+            left += self.round(&mut |_, _| Ok(()))?.marked;
+            if began.elapsed() > self.rules.longest_freeze {
+                return Ok(Err("the freeze ran out of time".into()));
+            }
+            if self.dirty.is_empty() {
+                if let Some(hash) = self.finish_cut()? {
+                    break hash;
+                }
+            }
+        };
+        self.marks.take(&mut self.dirty)?;
+        if self.dirty.is_empty() {
+            return Ok(Ok((left, None, hash)));
+        }
+        let written = self.dirty.count();
+        Ok(Err(format!(
+            "{written} chunks were written during the freeze"
+        )))
+    }
+
+    /// Has the receiver read back what it holds, and compares. Without an answer the link broke, and is there again.
+    fn finish_cut(&mut self) -> Result<Option<Hash>> {
+        match self.link.cut() {
+            Ok(theirs) => {
+                self.synced();
+                if theirs != wire::hash_of_hashes(&self.copy) {
+                    bail!("the copy on Virtax does not match what was sent to it");
+                }
+                Ok(Some(theirs))
+            }
+            Err(why) => {
+                self.redial(why)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Reads a little of the disk and compares it with the copy, to find a write that was never marked. There should
+    /// be none, and one that is found ends the move. Answers whether it has now looked at the whole disk once more.
+    ///
+    /// This can be done while the server writes. A write is marked before the disk gets it, so if a chunk reads
+    /// differently from the copy, its mark is there by the time it has been read.
+    pub fn audit(&mut self) -> Result<bool> {
+        let chunks = wire::chunks(self.size);
+        let first = self.audit_at;
+        let count = MOST_RUN.min(chunks - first);
+        let bytes = self.disk.read(first, count)?;
+        let mut differ = Vec::new();
+        for (chunk, bytes) in (first..).zip(bytes.chunks(CHUNK)) {
+            if wire::hash(bytes) != self.copy[chunk as usize] {
+                differ.push(chunk);
+            }
+        }
+        if !differ.is_empty() {
+            self.marks.take(&mut self.dirty)?;
+            if let Some(chunk) = differ.iter().find(|chunk| !self.dirty.has(**chunk)) {
+                bail!(
+                    "chunk {chunk} of the disk changed and no write to it was seen: this disk cannot be copied safely"
+                );
+            }
+        }
+        self.audit_at = (first + count) % chunks;
+        Ok(self.audit_at == 0)
+    }
+
+    /// Bytes sent so far.
+    pub fn sent(&self) -> u64 {
+        self.sent
+    }
+
+    fn read_and_send(&mut self, first: u64, count: u64) -> Result<io::Result<()>> {
+        let bytes = self
+            .disk
+            .read(first, count)
+            .with_context(|| format!("reading the disk at chunk {first}"))?;
+        // Not `self.send`, which would borrow the disk too.
+        Ok(send(
+            &mut self.link,
+            &mut self.copy,
+            &mut self.unsynced,
+            &mut self.doubtful,
+            &mut self.sent,
+            &mut self.sent_since_sync,
+            first,
+            bytes,
+        ))
+    }
+
+    fn send(&mut self, first: u64, bytes: &[u8]) -> io::Result<()> {
+        send(
+            &mut self.link,
+            &mut self.copy,
+            &mut self.unsynced,
+            &mut self.doubtful,
+            &mut self.sent,
+            &mut self.sent_since_sync,
+            first,
+            bytes,
+        )
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.link.sync()?;
+        self.synced();
+        Ok(())
+    }
+
+    fn synced(&mut self) {
+        self.unsynced.clear();
+        self.sent_since_sync = 0;
+    }
+
+    /// Gets a new link after `why`. What had not been synced has to be sent again.
+    fn redial(&mut self, why: io::Error) -> Result<()> {
+        if why.kind() == io::ErrorKind::InvalidData {
+            return Err(why).context("the receiver");
+        }
+        let (link, still_there) = self
+            .dial
+            .dial()
+            .with_context(|| format!("the link broke ({why}) and did not come back"))?;
+        self.link = link;
+        if still_there {
+            self.dirty.add_all(&self.unsynced);
+            self.doubtful.add_all(&self.unsynced);
+        } else {
+            self.copy = wire::blank_hashes(self.size);
+            self.dirty = Chunks::all(wire::chunks(self.size));
+            self.doubtful.clear();
+        }
+        self.synced();
+        Ok(())
+    }
+}
+
+/// Sends the chunks in `bytes` that differ from the copy.
+#[allow(clippy::too_many_arguments)]
+fn send(
+    link: &mut impl Link,
+    copy: &mut [Hash],
+    unsynced: &mut Chunks,
+    doubtful: &mut Chunks,
+    sent: &mut u64,
+    sent_since_sync: &mut u64,
+    first: u64,
+    bytes: &[u8],
+) -> io::Result<()> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum What {
+        Same,
+        Blank,
+        Data,
+    }
+    let mut run = (What::Same, 0, 0);
+    let mut flush = |(what, from, to): (What, usize, usize)| -> io::Result<()> {
+        let at = first + (from / CHUNK) as u64;
+        match what {
+            What::Same => return Ok(()),
+            What::Blank => link.blank(at, (to - from).div_ceil(CHUNK) as u64)?,
+            What::Data => {
+                link.data(at, &bytes[from..to])?;
+                *sent += (to - from) as u64;
+            }
+        }
+        *sent_since_sync += (to - from) as u64;
+        Ok(())
+    };
+    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+        let number = first + index as u64;
+        let hash = wire::hash(chunk);
+        let what = if hash == copy[number as usize] && !doubtful.has(number) {
+            What::Same
+        } else if chunk.iter().all(|byte| *byte == 0) {
+            What::Blank
+        } else {
+            What::Data
+        };
+        if what != What::Same {
+            // Before it is sent, as it may arrive even if sending it fails.
+            copy[number as usize] = hash;
+            unsynced.add(number);
+            doubtful.remove(number);
+        }
+        let from = index * CHUNK;
+        if what != run.0 {
+            flush(run)?;
+            run = (what, from, from);
+        }
+        run.2 = from + chunk.len();
+    }
+    flush(run)
+}
+
+#[cfg(test)]
+#[path = "copier_tests.rs"]
+mod tests;

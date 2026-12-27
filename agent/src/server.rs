@@ -1,0 +1,322 @@
+//! The old server as Linux shows it: which disk to copy, what is mounted from it, and whether it can be copied safely.
+
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail, ensure};
+use touchdown_wire::{self as wire, CHUNK, MOST_DATA};
+
+use crate::copier::Disk;
+
+/// How the kernel writes a device's number in its tracepoints, which is not how it hands it to programs.
+pub fn kernel_number((major, minor): (u32, u32)) -> u32 {
+    major << 20 | minor
+}
+
+#[derive(Clone, Debug)]
+pub struct Mount {
+    pub at: PathBuf,
+    pub kind: String,
+    /// Where the filesystem's partition starts on the disk, in bytes. Nought when it is on the whole disk.
+    pub starts: u64,
+    /// Whether the kernel can hold its writes.
+    pub freezes: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Server {
+    /// The whole disk, such as `sda`.
+    pub name: String,
+    pub number: (u32, u32),
+    pub size: u64,
+    /// What is mounted from the disk, in the order to freeze: what is mounted inside another comes first.
+    pub mounts: Vec<Mount>,
+    /// Swap in use on the disk, which a freeze does not hold back.
+    pub swaps: Vec<String>,
+}
+
+impl Server {
+    /// Finds the disk behind `path`, which is a disk, a partition, or any file on one. Refuses a disk on which writes
+    /// could go unseen, and says why.
+    pub fn find(path: &Path) -> Result<Self> {
+        let at = fs::metadata(path).with_context(|| path.display().to_string())?;
+        let is_device = at.mode() & libc::S_IFMT == libc::S_IFBLK;
+        let number = if is_device { at.rdev() } else { at.dev() };
+        let number = (libc::major(number), libc::minor(number));
+        let block = block(number).with_context(|| {
+            format!("{} is not on a disk that can be copied: only plain partitions can", path.display())
+        })?;
+        let disk = whole(&block)?;
+        let name = name(&disk);
+        for (sign, what) in [("dm", "LVM, encryption or another mapped disk"), ("md", "a software RAID")] {
+            ensure!(!disk.join(sign).exists(), "{name} is {what}, which is not supported yet");
+        }
+        for held in fs::read_dir(&disk)?.flatten().map(|entry| entry.path()).chain([disk.clone()]) {
+            if let Some(holder) = fs::read_dir(held.join("holders")).ok().and_then(|mut all| all.next()) {
+                let holder = holder?.file_name();
+                bail!("part of {name} is used by {}: LVM, RAID and encryption are not supported yet", holder.display());
+            }
+        }
+        // Requests to a disk with several paths carry the number of the path, and not of the disk.
+        let paths = fs::read_dir(disk.join("multipath")).map_or(0, |all| all.count());
+        ensure!(paths < 2, "{name} is reached over {paths} paths, which is not supported yet");
+
+        let number = numbers(&fs::read_to_string(disk.join("dev"))?)?;
+        let mounts = mounts(&disk, &fs::read_to_string("/proc/self/mountinfo")?)?;
+        let swaps = fs::read_to_string("/proc/swaps")?
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|swap| {
+                fs::metadata(swap).is_ok_and(|at| {
+                    let is_device = at.mode() & libc::S_IFMT == libc::S_IFBLK;
+                    let number = if is_device { at.rdev() } else { at.dev() };
+                    self::block((libc::major(number), libc::minor(number)))
+                        .and_then(|block| whole(&block))
+                        .is_ok_and(|of| of == disk)
+                })
+            })
+            .map(str::to_owned)
+            .collect();
+        Ok(Self {
+            size: read_number(&disk.join("size"))? * 512,
+            name,
+            number,
+            mounts,
+            swaps,
+        })
+    }
+
+    pub fn device(&self) -> PathBuf {
+        Path::new("/dev").join(&self.name)
+    }
+}
+
+fn block((major, minor): (u32, u32)) -> Result<PathBuf> {
+    Ok(fs::canonicalize(format!("/sys/dev/block/{major}:{minor}"))?)
+}
+
+fn whole(block: &Path) -> Result<PathBuf> {
+    Ok(if block.join("partition").exists() {
+        block.parent().context("a partition without a disk")?.to_owned()
+    } else {
+        block.to_owned()
+    })
+}
+
+fn name(block: &Path) -> String {
+    // The kernel writes a slash in a disk's name as an exclamation mark.
+    block.file_name().unwrap_or_default().to_string_lossy().replace('!', "/")
+}
+
+fn read_number(path: &Path) -> Result<u64> {
+    let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    Ok(text.trim().parse()?)
+}
+
+fn numbers(text: &str) -> Result<(u32, u32)> {
+    let (major, minor) = text.trim().split_once(':').context("a device without a number")?;
+    Ok((major.parse()?, minor.parse()?))
+}
+
+fn mounts(disk: &Path, info: &str) -> Result<Vec<Mount>> {
+    let mut found: Vec<(PathBuf, Mount)> = Vec::new();
+    for line in info.lines() {
+        let (before, after) = line.split_once(" - ").context("/proc/self/mountinfo")?;
+        let before: Vec<&str> = before.split(' ').collect();
+        let Ok(block) = block(numbers(before[2])?) else { continue };
+        if whole(&block)? != disk {
+            continue;
+        }
+        // The same filesystem may be mounted in several places, and is frozen once.
+        if found.iter().any(|(of, _)| *of == block) {
+            continue;
+        }
+        let kind = after.split(' ').next().unwrap_or_default().to_owned();
+        let starts = if block == disk { 0 } else { read_number(&block.join("start"))? * 512 };
+        found.push((
+            block,
+            Mount {
+                at: unescape(before[4]).into(),
+                freezes: matches!(kind.as_str(), "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "f2fs"),
+                kind,
+                starts,
+            },
+        ));
+    }
+    let mut mounts: Vec<Mount> = found.into_iter().map(|(_, mount)| mount).collect();
+    mounts.sort_by_key(|mount| std::cmp::Reverse(mount.at.components().count()));
+    Ok(mounts)
+}
+
+/// Spaces and the like are written as three octal digits.
+fn unescape(path: &str) -> String {
+    let mut parts = path.split('\\');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.get(..3).and_then(|digits| u8::from_str_radix(digits, 8).ok()) {
+            Some(byte) => {
+                whole.push(byte as char);
+                whole.push_str(&part[3..]);
+            }
+            None => {
+                whole.push('\\');
+                whole.push_str(part);
+            }
+        }
+    }
+    whole
+}
+
+/// Memory that the disk can write to without a copy in between: it has to start at a page.
+struct Pages(Box<[Page]>);
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+struct Page([u8; 4096]);
+
+impl Pages {
+    fn new(bytes: usize) -> Self {
+        Self(vec![Page([0; 4096]); bytes.div_ceil(4096)].into())
+    }
+    fn bytes(&mut self) -> &mut [u8] {
+        let length = self.0.len() * 4096;
+        // SAFETY: the pages are plain bytes, one after the other, and borrowed for as long as the answer is.
+        unsafe { std::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), length) }
+    }
+}
+
+/// The server's disk, read past the kernel's memory of it, as only the disk itself has what all partitions wrote.
+pub struct Device {
+    file: File,
+    size: u64,
+    pages: Pages,
+}
+
+impl Device {
+    pub fn open(server: &Server) -> Result<Self> {
+        let path = server.device();
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECT)
+            .open(&path)
+            .with_context(|| format!("opening {}; is this run as root?", path.display()))?;
+        Ok(Self {
+            file,
+            size: server.size,
+            pages: Pages::new(MOST_DATA),
+        })
+    }
+}
+
+impl Disk for Device {
+    fn size(&self) -> u64 {
+        self.size
+    }
+    fn read(&mut self, first: u64, count: u64) -> io::Result<&[u8]> {
+        let length = wire::length(self.size, first, count) as usize;
+        let into = &mut self.pages.bytes()[..length];
+        self.file.read_exact_at(into, first * CHUNK as u64)?;
+        Ok(into)
+    }
+}
+
+/// Where on the disk the first bytes of a file are, by asking its filesystem.
+pub fn place_on_disk(file: &File, mount: &Mount) -> Result<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Extent {
+        logical: u64,
+        physical: u64,
+        length: u64,
+        reserved: [u64; 2],
+        flags: u32,
+        more_reserved: [u32; 3],
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Map {
+        start: u64,
+        length: u64,
+        flags: u32,
+        mapped: u32,
+        extents: u32,
+        reserved: u32,
+        extent: Extent,
+    }
+    const FS_IOC_FIEMAP: libc::c_ulong = 0xC020_660B;
+    /// The place is not known, not settled yet, or the bytes are not there as they are.
+    const NOT_PLAIN: u32 = 0x2 | 0x4 | 0x8 | 0x80 | 0x100 | 0x200;
+    let mut map = Map {
+        length: 4096,
+        flags: 1, // write the file out first
+        extents: 1,
+        ..Map::default()
+    };
+    ioctl(file.as_raw_fd(), FS_IOC_FIEMAP, (&raw mut map).cast())
+        .context("asking the filesystem where a file is")?;
+    ensure!(
+        map.mapped == 1 && map.extent.flags & NOT_PLAIN == 0 && map.extent.logical == 0,
+        "the filesystem at {} does not say where a file is",
+        mount.at.display()
+    );
+    Ok(mount.starts + map.extent.physical)
+}
+
+pub fn ioctl(of: RawFd, what: libc::c_ulong, with: *mut libc::c_void) -> io::Result<()> {
+    // SAFETY: each caller gives what this call takes, for as long as it runs.
+    match unsafe { libc::ioctl(of, what as _, with) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Writes out what waits in memory for one filesystem.
+pub fn sync_filesystem(at: &File) -> io::Result<()> {
+    // SAFETY: the file is open.
+    match unsafe { libc::syncfs(at.as_raw_fd()) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// A file with no name, on the filesystem at `mount`, written past the kernel's memory. Nothing of it is left behind.
+pub fn scratch_file(mount: &Mount) -> Result<File> {
+    let at = CString::new(mount.at.as_os_str().as_bytes())?;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_TMPFILE | libc::O_DIRECT)
+        .mode(0o600)
+        .open(Path::new(std::ffi::OsStr::from_bytes(at.as_bytes())))
+        .with_context(|| format!("making a scratch file at {}", mount.at.display()))
+}
+
+pub fn write_page(file: &File, byte: u8) -> io::Result<()> {
+    let mut page = Pages::new(4096);
+    page.bytes().fill(byte);
+    file.write_all_at(page.bytes(), 0)?;
+    file.sync_data()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_with_a_space_is_read_right() {
+        assert_eq!(unescape("/mnt/my\\040disk\\134x"), "/mnt/my disk\\x");
+        assert_eq!(unescape("/srv"), "/srv");
+    }
+
+    #[test]
+    fn numbers_are_as_the_tracepoints_have_them() {
+        assert_eq!(kernel_number((8, 1)), 0x80_0001);
+        assert_eq!(numbers("259:3\n").unwrap(), (259, 3));
+    }
+}

@@ -1,0 +1,206 @@
+//! Holds the server's writes for a moment, with a watchdog beside the agent that lets them go on whatever happens.
+//!
+//! A frozen filesystem holds back everyone who writes to it, for as long as it stays frozen, and it stays frozen when
+//! the program that froze it dies. So before the first freeze the agent starts itself once more as a watchdog, which
+//! lets go when the time is up, or as soon as the agent is gone. The watchdog opens all it needs before anything is
+//! frozen, is kept in memory, and touches no file after that: writing one line to a frozen disk would hang it too.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::copier;
+use crate::server::{self, Server};
+
+const FIFREEZE: libc::c_ulong = 0xC004_5877;
+const FITHAW: libc::c_ulong = 0xC004_5878;
+
+/// What the agent says to the watchdog, each followed by a time in milliseconds, and what it hears back.
+const ARM: u8 = b'A';
+const DISARM: u8 = b'D';
+const DONE: u8 = b'd';
+const TOO_LATE: u8 = b'x';
+
+pub struct Filesystems {
+    /// Those whose writes the kernel can hold, in the order to freeze.
+    freeze: Vec<File>,
+    all: Vec<File>,
+    watchdog: Child,
+    say: ChildStdin,
+    hear: ChildStdout,
+}
+
+impl Filesystems {
+    pub fn new(server: &Server) -> Result<Self> {
+        let open = |at: &PathBuf| File::open(at).with_context(|| at.display().to_string());
+        let frozen: Vec<&PathBuf> = server
+            .mounts
+            .iter()
+            .filter(|mount| mount.freezes)
+            .map(|mount| &mount.at)
+            .collect();
+        ensure!(!frozen.is_empty(), "nothing on {} can be frozen", server.name);
+        let mut watchdog = Command::new("/proc/self/exe");
+        watchdog
+            .arg("watchdog")
+            .args(&frozen)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Not in the agent's group, so that what is sent to the group does not end both.
+            .process_group(0);
+        let mut watchdog = watchdog.spawn().context("starting the watchdog")?;
+        let say = watchdog.stdin.take().context("the watchdog's input")?;
+        let mut hear = watchdog.stdout.take().context("the watchdog's output")?;
+        let mut ready = [0];
+        hear.read_exact(&mut ready).context("the watchdog did not start")?;
+        Ok(Self {
+            freeze: frozen.into_iter().map(open).collect::<Result<_>>()?,
+            all: server.mounts.iter().map(|mount| open(&mount.at)).collect::<Result<_>>()?,
+            watchdog,
+            say,
+            hear,
+        })
+    }
+
+    /// Answers whether the watchdog was in time, or had let go already.
+    fn tell(&mut self, what: u8, longest: Duration) -> Result<bool> {
+        let mut message = [what, 0, 0, 0, 0];
+        message[1..].copy_from_slice(&(longest.as_millis() as u32).to_le_bytes());
+        let mut heard = [0];
+        self.say
+            .write_all(&message)
+            .and_then(|()| self.hear.read_exact(&mut heard))
+            .context("the watchdog is gone, and nothing is frozen without it")?;
+        Ok(heard[0] == DONE)
+    }
+}
+
+impl copier::Freezer for Filesystems {
+    fn settle(&mut self) -> Result<()> {
+        for filesystem in &self.all {
+            server::sync_filesystem(filesystem)?;
+        }
+        Ok(())
+    }
+
+    fn freeze(&mut self, longest: Duration) -> Result<()> {
+        self.tell(ARM, longest)?;
+        for (at, filesystem) in self.freeze.iter().enumerate() {
+            if let Err(why) = server::ioctl(filesystem.as_raw_fd(), FIFREEZE, std::ptr::null_mut()) {
+                for frozen in self.freeze[..at].iter().rev() {
+                    let _ = thaw(frozen);
+                }
+                self.tell(DISARM, Duration::ZERO)?;
+                bail!("the kernel would not hold the server's writes: {why}");
+            }
+        }
+        // What cannot be frozen is at least written out, and seen by the tracker if it is written to again.
+        for filesystem in &self.all {
+            server::sync_filesystem(filesystem)?;
+        }
+        Ok(())
+    }
+
+    fn thaw(&mut self) -> Result<bool> {
+        let mut held = true;
+        // All of them, whatever happens to one.
+        for filesystem in self.freeze.iter().rev() {
+            held &= thaw(filesystem).is_ok();
+        }
+        Ok(self.tell(DISARM, Duration::ZERO)? && held)
+    }
+}
+
+impl Drop for Filesystems {
+    fn drop(&mut self) {
+        for filesystem in self.freeze.iter().rev() {
+            let _ = thaw(filesystem);
+        }
+        let _ = self.watchdog.kill();
+        let _ = self.watchdog.wait();
+    }
+}
+
+fn thaw(filesystem: &File) -> io::Result<()> {
+    server::ioctl(filesystem.as_raw_fd(), FITHAW, std::ptr::null_mut())
+}
+
+/// What the watchdog runs. It ends with the agent.
+pub fn watchdog(mounts: &[String]) -> Result<()> {
+    let filesystems: Vec<File> = mounts
+        .iter()
+        .map(|at| File::open(at).with_context(|| at.clone()))
+        .collect::<Result<_>>()?;
+    // The last to be ended when memory runs out, and never waiting for memory that was written to disk.
+    fs::write("/proc/self/oom_score_adj", "-1000").context("/proc/self/oom_score_adj")?;
+    // SAFETY: no memory of ours is involved.
+    if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } != 0 {
+        return Err(io::Error::last_os_error()).context("keeping the watchdog in memory");
+    }
+    let let_go = || {
+        for filesystem in filesystems.iter().rev() {
+            let _ = thaw(filesystem);
+        }
+    };
+    say(DONE)?;
+
+    let mut until: Option<Instant> = None;
+    let mut late = false;
+    loop {
+        let wait = match until {
+            // A freeze may still be under way when its time is up, and would then be complete after the first try. So
+            // it is tried until the agent says that it is over.
+            Some(_) if late => 50,
+            Some(until) => until.saturating_duration_since(Instant::now()).as_millis() as libc::c_int + 1,
+            None => -1,
+        };
+        let mut from = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one entry, which lives across the call.
+        let ready = unsafe { libc::poll(&raw mut from, 1, wait) };
+        if ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if ready == 0 {
+            late = true;
+            let_go();
+            continue;
+        }
+        let mut message = [0; 5];
+        if io::stdin().read_exact(&mut message).is_err() {
+            // The agent is gone.
+            let_go();
+            return Ok(());
+        }
+        let time = u32::from_le_bytes(message[1..].try_into().unwrap());
+        match message[0] {
+            ARM => {
+                late = false;
+                until = Some(Instant::now() + Duration::from_millis(time.into()));
+                say(DONE)?;
+            }
+            _ => {
+                until = None;
+                if late {
+                    let_go();
+                }
+                say(if std::mem::take(&mut late) { TOO_LATE } else { DONE })?;
+            }
+        }
+    }
+}
+
+fn say(what: u8) -> io::Result<()> {
+    let mut to = io::stdout();
+    to.write_all(&[what])?;
+    to.flush()
+}

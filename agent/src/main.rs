@@ -1,0 +1,31 @@
+//! `touchdown-agent` runs on the server that is to move.
+//!
+//! It is started over SSH by `touchdown`, which tells it what to do in words on its standard input, a line each, and
+//! reads what happened from its standard output, a JSON object a line. When that input ends, so does the agent, and
+//! the server goes on as if it had never been there.
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod chunks;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod copier;
+#[cfg(target_os = "linux")]
+mod freezer;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod link;
+#[cfg(target_os = "linux")]
+mod run;
+#[cfg(target_os = "linux")]
+mod server;
+#[cfg(target_os = "linux")]
+mod tracker;
+
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    run::main()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("the agent runs on the Linux server that is to move");
+    std::process::exit(1);
+}
