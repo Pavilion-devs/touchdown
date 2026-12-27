@@ -53,10 +53,16 @@ P
 python3 "$W/clients.py" $THERE > "$O/told.txt" & sleep 1
 remains(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-* /etc/systemd/system/*/touchdown-* 2> /dev/null; true'; }
 
+# An agent whose receiver is gone looks for it for two minutes, and the server serves meanwhile. That is waited for in one
+# round of five, and in the others it is stopped. After that all has to be as it was before.
+over(){ exec 3>&-; kill $RECEIVER; [ $what = power ] && kill $AGENT
+  old "[ $((RANDOM % 5)) = 0 ] || pkill -f '^/root/touchdown-agent copy'; while pgrep -f '^/root/touchdown-agent copy' > /dev/null; do sleep .1; done"; wait $RECEIVER $AGENT
+  serves || fail "round $n, $what after $delay ms: it does not serve once the agent has ended"; X=$(remains); [ -z "$X" ] || fail "round $n, $what after $delay ms: once the agent has ended something is left: $X"; } 2>/dev/null
+
 declare -A DID ENDED; : > "$O/rounds.txt"; WHATS=(agent agent watchdog connection receiver power late); began=$SECONDS; LONG=20000
 # The first one is left in peace, to see that it works and how many milliseconds it takes until it is committed.
 for n in $(seq 0 "$ROUNDS"); do
-  what=${WHATS[RANDOM % ${#WHATS[@]}]}; [ $n = 0 ] && what=nothing; exec 3>&-; [ -n "$AGENT" ] && { kill $RECEIVER; wait $RECEIVER $AGENT; } 2>/dev/null; rm -f "$W/orders"; mkfifo "$W/orders"; : > "$O/events.txt"
+  what=${WHATS[RANDOM % ${#WHATS[@]}]}; [ $n = 0 ] && what=nothing; rm -f "$W/orders"; mkfifo "$W/orders"; : > "$O/events.txt"
   KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); PORT=$((20000 + PLACE * 1000 + n % 1000)); "$BIN/touchdown-receiver" $HERE:$PORT <<< $KEY 2> "$O/receiver.txt" & RECEIVER=$!; sleep .3
   $SSH root@$THERE "/root/touchdown-agent copy / --to $HERE:$PORT --disk $W/copy.raw" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & AGENT=$!; exec 3> "$W/orders"; echo $KEY >&3
   event copied 100 > /dev/null || fail "round $n: the first round"
@@ -94,6 +100,7 @@ for n in $(seq 0 "$ROUNDS"); do
       [ "$(old '/root/touchdown-agent settle alone' | grep -c stays)" = 1 ] && serves || fail "round $n: it cannot be taken back";;
     *) fail "round $n: it says '$how'";;
   esac
+  over
   [ $n = 0 ] && { [ $how = moved ] || fail "an undisturbed landing ends with $how"; say "      left in peace, a landing is committed after $LONG ms"; continue; }
   DID[$what]=$((${DID[$what]:-0} + 1)); ENDED[$how]=$((${ENDED[$how]:-0} + 1)); echo "$n $what $delay ms: ${L:+held, }${heard:-nothing heard}, $how" >> "$O/rounds.txt"
 done
