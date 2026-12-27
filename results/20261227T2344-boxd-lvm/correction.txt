@@ -1,0 +1,2 @@
+The test itself was wrong: it made the encrypted volume with a word that had a line break at its end, and opened it with the same word without
+one. So it stopped before Touchdown was asked about that volume. The test was put right, and ran again.

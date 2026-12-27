@@ -10,6 +10,7 @@ rust-version = "1.100"
 
 [dependencies]
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 touchdown-wire.workspace = true
 touchdown-fitter.workspace = true

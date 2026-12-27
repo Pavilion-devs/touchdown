@@ -9,6 +9,7 @@ use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use touchdown_wire::mapper::{Table, Volume};
 use touchdown_wire::{self as wire, CHUNK, MOST_DATA};
 
 use crate::copier::Disk;
@@ -18,14 +19,30 @@ pub fn kernel_number((major, minor): (u32, u32)) -> u32 {
     major << 20 | minor
 }
 
+/// A part of a filesystem that lies on the disk in one piece. All in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub at: u64,
+    pub length: u64,
+    pub on_disk: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Mount {
     pub at: PathBuf,
     pub kind: String,
-    /// Where the filesystem's partition starts on the disk, in bytes. Nought when it is on the whole disk.
-    pub starts: u64,
+    /// Where the filesystem is on the disk. In more than one piece only when it is on a volume of LVM.
+    pub pieces: Vec<Piece>,
     /// Whether the kernel can hold its writes.
     pub freezes: bool,
+}
+
+impl Mount {
+    /// Where on the disk a byte of the filesystem is.
+    fn on_disk(&self, byte: u64) -> Option<u64> {
+        let piece = self.pieces.iter().find(|piece| (piece.at..piece.at + piece.length).contains(&byte))?;
+        Some(piece.on_disk + byte - piece.at)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +53,8 @@ pub struct Server {
     pub size: u64,
     /// What is mounted from the disk, in the order to freeze: what is mounted inside another comes first.
     pub mounts: Vec<Mount>,
+    /// The volumes of LVM on the disk.
+    pub volumes: Vec<Volume>,
     /// Swap in use on the disk, which a freeze does not hold back.
     pub swaps: Vec<String>,
 }
@@ -49,19 +68,12 @@ impl Server {
         let number = if is_device { at.rdev() } else { at.dev() };
         let number = (libc::major(number), libc::minor(number));
         let block = block(number).with_context(|| {
-            format!("{} is not on a disk that can be copied: only plain partitions can", path.display())
+            format!("{} is not on a disk that can be copied: only partitions and volumes of LVM can", path.display())
         })?;
-        let disk = whole(&block)?;
+        let (disk, _) = place(&block)?;
         let name = name(&disk);
-        for (sign, what) in [("dm", "LVM, encryption or another mapped disk"), ("md", "a software RAID")] {
-            ensure!(!disk.join(sign).exists(), "{name} is {what}, which is not supported yet");
-        }
-        for held in fs::read_dir(&disk)?.flatten().map(|entry| entry.path()).chain([disk.clone()]) {
-            if let Some(holder) = fs::read_dir(held.join("holders")).ok().and_then(|mut all| all.next()) {
-                let holder = holder?.file_name();
-                bail!("part of {name} is used by {}: LVM, RAID and encryption are not supported yet", holder.display());
-            }
-        }
+        ensure!(!disk.join("md").exists(), "{name} is a software RAID, which is not supported yet");
+        let volumes = volumes(&disk)?;
         // Requests to a disk with several paths carry the number of the path, and not of the disk.
         let paths = fs::read_dir(disk.join("multipath")).map_or(0, |all| all.count());
         ensure!(paths < 2, "{name} is reached over {paths} paths, which is not supported yet");
@@ -79,20 +91,25 @@ impl Server {
                     let is_device = at.mode() & libc::S_IFMT == libc::S_IFBLK;
                     let number = if is_device { at.rdev() } else { at.dev() };
                     self::block((libc::major(number), libc::minor(number)))
-                        .and_then(|block| whole(&block))
-                        .is_ok_and(|of| of == disk)
+                        .and_then(|block| place(&block))
+                        .is_ok_and(|(of, _)| of == disk)
                 })
             })
             .map(str::to_owned)
             .collect();
-        Ok(Self { size: read_number(&disk.join("size"))? * 512, name, number, mounts, swaps })
+        Ok(Self { size: read_number(&disk.join("size"))? * 512, name, number, mounts, volumes, swaps })
     }
 
     /// Fails when something came to use the disk since it was found, which the agent would neither freeze nor write out.
+    /// And when a volume is no longer where it was: what it left behind can still look like a whole filesystem.
     pub fn is_as_it_was(&self) -> Result<()> {
         let now = Self::find(&self.device())?;
+        ensure!(
+            now.volumes == self.volumes,
+            "the volumes of LVM changed while the disk was copied; undo that, or start again"
+        );
         let new =
-            |mount: &&Mount| self.mounts.iter().all(|old| (old.starts, old.freezes) != (mount.starts, mount.freezes));
+            |mount: &&Mount| self.mounts.iter().all(|old| (&old.pieces, old.freezes) != (&mount.pieces, mount.freezes));
         if let Some(mount) = now.mounts.iter().find(new) {
             bail!("{} was mounted while the disk was copied; start again", mount.at.display());
         }
@@ -117,7 +134,8 @@ impl Server {
         let Ok(block) = block((libc::major(at.st_dev), libc::minor(at.st_dev))) else {
             return Ok(false);
         };
-        Ok(whole(&block)? == self::block(self.number)?)
+        let disk = self::block(self.number)?;
+        Ok(place(&block).is_ok_and(|(of, _)| of == disk))
     }
 
     pub fn device(&self) -> PathBuf {
@@ -135,6 +153,61 @@ fn whole(block: &Path) -> Result<PathBuf> {
     } else {
         block.to_owned()
     })
+}
+
+/// The disk that a device is on, and where on it.
+fn place(block: &Path) -> Result<(PathBuf, Vec<Piece>)> {
+    if !block.join("dm").exists() {
+        let disk = whole(block)?;
+        let on_disk = if disk == block { 0 } else { read_number(&block.join("start"))? * 512 };
+        return Ok((disk, vec![Piece { at: 0, length: read_number(&block.join("size"))? * 512, on_disk }]));
+    }
+    let (disk, volume) = volume(block)?;
+    let pieces = volume.pieces.iter().map(|piece| {
+        let starts = start(&disk, piece.partition)?;
+        Ok(Piece { at: piece.at * 512, length: piece.length * 512, on_disk: (starts + piece.from) * 512 })
+    });
+    let pieces = pieces.collect::<Result<_>>()?;
+    Ok((disk, pieces))
+}
+
+fn volume(block: &Path) -> Result<(PathBuf, Volume)> {
+    let table = Table::of(numbers(&fs::read_to_string(block.join("dev"))?)?);
+    let table = table.with_context(|| format!("asking the kernel what {} is made of", name(block)))?;
+    table.volume().map_err(anyhow::Error::msg)
+}
+
+/// Where a partition of the disk starts, in sectors.
+fn start(disk: &Path, partition: u32) -> Result<u64> {
+    let parts = fs::read_dir(disk)?.flatten().map(|entry| entry.path());
+    let mut its = parts.filter(|part| read_number(&part.join("partition")).is_ok_and(|of| of == u64::from(partition)));
+    read_number(&its.next().with_context(|| format!("there is no partition {partition}"))?.join("start"))
+}
+
+/// The volumes of LVM on a disk. Fails when something else is made out of a part of it.
+fn volumes(disk: &Path) -> Result<Vec<Volume>> {
+    let holders = |of: &Path| -> Vec<PathBuf> {
+        let all = fs::read_dir(of.join("holders")).into_iter().flatten().flatten();
+        all.filter_map(|holder| fs::canonicalize(holder.path()).ok()).collect()
+    };
+    let parts = fs::read_dir(disk)?.flatten().map(|entry| entry.path());
+    let mut held: Vec<PathBuf> = parts.chain([disk.to_owned()]).flat_map(|part| holders(&part)).collect();
+    held.sort();
+    held.dedup();
+    let mut found = Vec::new();
+    for holder in held {
+        let used = || format!("part of {} is used by {}", name(disk), name(&holder));
+        ensure!(holder.join("dm").exists(), "{}: software RAID and the like are not supported yet", used());
+        let (_, plain) = volume(&holder).with_context(used)?;
+        // A snapshot, an encrypted disk and the like, which say best themselves what they are.
+        if let Some(other) = holders(&holder).first() {
+            volume(other)?;
+            bail!("{} is made out of the volume {}, which is not supported yet", name(other), plain.name);
+        }
+        found.push(plain);
+    }
+    found.sort_by(|one, other| one.name.cmp(&other.name));
+    Ok(found)
 }
 
 fn name(block: &Path) -> String {
@@ -171,28 +244,28 @@ fn mounts(disk: &Path, info: &str) -> Result<Vec<Mount>> {
             let at = fs::metadata(unescape(from)).ok().filter(|at| at.mode() & libc::S_IFMT == libc::S_IFBLK);
             let from = at.and_then(|at| self::block((libc::major(at.rdev()), libc::minor(at.rdev()))).ok());
             ensure!(
-                from.is_none_or(|from| whole(&from).is_ok_and(|from| from != disk)),
+                from.is_none_or(|from| place(&from).map_or(true, |(from, _)| from != disk)),
                 "{} is {kind}, which is not supported yet",
                 unescape(before[4])
             );
             continue;
         };
-        if whole(&block)? != disk {
+        // What the kernel mapped in a way that is not known here is on another disk, as this one was looked at.
+        let Some((_, pieces)) = place(&block).ok().filter(|(of, _)| of == disk) else {
             continue;
-        }
+        };
         // The same filesystem may be mounted in several places, and is frozen once.
         if found.iter().any(|(of, _)| *of == block) {
             continue;
         }
         let kind = after.split(' ').next().unwrap_or_default().to_owned();
-        let starts = if block == disk { 0 } else { read_number(&block.join("start"))? * 512 };
         found.push((
             block,
             Mount {
                 at: unescape(before[4]).into(),
                 freezes: matches!(kind.as_str(), "ext2" | "ext3" | "ext4" | "xfs" | "f2fs"),
                 kind,
-                starts,
+                pieces,
             },
         ));
     }
@@ -307,7 +380,7 @@ pub fn place_on_disk(file: &File, mount: &Mount) -> Result<u64> {
         "the filesystem at {} does not say where a file is",
         mount.at.display()
     );
-    Ok(mount.starts + map.extent.physical)
+    mount.on_disk(map.extent.physical).context("the filesystem says that a file is outside of it")
 }
 
 pub fn ioctl(of: RawFd, what: libc::c_ulong, with: *mut libc::c_void) -> io::Result<()> {
@@ -354,6 +427,17 @@ mod tests {
     fn a_path_with_a_space_is_read_right() {
         assert_eq!(unescape("/mnt/my\\040disk\\134x"), "/mnt/my disk\\x");
         assert_eq!(unescape("/srv"), "/srv");
+    }
+
+    #[test]
+    fn a_filesystem_in_two_pieces_is_found_on_the_disk() {
+        let pieces =
+            vec![Piece { at: 0, length: 4096, on_disk: 1 << 20 }, Piece { at: 4096, length: 8192, on_disk: 9 << 20 }];
+        let mount = Mount { at: "/".into(), kind: "ext4".into(), pieces, freezes: true };
+        assert_eq!(mount.on_disk(4095), Some((1 << 20) + 4095));
+        assert_eq!(mount.on_disk(4096), Some(9 << 20));
+        assert_eq!(mount.on_disk(12287), Some((9 << 20) + 8191));
+        assert_eq!(mount.on_disk(12288), None);
     }
 
     #[test]

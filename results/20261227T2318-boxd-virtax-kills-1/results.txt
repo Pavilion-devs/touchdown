@@ -1,0 +1,6 @@
+      shop1: first round: 1557 MiB in 62.1 s
+      shop2: first round: 1561 MiB in 46.0 s
+      shop3: first round: 1570 MiB in 46.4 s
+ok    3 times something was killed in the middle of a landing (receiver 3), in 811 s
+ok    3 times the old server served in the end, with nothing left on it, and 0 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

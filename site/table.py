@@ -42,8 +42,8 @@ rows = [
 ]
 measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " | ".join(row) + " |" for row in rows)]
 
-KINDS = [("Debian 12", r"^(rehearse|words-debian-12|old-address-debian-12$|kills)"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
-         ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big")]
+KINDS = [("Debian 12", r"^(rehearse|words-debian-12|old-address-debian-12$|kills)"), ("Debian 13", r"^(old-address|pause|words)-debian-13"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
+         ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04(?!-lvm)"), ("Ubuntu 26.04", r"^(old-address|pause|words)-ubuntu-26.04"), ("Ubuntu Server 24.04 with LVM, as its own installer makes it", r"^(lvm|old-address-ubuntu-24.04-lvm)"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big")]
 pauses = ["| | At GitHub | At boxd, in a machine inside a machine inside a machine |", "| - | - | - |"]
 for name, which in KINDS:
     found = {True: set(), False: set()}

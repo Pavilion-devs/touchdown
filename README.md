@@ -6,25 +6,25 @@ The whole server comes along: its disk, its services, its containers, its users 
 
 <!-- RUN: one passing run on GitHub. SITE: usetouchdown.xyz, once it is online. -->
 
-A real move of a Debian 12 server with PostgreSQL, while eight clients ordered from it without a pause. The seconds since the start are in front, and lines are left out; [the whole recording](results/20261227T2035-boxd-words-debian-12/words.txt) has them all.
+A real move of a Debian 12 server with PostgreSQL, while eight clients ordered from it without a pause. The seconds since the start are in front, and lines are left out; [the whole recording](results/20261227T2343-boxd-words-debian-12/words.txt) has them all.
 
 ```text
-  1.96 $ touchdown approach old-server --name shop --open 80
- 17.00   the receiver runs on Virtax, at 203.0.113.1:31640. The new server will be at 203.0.113.1:31689 for port 80
- 52.50   first round done: 1.5 GiB in 34 s
- 52.54 > rehearse
-150.39     ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
-150.40   rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
-150.47 > fix systemctl enable reports.service
-150.48 > rehearse
-213.00   rehearsal passed: 4.4 s after it got its disk the copy had all that the old server has
-213.11 > land
-259.23   the old server is held, and nobody is served from now on
-263.31   landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 4.1 s
-263.40   who still comes to the old address is passed on to the new server
+  1.22 $ touchdown approach old-server --name shop --open 80
+ 12.02   the receiver runs on Virtax, at 203.0.113.1:31458. The new server will be at 203.0.113.1:31463 for port 80
+ 36.08   first round done: 1.5 GiB in 23 s
+ 36.12 > rehearse
+109.77     ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+109.78   rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+109.84 > fix systemctl enable reports.service
+109.85 > rehearse
+165.69   rehearsal passed: 3.8 s after it got its disk the copy had all that the old server has
+165.80 > land
+208.84   the old server is held, and nobody is served from now on
+212.54   landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 3.8 s
+212.62   who still comes to the old address is passed on to the new server
 ```
 
-The clients of this move went 5.0 s without an order, and all 88,757 orders that the old server had confirmed were on the new one.
+The clients of this move went 4.0 s without an order, and all 77,131 orders that the old server had confirmed were on the new one.
 
 ## Try it
 
@@ -49,6 +49,8 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you. `touchdown visitors` counts who still comes that way, so you know when the old server can be turned off.
 5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second, and up to 20 seconds when Virtax cannot be reached any more. When something else hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise. The copy stays good, so you can land again.
 
+From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. None of them started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile.
+
 ## Why it is hard, and what we do about it
 
 **A disk that is written to all the time cannot just be copied.** Its blocks come from different moments. Every copy that starts, also in a rehearsal, begins from one moment at which writes were held and all blocks were there. Before it starts, both sides compare hashes of every 64 KiB.
@@ -71,14 +73,14 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 
 ## What we measured
 
-Every number comes from a run that you can look up: on [GitHub](https://github.com/Pavilion-devs/touchdown/actions), or in [`results`](results) for those on our own machines. Runs that failed are there too.
+Every number comes from a run that you can look up: on [GitHub](https://github.com/Pavilion-devs/touchdown/actions), or in [`results`](results) for those on machines that we rented at [boxd](https://boxd.sh). Runs that failed are there too.
 
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 67 landings | 1,514,077 confirmed orders, none lost, no number given twice |
-| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,184 kills | 1,180 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,020 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 19 kills | 18 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Since that is mended, 3 in a row were right |
+| A server lands on real Virtax while eight clients order without a pause | 71 landings | 1,691,553 confirmed orders, none lost, no number given twice |
+| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
+| The same with a whole landing on real Virtax, and the new machine too | 28 kills | 27 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Since that is mended, 12 in a row were right |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
@@ -88,9 +90,10 @@ The longest that the clients went without an order, with a database that takes o
 <!-- pauses -->
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
-| Debian 12 | 2.8, 3.0 s |  |
+| Debian 12 | 2.8, 3.0 s | 4.0 s |
 | Ubuntu 22.04 |  | 5.5 s |
 | Ubuntu 24.04 | 4.7 s | 6.3, 7.4 s |
+| Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 6.0 s |
 | Debian 12, the shop in containers |  | 7.7 s |
 | The company's server |  | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
@@ -101,7 +104,7 @@ The longest that the clients went without an order, with a database that takes o
 ## What it cannot do
 
 - **Memory does not come along.** Programs start again on the new server, as after a loss of power, and open connections end. A database that writes a lot needs longer for that. `before` can run a checkpoint right before the landing.
-- **Debian 12, Ubuntu 22.04 and 24.04 on x86-64, with ext4 on one disk.** XFS, LVM, RAID and encrypted disks are refused at the start, with the reason.
+- **Debian 12, Ubuntu 22.04 and 24.04 on x86-64, with ext4 on one disk**, on partitions or on LVM as the installer of Ubuntu Server sets it up. XFS, RAID, encrypted disks, and volumes of LVM that have a snapshot or lie on several disks are refused at the start, with the reason.
 - **The old server has to stay on** for as long as people come to its address. They are led on by IPv4 only.
 - **Swap has to be off** while it is copied.
 - **Traffic that the old server only forwards for others**, such as virtual machines on it, does not go through the fence.

@@ -24,6 +24,8 @@ use crate::{fit, serial};
 const DISK: &str = "root";
 /// Where the images of Debian and Ubuntu say how a server's disk is mounted. This is read right before it is.
 const MOUNTS: &str = "/scripts/local";
+/// What starts in every image of dracut before the disk is looked for.
+const DRACUT: &str = "/usr/lib/systemd/system/dracut-initqueue.service";
 /// The image would go on with a disk that is not fitted if this program was ended by force, so then it stops for good, and
 /// the old server goes on. It counts from `starttime` how long a disk may take, and this one took as long as the landing.
 const HOOK: &str = "
@@ -35,6 +37,28 @@ mount_top()
 	local_top
 }
 ";
+/// The images that dracut makes, as on Ubuntu 26.04, are run by systemd. There this is one more unit, and whatever needs
+/// the server's disk comes after it. When it is ended by force, none of those starts, and the machine stops for good. The
+/// program that uses all memory may well be ended by the kernel, and that is no reason to end this one.
+const UNIT: &str = "\
+[Unit]
+DefaultDependencies=no
+After=systemd-udevd.service systemd-udev-trigger.service
+FailureAction=halt-force
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+OOMPolicy=continue
+ExecStart=/touchdown/fitter wait
+";
+const NEEDS_THE_DISK: [&str; 5] = [
+    "dracut-initqueue.service",
+    "systemd-fsck-root.service",
+    "systemd-fsck@.service",
+    "systemd-repart.service",
+    "sysroot.mount",
+];
 const OF_THE_KERNEL: [(&str, &str); 3] = [("proc", "/proc"), ("sysfs", "/sys"), ("devtmpfs", "/dev")];
 
 /// How much memory is taken at once.
@@ -118,7 +142,15 @@ pub fn first_program(words: &[String]) -> ! {
 
 /// Comes back when the server's disk is there and fits.
 pub fn in_the_image() {
-    if let Err(why) = take_on() {
+    // LVM would make the same volumes, but this image only looks for them once a second. One without the rules for them
+    // may be of a server that has only its data there. What it does not note of them is missing later, so it gets none.
+    let folders = ["/etc/udev/rules.d", "/lib/udev/rules.d", "/usr/lib/udev/rules.d"];
+    let mut rules = folders.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
+    // They are called `55-dm.rules`, or have another number.
+    let is_it = |name: &str| name.trim_start_matches(|sign: char| sign.is_ascii_digit()) == "-dm.rules";
+    let knows_them = rules.any(|rule| is_it(&rule.file_name().to_string_lossy()));
+    let left = take_on().and_then(|copy| if knows_them { copy.leave() } else { copy.close() });
+    if let Err(why) = left {
         failed(&why);
     }
 }
@@ -139,10 +171,23 @@ fn start(words: &[String]) -> Result<Infallible> {
     let how = fs::read_to_string(MOUNTS).unwrap_or_default();
     let told = fs::read_to_string("/proc/cmdline")?;
     let another = told.split_whitespace().filter_map(|word| word.strip_prefix("boot=")).any(|way| way != "local");
+    let by_systemd = fs::read_link("/init").is_ok_and(|to| to.ends_with("systemd")) && Path::new(DRACUT).exists();
     if how.contains("mount_top()") && how.contains("local_top()") && !another {
         fs::write(MOUNTS, how + HOOK)?;
+    } else if by_systemd {
+        let after = "[Unit]\nRequires=touchdown.service\nAfter=touchdown.service\n";
+        // The disk comes when it comes, and not within the minute and a half that systemd gives it.
+        let patient = "[Unit]\nJobTimeoutSec=infinity\nJobRunningTimeoutSec=infinity\n";
+        let mut units = vec![("touchdown.service".to_owned(), UNIT), ("device.d/touchdown.conf".to_owned(), patient)];
+        units.extend(NEEDS_THE_DISK.map(|unit| (format!("{unit}.d/touchdown.conf"), after)));
+        for (name, text) in units {
+            let path = Path::new("/etc/systemd/system").join(name);
+            fs::create_dir_all(path.parent().context("no folder")?)?;
+            fs::write(path, text)?;
+        }
     } else {
-        take_on()?;
+        // Nobody is there yet who would hear of new volumes, so it is to find them by itself.
+        take_on()?.close()?;
     }
     for (_, at) in OF_THE_KERNEL.iter().rev() {
         fit::unmount(at)?;
@@ -151,10 +196,10 @@ fn start(words: &[String]) -> Result<Infallible> {
 }
 
 /// Waits for the server's disk, and fits it.
-fn take_on() -> Result<()> {
+fn take_on() -> Result<fit::Opened> {
     // Those that are built into the kernel are not found, and those that are missing show soon enough.
     let modprobe = ["/sbin/modprobe", "/usr/sbin/modprobe"].into_iter().find(|path| Path::new(path).exists());
-    for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4"] {
+    for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4", "dm_mod"] {
         let _ = modprobe.map(|path| Command::new(path).args(["-q", module]).stderr(Stdio::null()).status());
     }
     // Some images bring `btrfs` only with the disk, and that tries out for half a second what this processor does best.
@@ -182,9 +227,10 @@ fn take_on() -> Result<()> {
     }
     let began = Instant::now();
     let order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
+    let copy = fit::Opened::open(DISK, &order)?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
-    if !fit::is_fitted(DISK, &order)? {
-        let fitted = fit::fit(DISK, order)?;
+    if !copy.is_fitted(&order)? {
+        let fitted = copy.fit(order)?;
         let seconds = began.elapsed().as_secs_f32();
         // Briefly, as everyone waits for this, and a serial port is slow.
         let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "memory": memory,
@@ -194,5 +240,5 @@ fn take_on() -> Result<()> {
         // Nobody reports on this start, and so nobody would do this at its end.
         let _ = hand_back(true);
     }
-    Ok(())
+    Ok(copy)
 }

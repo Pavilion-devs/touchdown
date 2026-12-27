@@ -23,7 +23,7 @@ use touchdown_fitter::facts::Facts;
 use touchdown_wire::tunnel::{self, End};
 use virtax::{Client, DiskId};
 
-use hangar::{Hangar, Wishes};
+use hangar::{Found, Hangar, Wishes};
 use landing::{Ended, Landing};
 use rehearsal::{Passed, Rehearsed};
 use site::{Opening, Plan, REPLICA, Site};
@@ -486,7 +486,7 @@ async fn approach(options: &Options) -> Result<()> {
     };
     options.say(&json!({"event": "ready", "receiver": site.receiver, "open": site.open, "seconds": began.elapsed().as_secs_f32()}));
 
-    let disk = found["disk"].as_str().context("the agent did not say which disk it is")?;
+    let disk = serde_json::from_value(found).context("the agent did not say which disk it is")?;
     let [old_end, new_end] = tunnel::pair().context("the keys of the tunnel")?;
     let mut rehearsals = Rehearsals::new(options, &client, disk, fitter, boot);
     if let Some(to) = &site.tunnel {
@@ -524,7 +524,7 @@ struct Rehearsals {
     name: String,
     image: String,
     way: Way,
-    disk: String,
+    disk: Found,
     wishes: Wishes,
     /// The old server's end of the tunnel to the new one.
     tunnel: Option<End>,
@@ -540,13 +540,13 @@ struct Rehearsals {
 }
 
 impl Rehearsals {
-    fn new(options: &Options, client: &Client, disk: &str, fitter: Vec<u8>, boot: Vec<u8>) -> Self {
+    fn new(options: &Options, client: &Client, disk: Found, fitter: Vec<u8>, boot: Vec<u8>) -> Self {
         Self {
             client: client.clone(),
             name: options.name.clone(),
             image: options.image.clone(),
             way: options.way(),
-            disk: disk.to_owned(),
+            disk,
             wishes: options.wishes.clone(),
             tunnel: None,
             parts: Arc::new((fitter, boot)),
@@ -683,6 +683,10 @@ async fn fly(
                     rehearsals.passed = None;
                     let why = event["why"].as_str().unwrap_or_default().to_owned();
                     event = rehearsed(rehearsals.number, Err(anyhow!(why)));
+                }
+                if event["event"] == "found" {
+                    // This is what the agent holds the disk against before a landing, and not what was found before the copy.
+                    rehearsals.disk = serde_json::from_value(event.clone()).context("what the agent found")?;
                 }
                 if event["event"] == "cut" || event["event"] == "landed" {
                     let next = next.take().context("a cut that nobody asked for")?;

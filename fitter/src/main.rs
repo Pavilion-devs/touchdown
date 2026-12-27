@@ -113,7 +113,9 @@ As the first program of a machine it waits for the server's disk, fits it, and l
     fn fitted(serial: &str) -> Result<Value> {
         let order = serde_json::from_slice(&input()?).context("the order")?;
         let began = Instant::now();
-        let fitted = fit::fit(serial, order)?;
+        let copy = fit::Opened::open(serial, &order)?;
+        let fitted = copy.fit(order)?;
+        copy.close()?;
         Ok(json!({"event": "fitted", "changes": fitted.changes, "seconds": began.elapsed().as_secs_f32()}))
     }
 

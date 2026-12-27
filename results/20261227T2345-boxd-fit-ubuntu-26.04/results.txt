@@ -1,0 +1,2 @@
+ubuntu-26.04: the old server: Ubuntu 26.04.1 LTS, 7.0.0-48-generic, UEFI false, enp0s7 192.0.2.10, state running, 39 units, 12 ports
+ubuntu-26.04: FAILED: bare: {"event":"failed","why":"the copy has no partitions"}

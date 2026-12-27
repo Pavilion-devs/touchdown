@@ -121,7 +121,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <h2>What it can’t do</h2>
         <ul>
           <li><strong>Keep programs running through the landing.</strong> They start again on the new server, and open connections end.</li>
-          <li><strong>Move every kind of server.</strong> It is tested with Debian 12, Ubuntu 22.04 and Ubuntu 24.04 on x86-64, with ext4 on one disk. LVM, RAID and encrypted disks are refused at the start, and it says why.</li>
+          <li><strong>Move every kind of server.</strong> It is tested with Debian 12, Ubuntu 22.04 and Ubuntu 24.04 on x86-64, with ext4 on one disk, on partitions or on LVM as the installer of Ubuntu Server sets it up. XFS, RAID, encrypted disks, and volumes of LVM that have a snapshot or lie on several disks are refused at the start, and it says why.</li>
           <li><strong>Close what the old server only forwards for others</strong>, such as virtual machines that run on it. That does not go through the fence.</li>
           <li><strong>Outlive the old server at the old address.</strong> That address belongs to the old server’s provider. When you turn that server off, the address is gone.</li>
           <li><strong>Lead people on by IPv6.</strong> The old address goes on working for IPv4 only.</li>

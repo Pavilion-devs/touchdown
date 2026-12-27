@@ -26,8 +26,11 @@ in_world(){ sudo ip netns exec world "$@"; }; street(){ sudo ip netns exec stree
 own_address(){ # system: gives the old server a fixed address on a network of its own, and visitors one on another. Sets what old_server needs
   case $1 in
     debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2;;
+    debian-13) URL=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2;;
     ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img;;
     ubuntu-24.04) URL=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img;;
+    ubuntu-26.04) URL=https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img;;
+    ubuntu-24.04-lvm) URL=file://$HOME/installed.img OLD_DISK=16G; [ -s "$HOME/installed.img" ] || "$(dirname "$0")/installed.sh" "$HOME/installed.img" || fail "the installer";;
   esac
   OLD_AT=198.51.100.10 OLD_PORT=22 FROM=198.51.100.10 FOLK=street VISITOR=192.0.2.7 PATIENCE=30
   in_world ip tuntap add lan0 mode tap; in_world ip addr add 198.51.100.1/24 dev lan0; in_world ip link set lan0 up
@@ -43,7 +46,7 @@ old_server(){ # url, how qemu calls its disk, and its network: starts an old ser
   printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user-data"
   mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::; [ -z "${NETWORK:-}" ] || mcopy -i "$W/seed.img" - ::network-config <<< "$NETWORK"
   start_old "$2" "$3"
-  old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
+  old 'cloud-init status --wait > /dev/null; swapoff -a; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
 start_old(){ # how qemu calls its disk, and its network
   sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m "${OLD_MEMORY:-1024}" -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
     -drive if=none,id=d,file="$W/old.raw",format=raw,cache=none,discard=unmap -device "$1,drive=d,bootindex=1" \

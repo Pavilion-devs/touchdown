@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use touchdown_wire::mapper::{self, Volume};
 use touchdown_wire::tunnel::{self, End};
 use touchdown_wire::{MOST_DATA, seal};
 
@@ -174,17 +175,23 @@ fn check(path: PathBuf) -> Result<()> {
     let server = Server::find(&path)?;
     let mut tracker = Tracker::start(&server)?;
     tracker.check(&server)?;
-    say(about(&server));
+    say(about(&server)?);
     Ok(())
 }
 
-fn about(server: &Server) -> Value {
+fn about(server: &Server) -> Result<Value> {
     let mounts: Vec<Value> = server
         .mounts
         .iter()
-        .map(|mount| json!({"at": mount.at, "kind": mount.kind, "starts": mount.starts, "freezes": mount.freezes}))
+        .map(|mount| {
+            let starts = mount.pieces.first().map(|piece| piece.on_disk);
+            json!({"at": mount.at, "kind": mount.kind, "starts": starts, "freezes": mount.freezes})
+        })
         .collect();
-    json!({"event": "found", "disk": server.name, "size": server.size, "mounts": mounts, "swaps": server.swaps})
+    let volumes = server.volumes.iter().map(|volume| Ok(Volume { paths: mapper::paths(volume)?, ..volume.clone() }));
+    let volumes: Vec<Volume> = volumes.collect::<Result<_>>().context("the names of the volumes of LVM")?;
+    Ok(json!({"event": "found", "disk": server.name, "size": server.size, "mounts": mounts, "volumes": volumes,
+        "swaps": server.swaps}))
 }
 
 fn copy(path: PathBuf, options: &Options) -> Result<()> {
@@ -194,7 +201,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let key = seal::key(&key).context("the first line of the input")?;
     not_fenced()?;
     let server = Server::find(&path)?;
-    say(about(&server));
+    say(about(&server)?);
     ensure!(
         server.swaps.is_empty(),
         "swap is in use on this disk ({}), and a freeze does not hold it back: turn it off with `swapoff -a`",
@@ -477,7 +484,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// Whether there can be a cut now.
     fn ready(&mut self) -> Result<bool> {
         self.nearly()?;
-        let ran = self.before();
+        let ran = self.before().and_then(|()| self.freezer.is_as_it_was());
         if let Err(why) = &ran {
             say(json!({"event": "unable", "why": format!("{why:#}")}));
         }
@@ -513,7 +520,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         self.nearly()?;
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
-        let wanted = self.orders.none().and_then(|()| self.before());
+        let wanted = self.orders.none().and_then(|()| self.before()).and_then(|()| self.freezer.is_as_it_was());
         let end = self.tunnel.as_ref();
         let far = end.map(way::far).transpose()?;
         let built = wanted.and_then(|()| Fence::build(&ssh, &self.receiver, far)).and_then(|fence| {

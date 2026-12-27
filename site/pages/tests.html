@@ -48,11 +48,11 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 </div>
 <script>
 const KINDS = [
-  ["Landings on real Virtax", /^(into-virtax|go-around|rehearse|pause|words|company|big|forks)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
+  ["Landings on real Virtax", /^(into-virtax|go-around|rehearse|pause|words|company|lvm|big|forks)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
   ["The old address after a landing", /^(old-address|way-on)/, "People who know nothing but the old address have to reach the new server, which has to see who they are."],
   ["Copying a server while it runs", /^live-server/, "Debian 12, Ubuntu 22.04 and Ubuntu 24.04 copy their own boot disk while a database writes to it. Since 27 December this includes the fence and the old address."],
   ["Disks that never stand still", /^busy-disk/, "Programs write to a disk as fast as they can, the link breaks, and the agent is killed. The copy has to be the same, bit for bit."],
-  ["Making a copy fit for Virtax", /^(fitter|debian-|ubuntu-)/, "A server that was made hard to move has to start on other hardware, and keep starting after its own updates."],
+  ["Making a copy fit for Virtax", /^(fitter|fit-|debian-|ubuntu-)/, "A server that was made hard to move has to start on other hardware, and keep starting after its own updates."],
   ["Kills in the middle of a landing", /^(virtax-)?kills/, "The runs that the chart above is made of, and those with a whole landing on real Virtax, where the new machine is killed too."],
   ["What goes wrong only now and then", /^(again|names|gate)/, "The same start again and again, to catch what happens once in forty times. These measure more than they check."],
 ];
@@ -78,9 +78,11 @@ function open(kind, tests, at) {
     test.checks.map((c) => `<li>${c.ok ? YES : NO}<span>${c.on ? safe(c.on) + ": " : ""}${c.ok ? "" : "<strong>Failed.</strong> "}${safe(c.what)}</span></li>`).join("") + (test.kills || []).map((k) => `<li><span></span><code>${safe(k)}</code></li>`).join("") + "</ul>";
 }
 fetch("/tests.json").then((r) => r.json()).then((all) => {
+  // Each kill was judged when it was written down, also in the runs that were stopped before their end.
+  const rounds = all.flatMap((t) => t.kills || []);
   all = all.filter((t) => t.checks.length).reverse();
   const checks = all.flatMap((t) => t.checks), bad = checks.filter((c) => !c.ok).length;
-  const kills = all.flatMap((t) => t.kills || []).map((k) => /^(\w+) (\d+) ms: .*?(\w+)$/.exec(k)).filter((m) => m && WHO[m[1]] && ENDS[m[3]]).map((m) => ({ who: m[1], ms: +m[2], end: m[3] }));
+  const kills = rounds.map((k) => /^(\w+) (\d+) ms: .*?(\w+)$/.exec(k)).filter((m) => m && WHO[m[1]] && ENDS[m[3]]).map((m) => ({ who: m[1], ms: +m[2], end: m[3] }));
   $("sum").innerHTML = [[all.length, "tests ran"], [checks.length - bad, "checks passed"], [bad, "checks failed"]].map(([n, what]) => `<p><b>${number(n)}</b><span>${what}</span></p>`).join("");
   if (kills.length) { $("kills").hidden = false; $("ends").innerHTML = Object.keys(ENDS).map((e) => `<span><svg width="14" height="14">${dot(e)}</svg>${ENDS[e][0]}: ${number(kills.filter((k) => k.end === e).length)}</span>`).join(""); plot(kills); }
   const wrong = Object.entries(Object.groupBy(checks.filter((c) => c.mended), (c) => c.mended));

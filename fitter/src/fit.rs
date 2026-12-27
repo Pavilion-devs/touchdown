@@ -28,6 +28,7 @@ use touchdown_fitter::settings::{self, Place, Start};
 
 use crate::wait;
 use touchdown_wire as wire;
+use touchdown_wire::mapper::{self, Volume};
 use touchdown_wire::tunnel;
 
 /// Where the copy's root goes.
@@ -58,6 +59,8 @@ pub struct Order {
     pub facts: Facts,
     /// The kernel's name of the disk there, such as `sda`.
     pub disk: String,
+    /// The volumes of LVM on that disk.
+    pub volumes: Vec<Volume>,
     /// Changes nothing but what is needed to start it and to hear from it.
     pub bare: bool,
     /// Has the copy say over its serial port what it sees.
@@ -68,14 +71,23 @@ pub struct Order {
     pub fixes: Vec<String>,
     /// The copy's end of a tunnel to the old server, if that is to pass people on.
     pub tunnel: Option<tunnel::End>,
-    /// The copy's partitions by number, with all the names they have. Filled in here.
-    pub partitions: BTreeMap<u32, BTreeSet<String>>,
-    /// Where those are while the copy is fitted.
-    pub devices: BTreeMap<u32, PathBuf>,
+    /// What there is in the copy to mount. Filled in here.
+    pub parts: Vec<Part>,
     /// What was found when this server's disk was prepared for. With it nothing is made, and nothing else is accepted.
     pub known: Option<Known>,
     /// Tells this order from all others. Filled in here.
     pub id: String,
+}
+
+/// A partition of the copy, or a volume of LVM in it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Part {
+    /// Which partition it is, if it is one.
+    pub number: Option<u32>,
+    /// Where it is while the copy is fitted.
+    pub device: PathBuf,
+    /// All the names by which the server can ask for it.
+    pub names: BTreeSet<String>,
 }
 
 /// The marks of files, and the hash of what was in each.
@@ -112,9 +124,147 @@ impl Clock {
     }
 }
 
-/// Fits the disk that has this serial number.
-pub fn fit(serial: &str, order: Order) -> Result<Fitted> {
-    fit_and(serial, order, |_| Ok(()))
+/// The disk with a copy, and all that can be mounted of it.
+///
+/// The volumes of LVM in it are made here, by what the kernel of the old server said of them. The system that runs here
+/// need not know LVM for that, and does not have to wait until LVM has found them.
+pub struct Opened {
+    parts: Vec<Part>,
+    volumes: Vec<Volume>,
+}
+
+impl Opened {
+    /// Opens the disk that has this serial number.
+    pub fn open(serial: &str, order: &Order) -> Result<Self> {
+        let partitions = partitions(&disk(serial)?)?;
+        let part = |(number, device): (&u32, &PathBuf)| Part {
+            number: Some(*number),
+            device: device.clone(),
+            names: BTreeSet::new(),
+        };
+        let mut opened = Self { parts: partitions.iter().map(part).collect(), volumes: vec![] };
+        for volume in &order.volumes {
+            let device = mapper::make(volume, |number| partitions.get(&number).cloned())
+                .with_context(|| format!("making the volume {} of LVM", volume.name))?;
+            opened.volumes.push(volume.clone());
+            let names = volume.paths.iter().map(|path| name_of(path)).collect();
+            opened.parts.push(Part { number: None, device, names });
+        }
+        Ok(opened)
+    }
+
+    /// Whether the copy was fitted by this order before, so that it is a server of its own by now, and is not to be changed
+    /// again.
+    pub fn is_fitted(&self, order: &Order) -> Result<bool> {
+        fs::create_dir_all(ROOT)?;
+        for part in &self.parts {
+            if mount(Some(&part.device), ROOT, Some("ext4"), libc::MS_RDONLY).is_err() {
+                continue;
+            }
+            let by = fs::read_to_string(format!("{ROOT}{FITTED}")).unwrap_or_default();
+            unmount(ROOT)?;
+            if !order.id.is_empty() && by == order.id {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn fit(&self, order: Order) -> Result<Fitted> {
+        self.fit_and(order, |_| Ok(()))
+    }
+
+    fn fit_and(&self, mut order: Order, then: impl FnOnce(&Fitted) -> Result<()>) -> Result<Fitted> {
+        let mut clock = Clock::start();
+        fs::create_dir_all(ROOT)?;
+        fs::create_dir_all(IMAGES)?;
+        let mut mounted = Mounted::default();
+        let is_root = |part: &Part| {
+            mount(Some(&part.device), ROOT, Some("ext4"), 0).is_ok() && {
+                let has = |path: &str| Path::new(ROOT).join(path).exists();
+                let found = has("etc/fstab") && (has("etc/os-release") || has("usr/lib/os-release"));
+                found || {
+                    let _ = unmount(ROOT);
+                    false
+                }
+            }
+        };
+        ensure!(
+            self.parts.iter().any(is_root),
+            "found no Linux system with ext4 in the copy, which has {} partitions and {} volumes",
+            self.parts.len() - self.volumes.len(),
+            self.volumes.len()
+        );
+        mounted.0.push(ROOT.into());
+        for part in ["/dev", "/proc", "/sys"] {
+            let at = format!("{ROOT}{part}");
+            mount(Some(Path::new(part)), &at, None, libc::MS_BIND)?;
+            mounted.0.push(at);
+        }
+        order.parts.clone_from(&self.parts);
+        for part in &mut order.parts {
+            part.names.extend(names(&part.device)?);
+        }
+        clock.step("mount");
+
+        // The rest happens with the copy as the whole world, so that its links lead where they lead there. The folder of the
+        // images is outside of it, and so goes along open.
+        let images = File::open(IMAGES)?;
+        let number = images.as_raw_fd();
+        let mut inside = Command::new("/proc/self/exe");
+        inside.args(["inside", &number.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        // SAFETY: between fork and exec it only makes one system call, about a file that is open.
+        let keep_open = move || match unsafe { libc::fcntl(number, libc::F_SETFD, 0) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        };
+        // SAFETY: as above.
+        unsafe { inside.pre_exec(keep_open) };
+        let fitted = (|| {
+            let mut inside = in_the_copy(&mut inside).spawn().context("starting in the copy")?;
+            let told = inside.stdin.take().context("no way in")?.write_all(&serde_json::to_vec(&order)?);
+            let said = inside.wait_with_output()?;
+            let last: String = String::from_utf8_lossy(&said.stdout).chars().take(300).collect();
+            let ended = || format!("the fitting ended early, and said: {last}");
+            let fitted: Result<Fitted, String> = serde_json::from_slice(&said.stdout).with_context(ended)?;
+            told?;
+            let fitted = fitted.map_err(anyhow::Error::msg)?;
+            then(&fitted)?;
+            anyhow::Ok(fitted)
+        })();
+        clock.0 = Instant::now();
+        // Nothing of it may be only in this machine's memory when the disk is taken away. So this is done however it went,
+        // and also for what was mounted inside.
+        mounted.end()?;
+        clock.step("unmount");
+        let mut fitted = fitted?;
+        clock.1.splice(1..1, fitted.took);
+        fitted.took = clock.1;
+        Ok(fitted)
+    }
+
+    /// Lets go of the disk, so that it can be taken away.
+    pub fn close(mut self) -> Result<()> {
+        while let Some(volume) = self.volumes.last() {
+            mapper::remove(volume).with_context(|| format!("letting go of the volume {}", volume.name))?;
+            self.volumes.pop();
+        }
+        Ok(())
+    }
+
+    /// Leaves the volumes to the server that starts from this disk. They are what LVM would make of it.
+    pub fn leave(mut self) -> Result<()> {
+        self.volumes.clear();
+        Ok(())
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        for volume in self.volumes.iter().rev() {
+            let _ = mapper::remove(volume);
+        }
+    }
 }
 
 /// Fits the disk that has this serial number, and writes what a machine needs to do the same by itself to the disk
@@ -123,10 +273,14 @@ pub fn prepare(serial: &str, starts: &str, order: Order) -> Result<Vec<String>> 
     let mut later = serde_json::to_value(&order)?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
     later["id"] = hash(format!("{} {later}", now.as_nanos()).as_bytes()).into();
-    let fitted = fit_and(serial, order, |fitted| {
+    let copy = Opened::open(serial, &order)?;
+    let fitted = copy.fit_and(order, |fitted| {
         later["known"] = serde_json::to_value(&fitted.known)?;
         write_starts(starts, &fitted.known, serde_json::to_vec(&later)?).context("the disk to start from")
-    })?;
+    });
+    let closed = copy.close();
+    let fitted = fitted?;
+    closed?;
     Ok(fitted.changes)
 }
 
@@ -167,85 +321,6 @@ fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
     unmount(STARTS)?;
     mounted.0.clear();
     Ok(())
-}
-
-/// Whether the copy on this disk was fitted by this order before, so that it is a server of its own by now, and is not to
-/// be changed again.
-pub fn is_fitted(serial: &str, order: &Order) -> Result<bool> {
-    fs::create_dir_all(ROOT)?;
-    for device in partitions(&disk(serial)?)?.values() {
-        if mount(Some(device), ROOT, Some("ext4"), libc::MS_RDONLY).is_err() {
-            continue;
-        }
-        let by = fs::read_to_string(format!("{ROOT}{FITTED}")).unwrap_or_default();
-        unmount(ROOT)?;
-        if !order.id.is_empty() && by == order.id {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<()>) -> Result<Fitted> {
-    let mut clock = Clock::start();
-    let disk = disk(serial)?;
-    let partitions = partitions(&disk)?;
-    fs::create_dir_all(ROOT)?;
-    fs::create_dir_all(IMAGES)?;
-    let mut mounted = Mounted::default();
-    let is_root = |device: &PathBuf| {
-        mount(Some(device), ROOT, Some("ext4"), 0).is_ok() && {
-            let has = |path: &str| Path::new(ROOT).join(path).exists();
-            let found = has("etc/fstab") && (has("etc/os-release") || has("usr/lib/os-release"));
-            found || {
-                let _ = unmount(ROOT);
-                false
-            }
-        }
-    };
-    ensure!(
-        partitions.values().any(is_root),
-        "found no Linux system on an ext4 partition of the copy, which has {} partitions",
-        partitions.len()
-    );
-    mounted.0.push(ROOT.into());
-    for part in ["/dev", "/proc", "/sys"] {
-        let at = format!("{ROOT}{part}");
-        mount(Some(Path::new(part)), &at, None, libc::MS_BIND)?;
-        mounted.0.push(at);
-    }
-    for (number, device) in &partitions {
-        order.partitions.insert(*number, names(device)?);
-    }
-    order.devices = partitions;
-    clock.step("mount");
-
-    // The rest happens with the copy as the whole world, so that its links lead where they lead there. The folder of the
-    // images is outside of it, and so goes along open.
-    let images = File::open(IMAGES)?;
-    let number = images.as_raw_fd();
-    let mut inside = Command::new("/proc/self/exe");
-    inside.args(["inside", &number.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped());
-    // SAFETY: between fork and exec it only makes one system call, about a file that is open.
-    let keep_open = move || match unsafe { libc::fcntl(number, libc::F_SETFD, 0) } {
-        0 => Ok(()),
-        _ => Err(std::io::Error::last_os_error()),
-    };
-    // SAFETY: as above.
-    unsafe { inside.pre_exec(keep_open) };
-    let mut inside = in_the_copy(&mut inside).spawn().context("starting in the copy")?;
-    inside.stdin.take().context("no way in")?.write_all(&serde_json::to_vec(&order)?)?;
-    let said = inside.wait_with_output()?;
-    let fitted: Result<Fitted, String> = serde_json::from_slice(&said.stdout).context("the fitting ended early")?;
-    let fitted = fitted.map_err(anyhow::Error::msg).and_then(|fitted| then(&fitted).map(|()| fitted));
-    clock.0 = Instant::now();
-    // Nothing of it may be only in this machine's memory when the disk is taken away.
-    mounted.end()?;
-    clock.step("unmount");
-    let mut fitted = fitted?;
-    clock.1.splice(1..1, fitted.took);
-    fitted.took = clock.1;
-    Ok(fitted)
 }
 
 /// What was mounted, in this order.
@@ -459,9 +534,8 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
             Place::Gone => bail!("/boot is on {what}, which is not on the copied disk"),
         };
         // Not by its name, which a disk of the machine that this runs on may have too.
-        let number = order.partitions.iter().find(|(_, names)| names.contains(&name)).map(|(number, _)| number);
-        let device = number.and_then(|number| order.devices.get(number)).context("/boot has no partition")?;
-        mount(Some(device), "/boot", words.get(2).copied(), 0)?;
+        let part = order.parts.iter().find(|part| part.names.contains(&name)).context("/boot has no partition")?;
+        mount(Some(&part.device), "/boot", words.get(2).copied(), 0)?;
     }
     if !order.bare {
         let (text, said) = settings::fstab(&read("/etc/fstab"), place);
@@ -484,7 +558,8 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         }
     }
     clock.step("old host");
-    let (images, marks) = if order.bare { Default::default() } else { drivers(order, images, &mut changes, &mut clock)? };
+    let (images, marks) =
+        if order.bare { Default::default() } else { drivers(order, images, &mut changes, &mut clock)? };
     let start = boot(place, &order.facts.kernel, &mut changes)?;
     clock.step("boot menu");
     let known = Known { start, images, marks };
@@ -517,14 +592,15 @@ fn name_of(what: &str) -> String {
 
 fn placed(order: &Order, what: &str) -> Place {
     let name = name_of(what);
-    if order.partitions.values().any(|names| names.contains(&name)) {
+    if order.parts.iter().any(|part| part.names.contains(&name)) {
         return Place::Here;
     }
     let was = order.facts.fstab.iter().find(|wanted| wanted.what == what).map(|wanted| wanted.device.clone());
     let was = was.or_else(|| what.strip_prefix("/dev/").map(str::to_owned)).unwrap_or_default();
     let number = was.strip_prefix(&order.disk).filter(|_| !order.disk.is_empty());
     let number = number.and_then(|rest| rest.trim_start_matches('p').parse().ok());
-    let names = number.and_then(|number: u32| order.partitions.get(&number));
+    let part = number.and_then(|number: u32| order.parts.iter().find(|part| part.number == Some(number)));
+    let names = part.map(|part| &part.names);
     match names.and_then(|names| names.iter().find(|name| name.starts_with("UUID=")).or(names.first())) {
         Some(name) => Place::Renamed(name.clone()),
         None => Place::Gone,
@@ -764,6 +840,7 @@ fn drivers(
     let wanted: BTreeSet<&str> =
         newest.into_iter().chain(next.as_deref()).chain([order.facts.kernel.as_str()]).collect();
     let (mut seen, mut marks) = (BTreeMap::new(), BTreeMap::new());
+    let volumes = !order.volumes.is_empty();
     for kernel in wanted {
         let image = format!("/boot/initrd.img-{kernel}");
         let there = Path::new(&image).exists();
@@ -784,7 +861,7 @@ fn drivers(
         let another = match &order.known {
             _ if !there => {
                 if order.known.is_none() {
-                    lacks_drivers(kernel, None)?;
+                    lacks_drivers(kernel, None, volumes)?;
                 }
                 continue;
             }
@@ -793,7 +870,7 @@ fn drivers(
                     "the start-up image of {kernel} is another one than in the rehearsal, which has to be done again"
                 )
             })?,
-            None => lacks_drivers(kernel, Some(&image))?,
+            None => lacks_drivers(kernel, Some(&image), volumes)?,
         };
         seen.insert(was, another);
         clock.step("old start-up image");
@@ -809,7 +886,7 @@ fn drivers(
         } else {
             run(&["update-initramfs", "-u", "-k", kernel])?;
             ensure!(
-                !lacks_drivers(kernel, Some(&image))?,
+                !lacks_drivers(kernel, Some(&image), volumes)?,
                 "the start-up image of {kernel} still lacks the drivers of Virtax's disks after it was made again"
             );
             fs::copy(&image, &ready).context("keeping the new start-up image")?;
@@ -829,7 +906,7 @@ fn mark(path: &str) -> Result<String> {
 }
 
 /// Whether a start-up image has no drivers for Virtax's disks. Fails when the kernel has none for its network card.
-fn lacks_drivers(kernel: &str, image: Option<&str>) -> Result<bool> {
+fn lacks_drivers(kernel: &str, image: Option<&str>, volumes: bool) -> Result<bool> {
     let config = read(&format!("/boot/config-{kernel}"));
     let built_in = |option: &str| config.lines().any(|line| line == format!("CONFIG_{option}=y"));
     let modules = format!("/lib/modules/{kernel}");
@@ -841,6 +918,7 @@ fn lacks_drivers(kernel: &str, image: Option<&str>) -> Result<bool> {
     );
     let needed: Vec<&str> = [("VIRTIO_PCI", "virtio_pci"), ("VIRTIO_BLK", "virtio_blk")]
         .into_iter()
+        .chain(volumes.then_some(("BLK_DEV_DM", "dm-mod")))
         .filter(|(option, _)| !built_in(option))
         .map(|(_, module)| module)
         .collect();

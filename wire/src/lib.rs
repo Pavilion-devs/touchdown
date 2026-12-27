@@ -4,6 +4,7 @@
 //! answers a `Hello`, a `Sync` and a `Cut`, in order. Everything else goes one way, so the link's delay is not paid for
 //! each chunk.
 
+pub mod mapper;
 #[cfg(target_os = "linux")]
 pub mod netlink;
 pub mod seal;

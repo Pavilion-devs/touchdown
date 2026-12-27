@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Fits the disk of a stubborn server, and starts it on other hardware, as Virtax has it: UEFI, virtio, another card. It starts the
 # way it does there: the server's kernel is up and waits before there is a disk, fits that when it comes, and goes on with it.
-#   fit.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04      needs KVM, qemu, ovmf, mtools, dosfstools, and root by sudo
+#   fit.sh BIN_DIR OUT_DIR debian-12|debian-13|ubuntu-22.04|ubuntu-24.04|ubuntu-26.04      needs KVM, qemu, ovmf, mtools, dosfstools, and root by sudo
 # The server starts by BIOS from a SATA disk, has a fixed address and a mount whose disk is gone, a start-up image with no
 # drivers but its own, a program that uses the old address only, and one that somebody started by hand.
 set -uo pipefail
 BIN=$(realpath "$1"); H=$(cd "$(dirname "$0")" && pwd); D=$3; mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/fit.XXXX); R=$O/results.txt; : > "$R"
 case $D in
   debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2; P=2212;;
+  debian-13) URL=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2; P=2232;;
   ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img; P=2222;;
   ubuntu-24.04) URL=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img; P=2242;;
+  ubuntu-26.04) URL=https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img; P=2252;;
 esac
 say(){ echo "$D: $*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; for f in "$O"/serial-*.txt; do echo "--- $f"; tail -c 1500 "$f" | tr -d '\r'; done; exit 1; }
@@ -70,7 +72,7 @@ for _ in $(seq 600); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial
 say "      the server's kernel waits for its disk $((W1 / 100))/10 s after the machine was asked for"; plug; t=$(date +%s%N); heard fitted 150; T=$((($(date +%s%N) - t) / 1000000))
 grep -q '"compared"' "$O/found-fitted.json" || fail "the fitted copy says nothing"
 [ "$(jq -r '[.before[]|select(.event=="fitted")|.changes]|.[0]' "$O/found-fitted.json")" = "$(jq '.changes|length' "$O/prepared-2.json")" ] && ok "with the disk plugged in it was fitted in $(jq -r '[.before[]|select(.event=="fitted")|.seconds*100|round/100]|.[0]' "$O/found-fitted.json") s, with the same changes" || fail "fitting on arrival: $(jq -c .before "$O/found-fitted.json")"
-WARM=$(jq -c '[.before[]|select(.event=="warmed")][0]' "$O/found-fitted.json"); [ "$(jq '.mib * 10 > .of * 7 or .seconds > 39' <<< "$WARM")" = true ] && ok "it used $(jq -r '"\(.mib) of its \(.of) MiB of free memory once in \(.seconds*10|round/10) s"' <<< "$WARM") before that" || fail "it did not warm its memory: $WARM"
+WARM=$(jq -c '[.before[]|select(.event=="fitted")|.memory][0]' "$O/found-fitted.json"); [ "$(jq '.mib * 10 > .of * 7 or .seconds > 39' <<< "$WARM")" = true ] && ok "it used $(jq -r '"\(.mib) of its \(.of) MiB of free memory once in \(.seconds*10|round/10) s"' <<< "$WARM") before that" || fail "it did not warm its memory: $WARM"
 say "      it spoke $((T / 1000)) s after it got its disk: $(jq -r '.facts|"UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state)"' "$O/found-fitted.json"), and found:"
 jq -r '.found[]|(if .bad then "bad   " else "note  " end)+.what' "$O/found-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
 bad=$(jq -r '[.found[]|select(.bad)|.what]|sort|join("|")' "$O/found-fitted.json")

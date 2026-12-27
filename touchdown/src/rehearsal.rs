@@ -7,7 +7,7 @@ use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::{Facts, Step};
 use virtax::DiskId;
 
-use crate::hangar::{Hangar, PATIENCE, Prepared, Stuck, Waiting, Wishes, judged};
+use crate::hangar::{Found, Hangar, PATIENCE, Prepared, Stuck, Waiting, Wishes, judged};
 
 pub struct Rehearsed {
     pub found: Vec<Finding>,
@@ -38,7 +38,7 @@ pub async fn rehearse(
     name: &str,
     disk: DiskId,
     old: Facts,
-    from: &str,
+    from: &Found,
     wishes: &Wishes,
 ) -> Result<Rehearsed> {
     let began = Instant::now();

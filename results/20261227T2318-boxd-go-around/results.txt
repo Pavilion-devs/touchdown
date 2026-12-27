@@ -1,0 +1,27 @@
+      shop: first round: 1557 MiB in 72.6 s
+ok    it does not land without a rehearsal
+ok    no copy is made when the command that is to run before it fails
+      rehearsed: up 4.6 s after the copy got its disk
+ok    nor when the old server has changed since:  `systemctl enable extra.service` there
+ok    nor when that command fails in the landing. From here on it would still fail, and is not run any more
+ok    the new server lacks something in the last moment, and the old one goes on: the new server lacks something that it had in the rehearsal: `[ ! -e /root/broken ]` fails
+ok    told to go around while the old server is held: people are served again after 0.7 s
+== the receiver cannot be reached any more in the middle of a landing
+ok    it goes around 17.5 s later, and the old server serves
+ok    the copy is not lost: the old server reaches the receiver again 18.2 s after the line broke
+== touchdown is killed while the old server is held
+ok    the old server goes on by itself, and people are served again after 0.1 s
+ok    settle finds out that nothing was committed, and removes 17 things from Virtax
+== the line breaks just when the old server is told that it is over
+      store: first round: 1572 MiB in 59.3 s
+      nobody was served for 9.7 s: copy 0.03, fence 5.67, fit 0.55, last blocks 0.13, open 0.02, plug 0.01, reach 0.04, start 3.23 s
+ok    nobody heard the old server's answer (the agent does not answer), it was asked again, and the new one serves
+ok    all 27019 orders that the old server confirmed are on the new one, which confirmed 210 more. No number was given twice, and the clients went 9.8 s without an order
+ok    settle after that changes nothing
+ok    all 27019 orders that the old server confirmed are on the new one, which confirmed 384 more. No number was given twice, and the clients went 9.8 s without an order
+== the new server is lost for good, and the old one takes over again
+ok    it does not do so unasked, and with --take-back it serves as before
+== told to stop in the middle of a rehearsal
+      third: first round: 1581 MiB in 54.1 s
+ok    all is gone from Virtax 1.0 s later
+PASSED

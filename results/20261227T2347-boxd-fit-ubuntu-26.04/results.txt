@@ -1,0 +1,13 @@
+ubuntu-26.04: the old server: Ubuntu 26.04.1 LTS, 7.0.0-48-generic, UEFI false, enp0s7 192.0.2.10, state running, 39 units, 12 ports
+ubuntu-26.04: ok    without the fitter it does not start: the start stops in emergency mode: /data wants the disk UUID=0dead000-0000-4000-8000-000000000000, which is not here
+ubuntu-26.04:       prepared in 0.4 s, and again in 0.5 s:
+ubuntu-26.04:         /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+ubuntu-26.04:         the network card is called enp0s7, as before
+ubuntu-26.04:         enp0s7 asks for its address, as Virtax gives one
+ubuntu-26.04:         the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+ubuntu-26.04:         what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+ubuntu-26.04:         cloud-init is off, as it would set the server up again as a new one
+ubuntu-26.04:         ran `echo fixed > /srv/shop/fixed`
+ubuntu-26.04:       the server's kernel waits for its disk 492/10 s after the machine was asked for
+ubuntu-26.04: ok    with the disk plugged in it was fitted in 1.19 s, with the same changes
+ubuntu-26.04: FAILED: it did not warm its memory: null

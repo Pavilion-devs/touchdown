@@ -13,12 +13,14 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_stream::{Stream, StreamExt};
 use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::Facts;
 use touchdown_fitter::said::Listener;
+use touchdown_wire::mapper::Volume;
 use touchdown_wire::tunnel::End;
 use virtax::{
     Block, Bytes, Client, Conflict, DiskId, Egress, Ended, Exec, Exhausted, MachineId, Net, NetworkId, Size, Typed,
@@ -47,6 +49,14 @@ const STUCK: [&str; 5] = [
     "Touchdown: there is no disk here",
     "You are in rescue mode",
 ];
+
+/// The old server's disk, as the agent found it.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Found {
+    /// What the old server calls it.
+    pub disk: String,
+    pub volumes: Vec<Volume>,
+}
 
 /// What to do with the copies, beyond what is done with every one.
 #[derive(Clone, Debug, Default)]
@@ -175,10 +185,11 @@ impl Hangar {
     }
 
     /// Makes a disk that a machine can start from and wait for the server's disk, by the example of the copy on `disk`,
-    /// which stays as it is. `from` is what the old server calls that disk.
-    pub async fn prepare(&self, disk: &DiskId, old: Facts, from: &str, wishes: &Wishes) -> Result<Prepared> {
+    /// which stays as it is. `from` is that disk as it is on the old server.
+    pub async fn prepare(&self, disk: &DiskId, old: Facts, from: &Found, wishes: &Wishes) -> Result<Prepared> {
         let order = json!({
-            "facts": old, "disk": from, "report": true, "checks": wishes.checks, "fixes": wishes.fixes,
+            "facts": old, "disk": from.disk, "volumes": from.volumes,
+            "report": true, "checks": wishes.checks, "fixes": wishes.fixes,
             "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?,
         });
         let start = self.copy(&self.boot, &format!("{}-start", self.name)).await?;

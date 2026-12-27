@@ -1,0 +1,2 @@
+This machine at boxd makes no devices for the partitions of a disk that is a file, so there was nothing to fit. Since then this test runs in an
+Ubuntu machine there, as at GitHub.

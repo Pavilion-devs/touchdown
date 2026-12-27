@@ -108,6 +108,11 @@ impl Filesystems {
             .context("the watchdog is gone, and nothing is frozen without it")?;
         Ok(heard[0] == DONE)
     }
+
+    /// Fails when there is more to hold than there was at the start. Nobody has to be held to find that out.
+    pub fn is_as_it_was(&self) -> Result<()> {
+        self.server.is_as_it_was()
+    }
 }
 
 impl copier::Freezer for Filesystems {
@@ -123,10 +128,11 @@ impl copier::Freezer for Filesystems {
     }
 
     fn freeze(&mut self, longest: Duration) -> Result<()> {
-        self.server.is_as_it_was()?;
         self.tell(ARM, longest)?;
         // In this order: once it is up, the watchdog has to know when to open it.
         let held = self.fence.as_mut().map_or(Ok(()), |fence| fence.raise(true)).and_then(|()| self.hold());
+        // Only now, as from here on nothing can come to it unseen. It takes a few thousandths of a second.
+        let held = held.and_then(|()| self.server.is_as_it_was());
         if held.is_err() {
             self.thaw()?;
         }

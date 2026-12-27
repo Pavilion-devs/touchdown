@@ -1,0 +1,6 @@
+1 power 2317 ms, after 'holding', and 21.4 s later touchdown had ended: old
+2 touchdown 958 ms, after 'holding', and 0.0 s later touchdown had ended: old
+3 touchdown 3109 ms, after 'holding', and 0.0 s later touchdown had ended: old
+4 touchdown 1875 ms, after 'holding', and 0.0 s later touchdown had ended: old
+5 touchdown 620 ms, after 'holding', and 0.0 s later touchdown had ended: old
+6 receiver 2234 ms, after 'holding', and 2.4 s later touchdown had ended: new

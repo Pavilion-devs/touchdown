@@ -10,6 +10,7 @@ insmod part_gpt
 insmod part_msdos
 insmod ext2
 insmod fat
+insmod lvm
 echo "Touchdown: looking for the server's disk"
 search --no-floppy --set=root --file /boot/touchdown.cfg
 if [ -s ($root)/boot/touchdown.cfg ]; then

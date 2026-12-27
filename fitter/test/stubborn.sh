@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs on a server, and makes it hard to move.   stubborn.sh debian-12|ubuntu-22.04|ubuntu-24.04 ADDRESS HARDWARE_ADDRESS
+# Runs on a server, and makes it hard to move.   stubborn.sh SYSTEM ADDRESS HARDWARE_ADDRESS
 # ADDRESS is the one it has, on a network whose gateway is 192.0.2.2 and whose name server is 192.0.2.3.
 set -e; D=$1; OLD=$2; MAC=$3; export DEBIAN_FRONTEND=noninteractive
 cloud-init status --wait > /dev/null || true
 card=$(ip -o route get 192.0.2.2 | sed 's/.* dev \([^ ]*\).*/\1/'); echo "card $card"
 # A fixed address, the way each of them likes it.
 rm -f /etc/netplan/*
-if [ $D = debian-12 ]; then
+if [[ $D == debian-* ]]; then
   apt-get update -qq; apt-get install -y -qq ifupdown isc-dhcp-client > /dev/null; apt-get purge -y -qq netplan.io > /dev/null
   systemctl disable -q systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
   printf 'source /etc/network/interfaces.d/*\nauto lo\niface lo inet loopback\n\nallow-hotplug %s\niface %s inet static\n  address %s/24\n  gateway 192.0.2.2\n  dns-nameservers 192.0.2.3\n' $card $card $OLD > /etc/network/interfaces

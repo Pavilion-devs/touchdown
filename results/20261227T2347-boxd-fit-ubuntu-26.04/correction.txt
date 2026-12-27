@@ -1,0 +1,2 @@
+The check of the memory was out of date: the machine tells of it in the same message as of the fitting now, and it said there that it had used
+1008 of its 1167 MiB once. The test was put right, and ran again.
