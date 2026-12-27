@@ -38,7 +38,9 @@ pub const OF_THE_OLD_HOST: [&str; 19] = [
 
 /// Whether a unit comes and goes with who is logged in, or is ours.
 fn passes_by(unit: &str) -> bool {
-    ["user@", "user-runtime-dir@", "getty@", "serial-getty@", "touchdown-"].iter().any(|name| unit.starts_with(name))
+    ["user@", "user-runtime-dir@", "getty@", "serial-getty@", "ifup@", "touchdown-"]
+        .iter()
+        .any(|name| unit.starts_with(name))
         || OF_THE_OLD_HOST.contains(&unit)
 }
 
@@ -121,6 +123,12 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
             .iter()
             .take_while(|other| *other != port)
             .any(|other| (other.udp, other.port) == (port.udp, port.port));
+        if there && !port.udp && outside(&port.address) && !again {
+            let mut now = new.ports.iter().filter(|there| !there.udp && there.port == port.port);
+            if now.all(|there| !outside(&there.address)) {
+                say(true, format!("port {} answers only the copy itself, and on the old server others too", port.port));
+            }
+        }
         if there || again || stuck || told.contains(&port.unit.as_str()) || passes_by(&port.unit) {
             continue;
         }
@@ -300,6 +308,9 @@ mod tests {
         let mut new = old.clone();
         new.card = Some(Card { addresses: vec!["10.64.0.7".into()], ..Card::default() });
         assert_eq!(unreached(&old, &new, &[22, 80, 8080]), []);
+        new.ports[0].address = "127.0.0.1".into();
+        assert_eq!(bad(&old, &new), ["port 80 answers only the copy itself, and on the old server others too"]);
+        new.ports[0].address = "0.0.0.0".into();
         let found = unreached(&old, &new, &[22]);
         assert_eq!(found.iter().map(|finding| finding.bad).collect::<Vec<_>>(), [false, true], "{found:?}");
         assert!(found[1].what.contains("192.0.2.10"), "{found:?}");

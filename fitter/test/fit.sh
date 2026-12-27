@@ -38,17 +38,18 @@ sum=$(sha256sum < "$W/old.raw")
 try(){ # name, true to change nothing but what makes it start: fits a copy, starts it and reads what it says
   cp --sparse=always --reflink=auto "$W/old.raw" "$W/copy.raw"; L=$(sudo losetup -fP --show "$W/copy.raw")
   jq -c --argjson bare "$2" '{facts: ., disk: "sda", bare: $bare, report: true, checks: ["test -s /srv/shop/index.html"], fixes: []}' "$O/old.json" > "$W/order.json"
-  sudo "$BIN/touchdown-fitter" fit "$L" < "$W/order.json" > "$O/fitted-$1.json" || fail "$1: $(cat "$O/fitted-$1.json")"
+  # One at a time, as on Virtax, where each move has a machine for this.
+  sudo flock /var/lock/fit "$BIN/touchdown-fitter" fit "$L" < "$W/order.json" > "$O/fitted-$1.json" || fail "$1: $(cat "$O/fitted-$1.json")"
   sudo losetup -d "$L"; cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 48M "$W/boot.raw"; cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"; : > "$O/serial-$1.txt"; t=$(date +%s%N)
   vm -machine q35 -serial "file:$O/serial-$1.txt" -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device virtio-blk-pci,drive=r,serial=root \
+    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device virtio-blk-pci,drive=r,serial=root,bootindex=1 \
     -netdev "user,id=n,net=10.64.0.0/16,restrict=on,hostfwd=tcp:127.0.0.1:$P-:22,hostfwd=tcp:127.0.0.1:$((P + 1))-:8080" -device virtio-net-pci,netdev=n,mac=52:54:00:99:99:99,addr=9
   for _ in $(seq "$3"); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-$1.txt" > "$O/found-$1.json" 2>/dev/null; grep -q '"compared"' "$O/found-$1.json" && break; sleep 1; done
   T=$((($(date +%s%N) - t) / 1000000)); }
 
-try bare true 45
-grep -q '"compared"' "$O/found-bare.json" && fail "without the fitter it starts, so this server is not stubborn: $(cat "$O/found-bare.json")"
-ok "without the fitter it does not start: $(tr -d '\r' < "$O/serial-bare.txt" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE 'ALERT|does not exist|panic|Unable to mount' | tail -1 | cut -c1-150)"; off
+try bare true 150
+why=$(jq -r '.found[0].what // empty' "$O/found-bare.json"); [ -n "$why" ] || why=$(tr -d '\r' < "$O/serial-bare.txt" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE 'Dropping to a shell' | tail -1)
+[[ $why == *"emergency mode: /data wants the disk"* || $why == *"does not exist"* ]] && ok "without the fitter it does not start: $why" || fail "without the fitter it does something else: $why $(cat "$O/found-bare.json")"; off
 
 try fitted false 150
 say "      fitted in $(jq -r '.seconds*10|round/10' "$O/fitted-fitted.json") s:"; jq -r '.changes[]' "$O/fitted-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"

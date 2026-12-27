@@ -327,17 +327,33 @@ impl Rehearsals {
             (self.client.clone(), self.name.clone(), self.image.clone(), self.parts.clone());
         let (way, disk, wishes, number) = (self.way.clone(), self.disk.clone(), self.wishes.clone(), self.number);
         let (hangar, stop) = (self.hangar.clone(), self.stop.subscribe());
+        let mut stopped = stop.clone();
         self.now = Some(tokio::spawn(async move {
             let mut hangar = hangar.lock().await;
             // What runs there now, and not when the move began.
-            let (old, open) = tokio::join!(look(&way, &parts.0), async {
+            let looked = async {
+                tokio::select! {
+                    old = look(&way, &parts.0) => old,
+                    _ = stopped.wait_for(|stop| *stop) => bail!("told to stop"),
+                }
+            };
+            let (old, open) = tokio::join!(looked, async {
                 match hangar.take() {
                     Some(hangar) => Ok(hangar),
-                    None => Hangar::open(&client, &name, number, &image, parts.0.clone(), parts.1.clone()).await,
+                    None => {
+                        Hangar::open(&client, &name, number, &image, parts.0.clone(), parts.1.clone(), stop).await
+                    }
                 }
             });
-            let open = hangar.insert(open.context("the fitter's machine")?);
-            open.rehearse(number, copy, &old.context("looking at the old server")?, &disk, &wishes, stop).await
+            // The hangar is kept first, for the next rehearsal, also if this one cannot be done.
+            let ready = open.context("the fitter's machine").map(|open| hangar.insert(open));
+            match (ready, old.context("looking at the old server")) {
+                (Ok(open), Ok(old)) => open.rehearse(number, copy, &old, &disk, &wishes).await,
+                (Err(why), _) | (_, Err(why)) => {
+                    let _ = client.disk(&copy).remove().await;
+                    Err(why)
+                }
+            }
         }));
     }
 

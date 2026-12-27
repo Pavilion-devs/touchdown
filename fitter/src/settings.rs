@@ -89,7 +89,18 @@ pub fn netplan(text: &str, card: &str, hardware: &str) -> Result<Option<String>>
         if is_it(&id, set) {
             found = true;
             // The rest goes with the old address, or names the old card.
-            for old in ["match", "set-name", "macaddress", "addresses", "gateway4", "gateway6", "routes", "dhcp6"] {
+            for old in [
+                "match",
+                "set-name",
+                "macaddress",
+                "addresses",
+                "gateway4",
+                "gateway6",
+                "routes",
+                "routing-policy",
+                "dhcp6",
+                "dhcp4-overrides",
+            ] {
                 set.remove(&key(old));
             }
             if let Some(Yaml::Hash(names)) = set.get_mut(&key("nameservers")) {
@@ -180,7 +191,12 @@ pub fn interfaces(text: &str, card: &str) -> Option<String> {
             }
             [word, ..] => match inside {
                 In::Other => true,
-                In::Kept => !FIXED.contains(&word),
+                In::Kept => {
+                    // As providers have it that give an address without a network around it.
+                    let way = line.contains("route") || line.contains("ip addr") || line.contains("ip -");
+                    let command = ["up", "pre-up", "post-up", "down", "pre-down", "post-down"].contains(&word);
+                    !FIXED.contains(&word) && !(command && way)
+                }
                 In::Dropped => false,
             },
             [] => true,
@@ -308,7 +324,7 @@ mod tests {
     fn ifup_asks_for_an_address() {
         let text = "source /etc/network/interfaces.d/*\nauto lo\niface lo inet loopback\n\n# the way out\nauto ens3\n\
                     iface ens3 inet static\n\taddress 192.0.2.10/24\n\tgateway 192.0.2.1\n\tdns-search corp.example\n\
-                    \tpost-up /usr/local/bin/tell\niface ens3 inet6 static\n    address 2001:db8::1/64\nauto ens3:1\n\
+                    \tpost-up /usr/local/bin/tell\n\tup ip route add default via 172.31.1.1 dev ens3\niface ens3 inet6 static\n    address 2001:db8::1/64\nauto ens3:1\n\
                     iface ens3:1 inet static\n    address 192.0.2.11/24\nauto ens4\niface ens4 inet static\n  address 10.0.0.5/24\n";
         let new = interfaces(text, "ens3").unwrap();
         let live: Vec<&str> =

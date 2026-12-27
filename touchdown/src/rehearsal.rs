@@ -23,8 +23,13 @@ const FITTER: &str = "/touchdown-fitter";
 /// How long a copy may take to start and to say what it sees.
 const PATIENCE: Duration = Duration::from_secs(300);
 /// What a copy writes when it will not start any more, so that nobody waits for it.
-const STUCK: [&str; 5] =
-    ["Kernel panic", "(initramfs)", "ALERT!  ", "Touchdown: there is no disk here", "You are in rescue mode"];
+const STUCK: [&str; 5] = [
+    "Kernel panic - not syncing",
+    "(initramfs)",
+    "Dropping to a shell!",
+    "Touchdown: there is no disk here",
+    "You are in rescue mode",
+];
 
 /// What the copies are fitted with and started from. It is made once for all rehearsals of a move.
 pub struct Hangar {
@@ -34,6 +39,8 @@ pub struct Hangar {
     /// The disk that every copy starts from.
     boot: DiskId,
     network: NetworkId,
+    /// Turns true when all has to end.
+    stop: watch::Receiver<bool>,
 }
 
 /// What to do with the copies, beyond what is done with every one.
@@ -62,6 +69,7 @@ impl Hangar {
         image: &str,
         fitter: Vec<u8>,
         boot: Vec<u8>,
+        stop: watch::Receiver<bool>,
     ) -> Result<Self> {
         let network =
             client.networks().create().name(format!("{name}-rehearsals-{number}")).label(PART_OF, name).await?;
@@ -88,14 +96,24 @@ impl Hangar {
         let size = Bytes::new(fitter.len() as u64);
         let files = client.machine(&helper).fs();
         files.write(FITTER, tokio_stream::once(fitter), Some(0o755), Some(size)).await.context("sending the fitter")?;
-        let hangar = Self { client: client.clone(), name: name.into(), helper, boot: start.id, network: network.id };
+        let hangar =
+            Self { client: client.clone(), name: name.into(), helper, boot: start.id, network: network.id, stop };
         hangar.run(&["write", "start"], boot).await.context("writing the boot disk")?;
         client.machine(&hangar.helper).unplug("start").await.context("taking the boot disk away")?;
         Ok(hangar)
     }
 
-    /// Runs the fitter in the helper machine, and answers what it says.
+    /// Runs the fitter in the helper machine, and answers what it says. Told to stop it does not wait for the end, as the
+    /// machine goes then.
     async fn run(&self, words: &[&str], input: Vec<u8>) -> Result<Value> {
+        let mut stop = self.stop.clone();
+        tokio::select! {
+            said = self.run_on(words, input) => said,
+            _ = stop.wait_for(|stop| *stop) => bail!("told to stop"),
+        }
+    }
+
+    async fn run_on(&self, words: &[&str], input: Vec<u8>) -> Result<Value> {
         let command = Exec::new([&[FITTER], words].concat().iter().copied()).timeout(Duration::from_secs(600));
         let typed: Vec<Typed> =
             input.chunks(64 << 10).map(|part| Typed::Chunk(part.into())).chain([Typed::End]).collect();
@@ -134,8 +152,7 @@ impl Hangar {
         Ok(serde_json::from_value(changes)?)
     }
 
-    /// Fits the copy on `disk`, starts it, and answers what it lacks. Leaves nothing behind, whatever happens. Ends
-    /// early when `stop` turns true.
+    /// Fits the copy on `disk`, starts it, and answers what it lacks. Leaves nothing behind, whatever happens.
     pub async fn rehearse(
         &self,
         number: usize,
@@ -143,23 +160,36 @@ impl Hangar {
         old: &Facts,
         from: &str,
         wishes: &Wishes,
-        mut stop: watch::Receiver<bool>,
     ) -> Result<Rehearsed> {
+        let mut disks = vec![disk.clone()];
+        let name = format!("{}-rehearsal-{number}", self.name);
+        let ended = self.fly(&name, &mut disks, old, from, wishes).await;
+        // Those that a machine had went with it, so that there may be none.
+        for disk in disks {
+            let _ = self.client.disk(&disk).remove().await;
+        }
+        ended
+    }
+
+    async fn fly(
+        &self,
+        name: &str,
+        disks: &mut Vec<DiskId>,
+        old: &Facts,
+        from: &str,
+        wishes: &Wishes,
+    ) -> Result<Rehearsed> {
+        let mut stop = self.stop.clone();
+        let disk = disks[0].clone();
         let began = Instant::now();
-        let changes = match self.fit(&disk, old, from, wishes).await {
-            Ok(changes) => changes,
-            Err(why) => {
-                let _ = self.client.disk(&disk).remove().await;
-                return Err(why);
-            }
-        };
+        let changes = self.fit(&disk, old, from, wishes).await?;
         let fitting = began.elapsed();
         ensure!(!*stop.borrow(), "told to stop");
 
         let began = Instant::now();
-        let name = format!("{}-rehearsal-{number}", self.name);
         let boot = self.client.disk(&self.boot).copy().name(format!("{name}-start")).label(PART_OF, &self.name);
         let boot = boot.wait().await.context("copying the boot disk")?;
+        disks.push(boot.id.clone());
         // Room for what the kernel keeps for itself, and does not count.
         let memory = wishes.memory.unwrap_or_else(|| (old.memory >> 20).next_multiple_of(256).max(512));
         let cpus = wishes.cpus.unwrap_or_else(|| old.cpus.max(1));
@@ -167,7 +197,7 @@ impl Hangar {
             .client
             .machines()
             .create_efi(&boot.id, Size::new(cpus, Bytes::mib(memory)))
-            .name(&name)
+            .name(name)
             .label(PART_OF, &self.name)
             .block(Block::new("root", &disk))
             .net(Net::new("main", &self.network).egress(Egress::Nothing))
@@ -184,12 +214,12 @@ impl Hangar {
         };
         let flight = began.elapsed();
         let found = match heard {
-            Ok(Heard::Facts(new)) => {
+            Ok(Heard::Facts(new)) => self.reached(old, &new).await.map(|unreached| {
                 let mut found = compare::compare(old, &new);
-                found.extend(self.reached(old, &new).await?);
+                found.extend(unreached);
                 found.sort_by_key(|finding| !finding.bad);
-                Ok(found)
-            }
+                found
+            }),
             Ok(Heard::Stuck(last)) => {
                 let what =
                     if last.is_empty() { "it wrote nothing on its serial port".into() } else { last.join(" | ") };
@@ -233,7 +263,7 @@ impl Hangar {
                 return Ok(Heard::Facts(Box::new(serde_json::from_slice(&said)?)));
             }
             if told_stuck.is_none()
-                && listener.others(20).iter().any(|line| STUCK.iter().any(|sign| line.contains(sign.trim())))
+                && listener.others(20).iter().any(|line| STUCK.iter().any(|sign| line.contains(sign)))
             {
                 // For the rest of what it says about it.
                 told_stuck = Some(tokio::time::Instant::now() + Duration::from_secs(2));

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,8 @@ pub fn settled(most: Duration) {
 }
 
 fn check(command: &str) -> Check {
-    let ran = Command::new("/bin/sh").args(["-c", command]).output();
+    // `timeout` is there wherever a shell is, and a check that never ends would keep all from being said.
+    let ran = Command::new("timeout").args(["60", "/bin/sh", "-c", command]).stdin(Stdio::null()).output();
     let (passed, said) = match ran {
         Ok(ran) => (ran.status.success(), String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned()),
         Err(why) => (false, why.to_string()),
@@ -107,9 +108,12 @@ fn card() -> Option<Card> {
     })
 }
 
+const FIREWALLS: [&str; 4] = ["firewalld.service", "netfilter-persistent.service", "nftables.service", "ufw.service"];
+
 fn units() -> Vec<Unit> {
-    const ASKED: &str = "--property=Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy,NRestarts,Result";
-    let all = output(&["systemctl", "show", ASKED, "*.service", "*.mount", "*.swap", "*.socket"]);
+    const ASKED: &str =
+        "--property=Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy,NRestarts,Result,FragmentPath";
+    let all = output(&["systemctl", "show", ASKED, "*.service", "*.mount", "*.swap", "*.socket", "*.timer"]);
     let at_boot = output(&["systemctl", "list-dependencies", "--plain", "--no-pager", "default.target"]);
     let at_boot: BTreeSet<&str> = at_boot.lines().map(str::trim).collect();
     let mut units = Vec::new();
@@ -124,6 +128,14 @@ fn units() -> Vec<Unit> {
             // It runs for now, but not for long.
             ("active", "running") if restarts && !matches!(is("Result"), "" | "success") => State::Failed,
             ("active", "running") if service => State::Runs,
+            // It did its one thing, and stays done. Of those that come with the system only the firewalls count, as others
+            // are about the hardware and differ.
+            ("active", "exited")
+                if service && (is("FragmentPath").starts_with("/etc/") || FIREWALLS.contains(&name)) =>
+            {
+                State::Runs
+            }
+            ("active", _) if name.ends_with(".timer") => State::Runs,
             _ => State::Other,
         };
         if state == State::Other {
@@ -132,7 +144,7 @@ fn units() -> Vec<Unit> {
         units.push(Unit {
             name: name.to_owned(),
             state,
-            once: is("Type") == "oneshot",
+            once: is("Type") == "oneshot" && is("SubState") != "exited",
             started: match is("UnitFileState") {
                 _ if at_boot.contains(name) => Started::Boot,
                 "disabled" | "transient" if is("TriggeredBy").is_empty() && is("Type") != "dbus" => Started::Hand,

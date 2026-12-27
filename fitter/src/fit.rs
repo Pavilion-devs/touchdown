@@ -23,7 +23,8 @@ use touchdown_fitter::settings::{self, Place};
 const ROOT: &str = "/touchdown/copy";
 /// Our own things in the copy.
 const OURS: &str = "/etc/touchdown";
-const PROGRAM: &str = "/usr/local/lib/touchdown/fitter";
+/// Not where programs belong, but other folders may be on a disk that is missing when it has to tell just that.
+const PROGRAM: &str = "/etc/touchdown/fitter";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -94,8 +95,17 @@ struct Mounted(Vec<String>);
 
 impl Mounted {
     fn end(mut self) -> Result<()> {
-        // What was started in the copy may take a moment to end.
         for _ in 0..50 {
+            // Something that was started in the copy, by a fix of the user's perhaps, and has not ended.
+            for process in fs::read_dir("/proc")?.flatten() {
+                let id = process.file_name().to_str().and_then(|id| id.parse().ok());
+                if let (Some(id), Ok(root)) = (id, fs::read_link(process.path().join("root")))
+                    && root == Path::new(ROOT)
+                {
+                    // SAFETY: a signal to a process that lives in the copy, and in nothing else.
+                    unsafe { libc::kill(id, libc::SIGKILL) };
+                }
+            }
             // The copy may have mounted its `/boot` inside.
             let all = fs::read_to_string("/proc/self/mounts")?;
             let inside = all.lines().filter_map(|line| line.split(' ').nth(1)).filter(|at| at.starts_with(ROOT));
@@ -198,6 +208,11 @@ fn unmount(at: &str) -> Result<()> {
 
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// Whether the copy has a program.
+fn has(program: &str) -> bool {
+    PATH.split(':').any(|folder| Path::new(folder).join(program).exists())
+}
+
 /// Runs a command of the copy, and answers what it wrote.
 fn run(words: &[&str]) -> Result<String> {
     let ran = Command::new(words[0])
@@ -251,11 +266,16 @@ fn files(folder: &str, ending: &str) -> Vec<String> {
 pub fn inside(order: &Order) -> Result<Vec<String>> {
     let mut changes = Vec::new();
     let place = |what: &str| placed(order, what);
-    if read("/etc/fstab")
-        .lines()
-        .any(|line| !line.trim_start().starts_with('#') && line.split_whitespace().nth(1) == Some("/boot"))
-    {
-        run(&["mount", "/boot"])?;
+    let table = read("/etc/fstab");
+    let words = table.lines().filter(|line| !line.trim_start().starts_with('#')).map(str::split_whitespace);
+    let on_its_own = words.map(Iterator::collect).find(|words: &Vec<&str>| words.get(1) == Some(&"/boot"));
+    if let Some(words) = on_its_own {
+        let what = words[0].replace('"', "");
+        let what = match place(&what) {
+            Place::Renamed(name) => name,
+            _ => what,
+        };
+        run(&["mount", &what, "/boot"])?;
     }
     if !order.bare {
         let (text, said) = settings::fstab(&read("/etc/fstab"), place);
@@ -303,7 +323,7 @@ fn network(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
     let name = &card.name;
     // Virtax gives one card, and firewalls and programs know the old one by its name.
     let link = format!("[Match]\nType=ether\nDriver=virtio_net\n\n[Link]\nName={name}\n");
-    write("/etc/systemd/network/00-touchdown.link", link, 0o644)?;
+    write("/etc/systemd/network/00-00-touchdown.link", link, 0o644)?;
     changes.push(format!("the network card is called {name}, as before"));
 
     if asks(card)? {
@@ -332,11 +352,12 @@ fn asks(card: &Card) -> Result<bool> {
             .any(|folder| fs::symlink_metadata(format!("/etc/systemd/system/{folder}/{unit}")).is_ok())
     };
     // `ifup` needs another program to ask for an address, and not every server has one.
-    let client = ["dhclient", "udhcpc", "dhcpcd"]
-        .iter()
-        .any(|program| PATH.split(':').any(|folder| Path::new(folder).join(program).exists()));
+    let client = ["dhclient", "udhcpc", "dhcpcd"].into_iter().any(has);
     let mut by_networkd = false;
-    for path in [vec!["/etc/network/interfaces".into()], files("/etc/network/interfaces.d", "")].concat() {
+    // The file may be left over from another time, when nothing reads it any more.
+    let ifup = on("networking.service") && has("ifup");
+    let interfaces = [vec!["/etc/network/interfaces".into()], files("/etc/network/interfaces.d", "")].concat();
+    for path in interfaces.into_iter().filter(|_| ifup) {
         let old = read(&path);
         if let Some(new) = settings::interfaces(&old, name).filter(|_| !known || client) {
             let new = if client { new } else { manual(&new) };
@@ -360,7 +381,7 @@ fn asks(card: &Card) -> Result<bool> {
     }
     // The first file that fits a card is the one that counts.
     write(
-        "/etc/systemd/network/00-touchdown.network",
+        "/etc/systemd/network/00-00-touchdown.network",
         format!("[Match]\nName={name}\n\n[Network]\nDHCP=ipv4\n"),
         0o644,
     )?;
@@ -403,7 +424,11 @@ fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
             continue;
         }
         let ports: Vec<u16> = own.into_iter().collect();
-        let nft = PATH.split(':').any(|folder| Path::new(folder).join("nft").exists());
+        let nft = has("nft");
+        if !nft && !has("iptables") {
+            // The rehearsal says so too, as nobody gets there then.
+            continue;
+        }
         let rules = settings::redirect(&card.name, address, &ports, nft)?;
         let (path, with) = (format!("{OURS}/redirect-{at}"), if nft { "nft -f" } else { "sh -e" });
         write(&path, rules, 0o644)?;
@@ -487,14 +512,22 @@ fn drivers(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
     let newest = kernels.iter().max_by_key(age).and_then(|path| path.strip_prefix("/boot/vmlinuz-"));
     let wanted: BTreeSet<&str> = newest.into_iter().chain([facts.kernel.as_str()]).collect();
     for kernel in wanted {
+        let config = read(&format!("/boot/config-{kernel}"));
+        let built_in = |option: &str| config.lines().any(|line| line == format!("CONFIG_{option}=y"));
+        let modules = format!("/lib/modules/{kernel}");
+        // Nothing here can bring the driver, as the copy has no way out.
+        ensure!(
+            built_in("VIRTIO_NET") || !Path::new(&modules).exists() || holds(Path::new(&modules), "virtio_net.ko"),
+            "the kernel {kernel} has no driver for Virtax's network card. On Ubuntu it is in linux-modules-extra-{kernel}: \
+             install that on the old server"
+        );
         let image = format!("/boot/initrd.img-{kernel}");
         if !Path::new(&image).exists() {
             continue;
         }
-        let config = read(&format!("/boot/config-{kernel}"));
         let missing: Vec<&str> = [("VIRTIO_PCI", "virtio_pci"), ("VIRTIO_BLK", "virtio_blk")]
             .into_iter()
-            .filter(|(option, _)| !config.lines().any(|line| line == format!("CONFIG_{option}=y")))
+            .filter(|(option, _)| !built_in(option))
             .map(|(_, module)| module)
             .collect();
         if missing.is_empty() {
@@ -519,6 +552,14 @@ fn drivers(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
             .push(format!("the start-up image of {kernel} was made again, as it lacked the drivers of Virtax's disks"));
     }
     Ok(())
+}
+
+/// Whether a folder has a file of this name somewhere, packed or not.
+fn holds(folder: &Path, name: &str) -> bool {
+    fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+        let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        entry.file_name().to_string_lossy().starts_with(name) || folder && holds(&entry.path(), name)
+    })
 }
 
 /// Our boot disk looks for this file, and goes on with it to the server's own boot menu.
