@@ -313,11 +313,23 @@ fn rehearsed_in_words(event: &Value) -> String {
             Some(format!("{} {:.1} s", step["name"].as_str()?, step["seconds"].as_f64()?))
         });
         let slow = if slow.is_empty() { slow } else { format!(". What it waited for longest: {slow}") };
-        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}")
+        let hint = if waits_for_postgresql(event) { format!("\n  {CHECKPOINT}") } else { String::new() };
+        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}{hint}")
     } else {
         "rehearsal failed: put this right, on the old server or with `fix`, and rehearse again".into()
     });
     lines.join("\n")
+}
+
+/// Such a database starts as after a loss of power, and goes through all that it had not written out yet.
+const CHECKPOINT: &str = "PostgreSQL starts faster when it writes out what it has right before each cut: \
+                          before su postgres -c 'psql -qc checkpoint'";
+
+fn waits_for_postgresql(event: &Value) -> bool {
+    let slow = |step: &Value| {
+        step["name"].as_str().is_some_and(|name| name.starts_with("postgresql@")) && step["seconds"].as_f64() > Some(2.0)
+    };
+    event["waits_for"].as_array().is_some_and(|steps| steps.iter().any(slow))
 }
 
 /// Whether the server can be copied while it runs, and fitted afterwards.
@@ -796,5 +808,16 @@ mod tests {
     fn a_landing_that_did_not_hold_is_said_to_be_void() {
         assert!(in_words(&json!({"event": "thawed", "held": false})).unwrap().contains("not its last state"));
         assert!(in_words(&json!({"event": "round"})).is_none());
+    }
+
+    #[test]
+    fn a_slow_database_is_told_of() {
+        let passed = |seconds: f32| {
+            let steps = json!([{"name": "postgresql@15-main.service", "seconds": seconds}]);
+            rehearsed_in_words(&json!({"passed": true, "up_seconds": 9.0, "waits_for": steps}))
+        };
+        assert!(passed(14.2).contains("postgresql@15-main.service 14.2 s\n  PostgreSQL starts faster"));
+        assert!(passed(14.2).ends_with("before su postgres -c 'psql -qc checkpoint'"));
+        assert!(!passed(0.6).contains("checkpoint"));
     }
 }
