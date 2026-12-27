@@ -119,22 +119,44 @@ impl Copy {
     }
 }
 
+/// How long someone may take to show that they hold the key.
+const PATIENCE: Duration = Duration::from_secs(5);
+
 /// A link from one who holds the key of the move.
 pub struct Link {
     stream: TcpStream,
-    from: Open<BufReader<TcpStream>>,
+    from: Open<BufReader<Hurried>>,
     to: Seal<TcpStream>,
+}
+
+/// Reads until a time, if there is one, however little comes at once: a stranger may send a byte now and then to keep
+/// others waiting.
+struct Hurried {
+    stream: TcpStream,
+    until: Option<Instant>,
+}
+
+impl Read for Hurried {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(bytes)
+    }
 }
 
 impl Link {
     /// Finds out whether who is there holds the key, which is an error if not.
     pub fn answer(stream: TcpStream, key: &Key) -> io::Result<Self> {
-        let patience = Some(Duration::from_secs(5));
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(patience)?;
-        stream.set_write_timeout(patience)?;
-        let (from, to) =
-            seal::answer(BufReader::with_capacity(256 << 10, stream.try_clone()?), stream.try_clone()?, key)?;
+        stream.set_write_timeout(Some(PATIENCE))?;
+        let from = Hurried { stream: stream.try_clone()?, until: Some(Instant::now() + PATIENCE) };
+        let (mut from, to) = seal::answer(BufReader::with_capacity(256 << 10, from), stream.try_clone()?, key)?;
+        from.get_mut().get_mut().until = None;
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
         Ok(Self { stream, from, to })

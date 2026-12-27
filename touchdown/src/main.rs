@@ -32,7 +32,7 @@ SERVER is what ssh takes: USER@HOST, or a name from your ssh configuration. The 
 a password. The cluster is the one that VIRTAX_API and VIRTAX_API_KEY name.
 
 options:
-  --ssh COMMAND     the ssh command, with options (ssh)
+  --ssh COMMAND     the ssh command, with its options (ssh)
   --path PATH       a path on the disk to move (/)
   --range RANGE     the cluster's range that the receiver's public port comes from (any)
   --from BLOCK      who may reach the receiver, such as 192.0.2.7/32 (everyone); may be given more than once
@@ -90,7 +90,8 @@ impl Options {
             command: command.clone(),
             of: of.clone(),
             name: String::new(),
-            ssh: vec!["ssh".into()],
+            // A connection that stands still is given up after half a minute.
+            ssh: ["ssh", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"].map(String::from).into(),
             path: "/".into(),
             range: None,
             from: vec![],
@@ -203,11 +204,17 @@ async fn approach(options: &Options) -> Result<()> {
         key: new_key().await?,
     };
     let began = Instant::now();
-    let site = tokio::select! {
-        site = Site::open(&client, &plan, receiver) => site?,
-        _ = tokio::signal::ctrl_c() => {
-            site::clear(&client, &options.name).await?;
-            bail!("told to stop");
+    let site = {
+        let mut open = std::pin::pin!(Site::open(&client, &plan, receiver));
+        tokio::select! {
+            site = &mut open => site?,
+            _ = tokio::signal::ctrl_c() => {
+                // What is being made cannot be removed, so it is made first.
+                eprintln!("stopping, once Virtax has made what it was asked for");
+                open.await?;
+                site::clear(&client, &options.name).await?;
+                bail!("told to stop");
+            }
         }
     };
     options.say(&json!({"event": "ready", "receiver": site.receiver, "seconds": began.elapsed().as_secs_f32()}));
@@ -237,6 +244,8 @@ async fn fly(options: &Options, site: &Site, agent: &[u8], key: &str) -> Result<
     let mut orders = BufReader::new(tokio::io::stdin()).lines();
     // The disk that the next whole copy becomes.
     let mut next: Option<String> = None;
+    // Whether the server's writes are held, and the disk of that copy is made.
+    let mut landed = false;
     let mut stopping = false;
     loop {
         tokio::select! {
@@ -250,7 +259,8 @@ async fn fly(options: &Options, site: &Site, agent: &[u8], key: &str) -> Result<
                     let began = Instant::now();
                     // The agent sends nothing until it is told to go on, so the receiver's disk stands still.
                     let disk = site.copy(&name).await.context("copying the receiver's disk")?;
-                    if event["event"] == "cut" {
+                    landed = event["event"] == "landed";
+                    if !landed && !stopping {
                         agent.order("go").await?;
                     }
                     event["name"] = json!(name);
@@ -262,11 +272,15 @@ async fn fly(options: &Options, site: &Site, agent: &[u8], key: &str) -> Result<
             order = orders.next_line(), if !stopping => {
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
-                    [kind @ ("cut" | "land"), name] if next.is_none() => {
+                    [kind @ ("cut" | "land"), name] if next.is_none() && !landed => {
                         next = Some(name.to_owned());
                         agent.order(kind).await?;
                     }
-                    ["thaw"] => agent.order("thaw").await?,
+                    // Not before the copy is made, as the agent writes to the receiver's disk again after this.
+                    ["thaw"] if landed => {
+                        landed = false;
+                        agent.order("thaw").await?;
+                    }
                     ["stop"] => {
                         stopping = true;
                         agent.order("stop").await?;
@@ -296,7 +310,7 @@ mod tests {
         let options = read("approach root@old --name shop --from 192.0.2.7/32 --from 192.0.2.8/32 --json").unwrap();
         assert_eq!((options.of.as_str(), options.name.as_str(), options.json), ("root@old", "shop", true));
         assert_eq!(options.from, ["192.0.2.7/32", "192.0.2.8/32"]);
-        assert_eq!(options.ssh, ["ssh"]);
+        assert_eq!(options.ssh[0], "ssh");
     }
 
     #[test]

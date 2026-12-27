@@ -88,11 +88,20 @@ mod tests {
         assert!(call([2; 32]).is_err(), "a wrong key was let in");
         let mut rude = TcpStream::connect(at).unwrap();
         rude.write_all(&[0xff; 4096]).unwrap();
-        let _silent = TcpStream::connect(at).unwrap();
+        let mut slow = TcpStream::connect(at).unwrap();
         assert!(next.recv_timeout(Duration::from_millis(500)).is_err(), "a stranger was let in");
-        from.get_ref().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        from.get_mut().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let quiet = from.read(&mut [0]).unwrap_err().kind();
         assert!(matches!(quiet, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut), "the link ended: {quiet}");
+
+        // However it drips, it has to leave after five seconds.
+        for _ in 0..12 {
+            let _ = slow.write_all(&[0]);
+            thread::sleep(Duration::from_millis(500));
+        }
+        slow.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let gone = slow.read(&mut [0]);
+        assert!(!matches!(&gone, Err(why) if why.kind() == io::ErrorKind::WouldBlock), "a slow stranger still waits");
 
         let _second = call([1; 32]).unwrap();
         next.recv().unwrap();

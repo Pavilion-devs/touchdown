@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use virtax::{
-    Arrival, Block, Bytes, Client, DiskId, Egress, MachineId, Net, PortProtocol, RangeUse, RemoveDisks, Size, Target,
-    WhenItEnds,
+    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, PortProtocol, PublicPort,
+    RangeUse, Size, Target, WhenItEnds,
 };
 
 /// On what a move needs until it is over.
@@ -52,7 +52,7 @@ impl Site {
     /// Makes it all, or leaves nothing behind.
     pub async fn open(client: &Client, plan: &Plan, receiver: Vec<u8>) -> Result<Self> {
         ensure!(
-            client.machines().list().label(PART_OF, &plan.name).await?.is_empty(),
+            Things::of(client, &plan.name).await?.count() == 0,
             "a move called {0} is on this cluster already: `touchdown abort {0}` removes it",
             plan.name
         );
@@ -82,7 +82,9 @@ impl Site {
             .name(format!("{name}-{REPLICA}"))
             .label(PART_OF, name)
             .wait();
-        let (boot, replica) = tokio::try_join!(boot, replica)?;
+        // Both to their end, as what is still being made cannot be found and removed.
+        let (boot, replica) = tokio::join!(boot, replica);
+        let (boot, replica) = (boot?, replica?);
 
         let wait_for_it = format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} < {KEY}");
         let machine = client
@@ -148,28 +150,50 @@ impl Site {
     }
 }
 
+/// All that carries a move's name.
+struct Things {
+    ports: Vec<PublicPort>,
+    machines: Vec<Machine>,
+    disks: Vec<Disk>,
+    networks: Vec<Network>,
+}
+
+impl Things {
+    async fn of(client: &Client, name: &str) -> Result<Self> {
+        Ok(Self {
+            ports: client.ports().list().label(PART_OF, name).await?,
+            machines: client.machines().list().label(PART_OF, name).await?,
+            disks: client.disks().list().label(PART_OF, name).await?,
+            networks: client.networks().list().label(PART_OF, name).await?,
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.ports.len() + self.machines.len() + self.disks.len() + self.networks.len()
+    }
+}
+
 /// Removes what a move has on Virtax, and answers how many things that were. The copies it made stay.
 pub async fn clear(client: &Client, name: &str) -> Result<usize> {
-    let mut gone = 0;
-    for port in client.ports().list().label(PART_OF, name).await? {
-        client.port(&port.id).release().await?;
-        gone += 1;
+    let things = Things::of(client, name).await?;
+    // One that cannot be removed does not keep the rest from it.
+    let mut why = Vec::new();
+    for port in &things.ports {
+        why.extend(client.port(&port.id).release().await.err().map(|why| format!("a port: {why}")));
     }
-    for machine in client.machines().list().label(PART_OF, name).await? {
+    for machine in &things.machines {
         let machine = client.machine(&machine.id);
         // It may have stopped by itself, and then this is refused.
-        let stopped = machine.stop().force().wait().await;
-        let removed = machine.remove().disks(RemoveDisks::All).await;
-        removed.with_context(|| format!("removing a machine that was to stop: {stopped:?}"))?;
-        gone += 1;
+        let _ = machine.stop().force().wait().await;
+        // Without its disks, as someone may have given it one that is not ours to remove.
+        why.extend(machine.remove().await.err().map(|why| format!("a machine: {why}")));
     }
-    for disk in client.disks().list().label(PART_OF, name).await? {
-        client.disk(&disk.id).remove().await?;
-        gone += 1;
+    for disk in &things.disks {
+        why.extend(client.disk(&disk.id).remove().await.err().map(|why| format!("a disk: {why}")));
     }
-    for network in client.networks().list().label(PART_OF, name).await? {
-        client.network(&network.id).remove().await?;
-        gone += 1;
+    for network in &things.networks {
+        why.extend(client.network(&network.id).remove().await.err().map(|why| format!("a network: {why}")));
     }
-    Ok(gone)
+    ensure!(why.is_empty(), "not all could be removed from Virtax: {}", why.join("; "));
+    Ok(things.count())
 }

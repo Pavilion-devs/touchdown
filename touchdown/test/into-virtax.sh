@@ -8,7 +8,7 @@ BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/
 URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -8 "$O/events.txt" "$O/touchdown.err" "$O/orders.err" 2>/dev/null | cut -c1-300; vx machine list; vx disk list; vx port list; exit 1; }
-trap 'exec 3>&-; sleep 1; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"' EXIT
+trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"' EXIT
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
 old(){ ssh $KEY -p 2222 root@203.0.113.2 "$@"; }
 new(){ sudo ip netns exec world ssh $KEY -p "$PORT" root@203.0.113.1 "$@"; }
@@ -31,6 +31,9 @@ sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1024
   -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic user,model=virtio-net-pci,hostfwd=tcp:203.0.113.2:2222-:22 || fail "qemu"
 for _ in $(seq 90); do old true 2>/dev/null && break; sleep 1; done
 old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"
+# Its network settings name the card it has now. Changing that is for the fitter, which is still to come: until then the old
+# server takes an address on whichever card it finds at its next start.
+old 'touch /etc/cloud/cloud-init.disabled; rm -f /etc/netplan/*; printf "network:\n  version: 2\n  ethernets:\n    any:\n      match: {name: \"e*\"}\n      dhcp4: true\n" > /etc/netplan/any.yaml; chmod 600 /etc/netplan/any.yaml; netplan generate' || fail "network settings"
 say "== the old server: Debian 12, Linux $(old uname -r), $(old '[ -d /sys/firmware/efi ] && echo UEFI || echo BIOS'), $(ping -c 5 -i .2 -q 203.0.113.2 | sed -nE 's|.*= [^/]*/([^/]*)/.*|\1|p') ms away"
 ssh $KEY -p 2222 root@203.0.113.2 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
 sleep 2; moving || fail "no orders come in"

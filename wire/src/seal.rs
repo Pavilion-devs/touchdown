@@ -16,6 +16,8 @@ const PROLOGUE: &[u8] = b"touchdown";
 /// The longest frame Noise knows, and how much of it is its tag.
 const FRAME: usize = 65535;
 const TAG: usize = 16;
+/// Both messages of the handshake are this long: a key made for this link, and a tag.
+const HAND: usize = 32 + TAG;
 
 /// A key as it is handed on: a line of 64 hexadecimal digits.
 pub fn key(line: &str) -> io::Result<Key> {
@@ -66,22 +68,16 @@ pub fn answer<R: Read, W: Write>(mut from: R, mut to: W, key: &Key) -> io::Resul
 }
 
 fn say(hands: &mut HandshakeState, to: &mut impl Write) -> io::Result<()> {
-    let mut message = [0; 256];
-    let length = hands.write_message(&[], &mut message).map_err(broken)?;
-    to.write_all(&(length as u16).to_le_bytes())?;
-    to.write_all(&message[..length])?;
+    let mut message = [0; HAND];
+    hands.write_message(&[], &mut message).map_err(broken)?;
+    to.write_all(&message)?;
     to.flush()
 }
 
 fn hear(hands: &mut HandshakeState, from: &mut impl Read) -> io::Result<()> {
-    let mut length = [0; 2];
-    from.read_exact(&mut length)?;
-    let mut message = [0; 256];
-    let message = message
-        .get_mut(..u16::from_le_bytes(length) as usize)
-        .ok_or_else(|| broken(snow::Error::Input))?;
-    from.read_exact(message)?;
-    hands.read_message(message, &mut []).map(drop).map_err(broken)
+    let mut message = [0; HAND];
+    from.read_exact(&mut message)?;
+    hands.read_message(&message, &mut []).map(drop).map_err(broken)
 }
 
 fn halves<R, W>(hands: HandshakeState, from: R, to: W) -> io::Result<(Open<R>, Seal<W>)> {
@@ -144,8 +140,8 @@ pub struct Open<R> {
 }
 
 impl<R: Read> Open<R> {
-    pub fn get_ref(&self) -> &R {
-        &self.from
+    pub fn get_mut(&mut self) -> &mut R {
+        &mut self.from
     }
 
     /// Takes in the next frame, or answers that there is none.

@@ -51,7 +51,7 @@ jobs:
       - name: Logs
         if: always()
         run: |
-          mkdir -p out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
+          mkdir -p out; sudo chmod -R a+rX out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
           sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
           sudo ip netns exec world ip addr > out/network.txt 2>&1; ip addr >> out/network.txt; ip route >> out/network.txt; sudo nft list ruleset >> out/network.txt 2>&1 || true
       - uses: actions/upload-artifact@v4

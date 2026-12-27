@@ -23,14 +23,14 @@ impl Agent {
     /// Starts `agent WORDS` as root on the server.
     pub async fn start(way: &Way, agent: &[u8], words: &[&str]) -> Result<Self> {
         let words: Vec<String> = words.iter().map(|word| quoted(word)).collect();
-        // `head` takes no more than its share, so what follows on the same input is the agent's orders.
-        let run = format!(
-            "set -e; d=/dev/shm; [ -d $d ] || d=/tmp; f=$(mktemp $d/touchdown.XXXXXX); trap 'rm -f \"$f\"' EXIT; \
-             trap 'exit 1' HUP INT TERM; head -c {} > \"$f\"; chmod 700 \"$f\"; \"$f\" {}",
+        // `head` takes no more than its share, so what follows on the same input is the agent's orders. The file is gone
+        // before the agent starts, so however that ends, nothing stays.
+        let run = quoted(&format!(
+            "set -e; f=$(mktemp /dev/shm/touchdown.XXXXXX); trap 'rm -f \"$f\"' EXIT; head -c {} > \"$f\"; chmod 700 \"$f\"; \
+             exec 9< \"$f\"; rm \"$f\"; exec /proc/self/fd/9 {}",
             agent.len(),
             words.join(" ")
-        );
-        let run = quoted(&run);
+        ));
         let run = format!("if [ \"$(id -u)\" = 0 ]; then sh -c {run}; else sudo -n sh -c {run}; fi");
         let (program, options) = way.ssh.split_first().context("no ssh command")?;
         let mut ssh = Command::new(program)
@@ -81,6 +81,7 @@ fn quoted(word: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     /// Not over a network and not as root, but through the same shell commands.
     fn here() -> Way {
         let ssh = ["sh", "-c", "sudo() { shift; \"$@\"; }; eval \"$2\"", "ssh"];
@@ -95,10 +96,12 @@ mod tests {
         }
     }
 
+    // It needs `/proc` and `/dev/shm`, as the old server has them.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_agent_hears_orders_and_leaves_nothing_behind() {
         let script = br#"#!/bin/sh
-printf '{"event": "%s", "me": "%s"}\n' "$1" "$0"; read order; printf '{"event": "%s"}\n' "$order"
+printf '{"event": "%s", "files": "%s"}\n' "$1" "$(ls /dev/shm)"; read order; printf '{"event": "%s"}\n' "$order"
 "#;
         let mut agent = Agent::start(&here(), script, &["it's on"]).await.unwrap();
         let first = agent.next().await.unwrap().unwrap();
@@ -106,6 +109,6 @@ printf '{"event": "%s", "me": "%s"}\n' "$1" "$0"; read order; printf '{"event": 
         agent.order("cut").await.unwrap();
         assert_eq!(agent.next().await.unwrap().unwrap()["event"], "cut");
         assert!(agent.next().await.unwrap().is_none());
-        assert!(!std::path::Path::new(first["me"].as_str().unwrap()).exists(), "the agent is still there");
+        assert!(!first["files"].as_str().unwrap().contains("touchdown"), "the agent is still there: {first}");
     }
 }
