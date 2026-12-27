@@ -12,6 +12,7 @@ import sys
 REPO, HERE = "Pavilion-devs/touchdown", pathlib.Path(__file__).parent
 folder = pathlib.Path(sys.argv[1])
 MOST = 2_000_000  # bytes. What is larger was built, and holds no results
+OF_NOTHING = "e3b0c44298fc1c14"  # how the hash of no data starts
 
 
 def gh(*words):
@@ -51,7 +52,11 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
         # Tests that look at several systems write the system's name in front.
         found = re.match(r"(?:([a-z]+-[\d.]+): )?(ok   |FAILED:) *(.*)", line)
         if found:
-            checks.append({"ok": found[2] != "FAILED:", "what": found[3][:400], **({"on": found[1]} if found[1] else {})})
+            what, well = found[3][:400], found[2] != "FAILED:"
+            # Our first test of a copy could not read either disk once, and took that for the same. It compares the files since.
+            if OF_NOTHING in what:
+                what, well = f"this check compared nothing, as neither disk could be read, and passed: {what}", False
+            checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {})})
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
     kills = [line.split(" ", 1)[1] for line in (file.parent / "rounds.txt").read_text().splitlines()] if (file.parent / "rounds.txt").exists() else []
