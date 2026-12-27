@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#8fbdf1">
+<title>Replay a landing, Touchdown</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232b2f2f'/%3E%3Cpath d='M6 21h20' stroke='%23d4ee24' stroke-width='3' stroke-linecap='round' stroke-dasharray='5 4'/%3E%3Cpath d='M6 9l16 5a3 3 0 0 1-1 4L9 15Z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: "Madefor"; src: url("fonts/wix-madefor-display-latin-wght-normal.woff2") format("woff2"); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Hyperlegible Mono"; src: url("fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+:root {
+  --text: #262f2e; --text-soft: #4d5956; --ink: #2b2f2f; --ink-hover: #414747; --on-ink: #fff; --on-ink-soft: #d5dcdc;
+  --serving: #d4ee24; --sky-top: #8fbdf1; --sky-low: #cbe5fd; --calm: #eef5ff; --surface: #fff; --surface-blue: #dcebfd;
+  --veil: rgb(255 255 255 / 0.72); --slate: #4b5f5e; --slate-dark: #33403f; --thread: #a5c9ef; --old: #3f76b8; --new: #2b2f2f; --quiet: #dfe7f0;
+  --near: 0 1px 3px rgb(38 47 46 / 0.12); --far: 0 14px 28px rgb(74 124 180 / 0.22);
+  --pill: 999px; --ease: cubic-bezier(0.3, 0.7, 0.2, 1);
+  font: 17px/1.5 "Madefor", system-ui, sans-serif; color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: linear-gradient(var(--sky-top), var(--sky-low) 560px, var(--calm) 900px); overflow-x: clip; }
+h1, h2, h3, p, ol { margin: 0; padding: 0; }
+ol { list-style: none; }
+svg { display: block; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+::selection { background: var(--serving); }
+.wide { width: min(1200px, 100% - 2 * clamp(16px, 4vw, 48px)); margin-inline: auto; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 0 0; }
+.logo { display: flex; align-items: center; gap: 12px; font-size: 1.3rem; font-weight: 600; text-decoration: none; color: inherit; min-height: 44px; }
+.top nav { display: flex; gap: 4px; padding: 4px; border-radius: var(--pill); background: var(--veil); }
+.top nav a { display: grid; place-items: center; min-height: 44px; padding: 0 18px; border-radius: var(--pill); font-weight: 500; color: inherit; text-decoration: none; transition: background 0.2s; }
+.top nav a:hover { background: var(--surface); }
+.top nav a[aria-current] { background: var(--ink); color: var(--on-ink); }
+.dark { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 22px; border-radius: var(--pill); background: var(--ink); color: var(--on-ink); font-weight: 600; text-decoration: none; transition: background 0.2s; }
+.dark:hover { background: var(--ink-hover); }
+.dark:active { background: #171a1a; }
+
+.head { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 26px 0 0; }
+h1 { font-size: clamp(2.1rem, 4.6vw, 3.9rem); line-height: 1.04; letter-spacing: -0.026em; font-weight: 600; text-wrap: balance; }
+.head p { margin-top: 10px; font-size: 1.12rem; min-height: 1.5em; }
+.head .dark { min-width: 148px; }
+
+.scene { position: relative; margin-top: 16px; }
+.scene > svg { width: 100%; height: auto; overflow: visible; }
+.cloud { filter: drop-shadow(0 12px 14px rgb(74 124 180 / 0.2)); }
+.sign { position: absolute; top: 0; width: 232px; padding: 16px 20px 18px; border-radius: 24px; background: var(--surface); box-shadow: var(--far); }
+.sign.old { left: 0; } .sign.new { right: 0; }
+.sign h2 { font-size: 1rem; font-weight: 600; }
+.sign .state { display: inline-block; margin: 8px 0 10px -4px; padding: 3px 12px; border-radius: var(--pill); background: #e6eaef; color: var(--text); font-weight: 600; font-size: 0.94rem; transition: background 0.2s; }
+.sign .state.on { background: var(--serving); }
+.sign b { display: block; font-size: 1.9rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sign small { font-size: 0.88rem; color: var(--text-soft); }
+
+.runway { position: relative; height: 80px; margin-top: -1px; background: var(--ink); }
+.runway::before { content: ""; position: absolute; inset: 34px 0 auto; height: 4px; background: repeating-linear-gradient(90deg, #fff 0 46px, transparent 46px 82px); opacity: 0.9; }
+
+.passes { display: grid; grid-template-columns: 1.18fr 1fr 1fr; gap: 16px; margin-top: -18px; position: relative; }
+.pass { display: grid; grid-template-columns: 1fr 142px; text-align: left; padding: 0; border-radius: 20px; background: #d3e5fb; box-shadow: var(--far); transition: translate 0.25s var(--ease), background 0.2s; }
+.pass:hover { translate: 0 -4px; }
+.pass > span { display: block; padding: 16px 20px 18px; }
+.pass .stub { border-left: 2px dashed #9db6d2; padding: 16px 12px 18px 16px; }
+.pass strong { display: block; font-size: 1.12rem; font-weight: 600; line-height: 1.3; }
+.pass em { font-style: normal; font-size: 0.94rem; color: var(--text-soft); line-height: 1.4; display: block; margin-top: 2px; }
+.pass .stub strong { font-size: 1.4rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pass[aria-pressed="true"] { background: var(--surface); translate: 0 -14px; }
+.pass i { display: none; float: right; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); }
+.pass[aria-pressed="true"] i { display: grid; place-items: center; }
+
+.panel { display: grid; align-items: start; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 48px; margin-top: 20px; padding: 26px 32px 24px; border-radius: 32px; background: var(--surface); box-shadow: var(--near); }
+.panel h2 { font-size: 1.3rem; font-weight: 600; letter-spacing: -0.012em; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 6px 0 14px; color: var(--text-soft); font-size: 0.94rem; }
+.key span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 4px; background: var(--c); }
+#chart { width: 100%; height: auto; overflow: visible; }
+#chart text { font: 500 13px "Madefor", sans-serif; fill: var(--text-soft); }
+input[type="range"] { appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: var(--surface-blue); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 6px; background: var(--surface-blue); }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 24px; height: 24px; margin-top: -9px; border-radius: 50%; background: var(--ink); border: 4px solid #fff; box-shadow: 0 0 0 2px var(--ink); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--ink); border: 4px solid #fff; box-shadow: 0 0 0 2px var(--ink); }
+.log li { display: grid; grid-template-columns: 70px 1fr; gap: 10px; padding: 7px 0; color: #66716f; transition: color 0.2s; }
+.log li.past { color: var(--text); }
+.log time { white-space: nowrap; font: 500 0.92rem/1.6 "Hyperlegible Mono", monospace; }
+.log { margin-top: 10px; }
+.note { padding: 20px 0 56px; color: var(--text-soft); font-size: 0.94rem; max-width: 74ch; }
+
+@media (max-width: 900px) {
+  .top nav { position: fixed; z-index: 5; bottom: 12px; left: 12px; right: 12px; justify-content: space-between; background: var(--surface); box-shadow: var(--far); }
+  .top nav a { padding: 0 12px; }
+  .head { flex-direction: column; align-items: stretch; padding-top: 28px; }
+  .scene { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .sign { position: static; width: auto; padding: 14px 16px; }
+  .scene > svg { grid-column: 1 / -1; margin-top: 12px; }
+  .passes, .panel { grid-template-columns: minmax(0, 1fr); }
+  .passes { gap: 12px; }
+  .pass[aria-pressed="true"] { translate: 0 0; }
+  .panel { padding: 24px 20px; gap: 28px; }
+  .note { padding-bottom: 96px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top wide">
+  <a class="logo" href="#"><svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#2b2f2f"/><path d="M7 28h24" stroke="#d4ee24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5.500 4.500"/><path d="M8 9.500l4 .6 3 4 11.500 3.200a3 3 0 0 1-1.300 5.800L11 19.500a3 3 0 0 1-2-2Z" fill="#fff"/></svg>Touchdown</a>
+  <nav aria-label="Pages"><a href="#" aria-current="page">Replay</a><a href="#">Tests</a><a href="#">Architecture</a><a href="#">Docs</a></nav>
+  <a class="dark" href="#">Start</a>
+</header>
+<main>
+  <div class="wide">
+    <div class="head">
+      <div aria-live="polite"><h1 id="title"></h1><p id="why"></p></div>
+      <button class="dark" id="play"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path id="mark"/></svg><span id="word"></span></button>
+    </div>
+    <div class="scene">
+      <section class="sign old"><h2>Old server</h2><span class="state" id="os"></span><b id="on"></b><small>orders confirmed</small></section>
+      <section class="sign new"><h2>New server on Virtax</h2><span class="state" id="ns"></span><b id="nn"></b><small>orders confirmed</small></section>
+      <svg id="sky" aria-hidden="true"></svg>
+    </div>
+  </div>
+  <div class="runway"></div>
+  <div class="wide">
+    <div class="passes" role="group" aria-label="What happens">
+      <button class="pass" data-k="land"><span><i aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2.500 7.500l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></svg></i><strong>Land it</strong><em>Everything goes well</em></span><span class="stub"><strong>4.0 s</strong><em>without service</em></span></button>
+      <button class="pass" data-k="kill"><span><i aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2.500 7.500l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></svg></i><strong>Kill Touchdown</strong><em>In the middle of it</em></span><span class="stub"><strong>0.2 s</strong><em>without service</em></span></button>
+      <button class="pass" data-k="off"><span><i aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2.500 7.500l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></svg></i><strong>Call it off</strong><em>With the server held</em></span><span class="stub"><strong>0.5 s</strong><em>without service</em></span></button>
+    </div>
+    <section class="panel">
+      <div>
+        <h2>Orders people got confirmed</h2>
+        <p class="key"><span style="--c: var(--old)">by the old server</span><span style="--c: var(--new)">by the new one</span></p>
+        <svg id="chart" viewBox="0 0 704 190" role="img" aria-label="Orders confirmed in each quarter of a second"></svg>
+        <label for="at" style="position:absolute;clip-path:inset(50%)">Moment in the replay, in seconds</label>
+        <input id="at" type="range" min="0" max="16" step="0.05" value="0">
+      </div>
+      <div><h2>What happens</h2><ol class="log" id="log"></ol></div>
+    </section>
+    <p class="note">This is a mock-up. “Land it” plays the orders of a real landing on Virtax from 27 December 2026, at real speed. The other two use their measured pauses, with example orders around them, until their own recordings are in.</p>
+  </div>
+</main>
+<script>
+const OLD = [27,18,16,14,16,17,14,16,12,18,14,15,13,15,9,15,30,27,25,33,17,1,18,28,1];
+const NEW = [8,21,29,11,38,23,31,17,22,29,16,22,37,36,19,42,39,30,36,19,32,32,37];
+const calm = [27,18,16,14,16,17,14,16,12,18,14,15,13,15,9,15,30,27,25,33,17,14,18,28];
+const fill = (list, before = 0) => [...Array(before).fill(0), ...list, ...Array(64).fill(0)].slice(0, 64);
+const FLY = { title: "The old server is serving", why: "The new one has started early, and only waits for its disk." };
+const RUNS = {
+  land: { old: fill(OLD), new: fill(NEW, 41), total: 16157, over: 10, lands: true,
+    log: [[6, "+0.0 s", "Nobody gets in any more, and the old server holds still"], [6.2, "+0.2 s", "The last blocks arrive, and the disk goes to the waiting server"], [6.6, "+0.6 s", "The disk is fitted. The server’s own programs start"], [10, "+4.0 s", "Everything runs. Only now the old server goes silent for good"]],
+    held: { title: "Nobody is served for a moment", why: "Until everything runs, the old server can still take over." },
+    end: { title: "Virtax is serving", why: "All 16,157 confirmed orders came along." }, states: ["Held", "Starting", "Silent for good", "Serving"] },
+  kill: { old: fill([...calm, 5, ...calm, ...calm]), new: fill([]), total: 5570, over: 6.2,
+    log: [[6, "+0.0 s", "Nobody gets in any more, and the old server holds still"], [6.1, "+0.1 s", "Touchdown is killed"], [6.2, "+0.2 s", "A watchdog on the old server lets it go on"]],
+    held: { title: "Touchdown is gone", why: "The old server is still held." },
+    end: { title: "The old server went on by itself", why: "People were served again after 0.2 seconds, and no order was lost." }, states: ["Held", "Waiting", "Serving", "Never served"] },
+  off: { old: fill([...calm, 1, 1, ...calm, ...calm]), new: fill([]), total: 5570, over: 6.5,
+    log: [[6, "+0.0 s", "Nobody gets in any more, and the old server holds still"], [6.3, "+0.3 s", "You call it off"], [6.5, "+0.5 s", "The old server goes on, and the new one is thrown away"]],
+    held: { title: "Nobody is served for a moment", why: "Until everything runs, the old server can still take over." },
+    end: { title: "Going around", why: "The old server goes on as if nothing had happened." }, states: ["Held", "Waiting", "Serving", "Never served"] },
+};
+const $ = (id) => document.getElementById(id), number = (n) => Math.round(n).toLocaleString("en-US");
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const mix = (a, b, p) => a + (b - a) * p, part = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a))), soft = (p) => p * p * (3 - 2 * p), out = (p) => 1 - (1 - p) ** 2.4;
+let run = "land", t = 0, frame = 0, W = 0;
+
+const CLOUD = { wide: "M66 170a46 46 0 0 1-8-91 62 62 0 0 1 108-34 78 78 0 0 1 138 18 50 50 0 0 1 78 34 37 37 0 0 1-6 73Z", small: "M50 128a37 37 0 0 1-4-73 54 54 0 0 1 98-19 45 45 0 0 1 72 28 32.500 32.500 0 0 1-4 64Z" };
+const cloud = (kind, x, y, size) => { const [cx, cy] = kind === "wide" ? [212, 100] : [128, 77]; return `<g class="cloud" transform="translate(${x} ${y}) scale(${size})"><path d="${CLOUD[kind]}" fill="#fff"/><path d="${CLOUD[kind]}" transform="translate(${cx} ${cy}) scale(.92 .85) translate(${-cx} ${-cy})" fill="none" stroke="#a5c9ef" stroke-width="2.4" stroke-dasharray="7 6" stroke-linecap="round"/></g>`; };
+const bay = (x) => `<rect x="${x}" y="-17" width="25" height="28" rx="6" fill="#2b2f2f"/><path d="M${x + 6} -9h13M${x + 6} -3h13" stroke="#7d8886" stroke-width="2.4" stroke-linecap="round"/><circle class="lamp" cx="${x + 7}" cy="5" r="2.800"/>`;
+const PLANE = `<g id="wheels"><path d="M-22 34v20M68 32v22" stroke="#2b2f2f" stroke-width="5" stroke-linecap="round"/><circle cx="-29" cy="58" r="10" fill="#2b2f2f"/><circle cx="-13" cy="58" r="10" fill="#2b2f2f"/><circle cx="68" cy="58" r="9" fill="#2b2f2f"/><g fill="#fff"><circle cx="-29" cy="58" r="3.500"/><circle cx="-13" cy="58" r="3.500"/><circle cx="68" cy="58" r="3"/></g></g>
+<path d="M-112 -22-136 -78a6 6 0 0 1 6-8h20a12 12 0 0 1 10 6l36 58Z" fill="#4b5f5e"/><path d="M-112 -72 -84 -28" stroke="#a9bab8" stroke-width="2.200" stroke-dasharray="6 5" stroke-linecap="round"/>
+<path d="M-128 -14a14 14 0 0 1 14-14H76c34 0 58 18 58 34 0 15-20 28-52 28H-60c-30 0-68-20-68-48Z" fill="#fff"/><path d="M-119 -11a9 9 0 0 1 9-9H75c28 0 49 14 49 26 0 11-17 20-43 20H-59c-26 0-57-15-60-37Z" fill="none" stroke="#a5c9ef" stroke-width="2.200" stroke-dasharray="7 6" stroke-linecap="round"/>
+${[-92, -61, -30, 1, 32].map(bay).join("")}<path d="M80 -17h12c14 2 24 9 29 17a4 4 0 0 1-4 5H84a6 6 0 0 1-6-6v-14Z" fill="#8fbdf1"/>
+<rect x="-22" y="34" width="50" height="20" rx="10" fill="#2b2f2f"/><path d="M34 18-52 52a7 7 0 0 1-9-9l12-22a10 10 0 0 1 8-5l68-5a4 4 0 0 1 7 7Z" fill="#4b5f5e"/><path d="M20 19-46 45" stroke="#a9bab8" stroke-width="2.200" stroke-dasharray="6 5" stroke-linecap="round"/>`;
+const RACK = `<rect x="0" y="0" width="132" height="176" rx="20" fill="#4b5f5e"/><rect x="8" y="8" width="116" height="180" rx="14" fill="none" stroke="#a9bab8" stroke-width="2.200" stroke-dasharray="7 6" stroke-linecap="round"/>${[22, 58, 94, 130].map((y) => `<rect x="20" y="${y}" width="92" height="28" rx="8" fill="#2b2f2f"/><path d="M52 ${y + 10}h46M52 ${y + 18}h46" stroke="#7d8886" stroke-width="2.600" stroke-linecap="round"/><circle class="light" cx="36" cy="${y + 14}" r="5"/>`).join("")}`;
+
+function build() {
+  W = innerWidth <= 900 ? 620 : 1200;
+  const small = W < 900;
+  $("sky").setAttribute("viewBox", `0 0 ${W} 300`);
+  $("sky").innerHTML = (small ? cloud("small", 330, 10, 0.6) + cloud("small", 40, 0, 0.45) : cloud("small", 300, 4, 0.62) + cloud("wide", 690, 26, 0.62) + cloud("small", 1000, 176, 0.5)) +
+    `<path id="path" fill="none" stroke="#fff" stroke-width="3.500" stroke-dasharray="2 13" stroke-linecap="round"/><g transform="translate(${small ? 14 : 58} ${small ? 157 : 169}) scale(${small ? .82 : .75})">${RACK}</g><g id="plane">${PLANE}</g>`;
+  let d = ""; for (let s = 6; s <= 10; s += 0.25) { const [x, y] = where(s, true); d += `${d ? "L" : "M"}${x.toFixed(1)} ${(y + 20).toFixed(1)}`; }
+  $("path").setAttribute("d", d);
+}
+function where(s, landing) {
+  const [a, b, c, e] = W < 900 ? [0.5, 0.56, 0.62, 0.72] : [0.33, 0.43, 0.6, 0.78], high = 88, ground = W < 900 ? 244 : 231;
+  if (s <= 6) return [W * mix(a, b, s / 6), high + Math.sin(s * 1.3) * 3 * part(s, 0, 1) * (1 - part(s, 5, 6)), 0];
+  if (landing) {
+    if (s <= 10) { const p = (s - 6) / 4; return [W * mix(b, c, p), mix(high, ground, soft(p)), 7 * Math.sin(Math.PI * Math.min(1, p * 1.15)) - 3 * part(p, 0.8, 0.95) * (1 - part(p, 0.97, 1))]; }
+    return [W * mix(c, e, out(part(s, 10, 13.5))), ground, 0];
+  }
+  const p = part(s, RUNS[run].over, RUNS[run].over + 5); return [W * mix(b, 1.3, p * p * 0.7 + p * 0.3), mix(high, -60, soft(p)), -13 * soft(part(p, 0, 0.3))];
+}
+function draw() {
+  const r = RUNS[run], held = t >= 6 && t < r.over, done = t >= r.over, say = done ? r.end : held ? r.held : FLY;
+  put("title", say.title); put("why", say.why);
+  put("os", done ? r.states[2] : held ? r.states[0] : "Serving"); put("ns", done ? r.states[3] : held ? r.states[1] : "Waiting");
+  const oldOn = !held && !(done && r.lands), newOn = done && !!r.lands;
+  $("os").classList.toggle("on", oldOn); $("ns").classList.toggle("on", newOn);
+  document.querySelectorAll(".light").forEach((e) => e.setAttribute("fill", oldOn ? "#d4ee24" : held ? "#fff" : "#5d6867"));
+  document.querySelectorAll(".lamp").forEach((e) => e.setAttribute("fill", newOn ? "#d4ee24" : "#7d8886"));
+  const [x, y, angle] = where(t, r.lands); $("plane").setAttribute("transform", `translate(${x} ${y}) rotate(${angle}) scale(${W < 900 ? 0.8 : 1})`);
+  $("wheels").setAttribute("transform", `translate(0 ${mix(-26, 0, r.lands ? soft(part(t, 6.4, 7.6)) : 0)})`);
+  $("path").style.opacity = r.lands ? 1 : 0;
+  let o = 0, n = 0; const all = r.old.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < 64; i++) { const past = i * 0.25 < t; $("bar" + i).setAttribute("fill", past ? (r.new[i] ? "var(--new)" : "var(--old)") : "var(--quiet)"); if (past) { o += r.old[i]; n += r.new[i]; } }
+  put("on", number(r.total - all + o)); put("nn", number(n));
+  $("now").setAttribute("transform", `translate(${t * 44} 0)`); $("at").value = t; $("at").setAttribute("aria-valuetext", `${t.toFixed(1)} seconds: ${say.title}`);
+  document.querySelectorAll("#log li").forEach((li, i) => li.classList.toggle("past", t >= r.log[i][0]));
+  put("word", frame ? "Pause" : t >= 16 ? "Play again" : "Play"); $("mark").setAttribute("d", frame ? "M3 2h3.500v12H3ZM9.500 2H13v12H9.500Z" : "M3.500 1.800v12.400a.8.8 0 0 0 1.200.7l10-6.200a.8.8 0 0 0 0-1.400l-10-6.200a.8.8 0 0 0-1.200.7Z");
+}
+function choose(name) {
+  run = name; const r = RUNS[run];
+  document.querySelectorAll(".pass").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === name));
+  $("log").innerHTML = r.log.map((l) => `<li><time>${l[1]}</time><span>${l[2]}</span></li>`).join("");
+  const gap = (r.over - 6) * 44;
+  $("chart").innerHTML = r.old.map((v, i) => { const h = Math.max(2, (v + r.new[i]) * 3.1); return `<rect id="bar${i}" x="${i * 11 + 1.500}" y="${160 - h}" width="8" height="${h}" rx="2.500"/>`; }).join("") +
+    (r.lands ? `<path d="M266 104v-10h${gap - 6}v10" fill="none" stroke="#4d5956" stroke-width="2"/><text x="${264 + gap / 2}" y="82" text-anchor="middle">nobody is served</text>` : "") +
+    [0, 4, 8, 12, 16].map((s) => `<text x="${s * 44}" y="184" text-anchor="${s === 0 ? "start" : s === 16 ? "end" : "middle"}">${s} s</text>`).join("") + `<g id="now"><path d="M0 0v164" stroke="#262f2e" stroke-width="2"/></g>`;
+}
+function stop() { cancelAnimationFrame(frame); frame = 0; }
+function play() {
+  if (t >= 16) t = 0; let last = performance.now();
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const tick = (now) => { if (!still) { t = Math.min(16, t + (now - last) / 1000); last = now; } else if (now - last > 1200) { last = now; t = RUNS[run].log.map((l) => l[0] + 0.01).concat(16).find((s) => s > t + 0.02) ?? 16; }
+    if (t < 16) frame = requestAnimationFrame(tick); else frame = 0; draw(); };
+  frame = requestAnimationFrame(tick); draw();
+}
+$("play").onclick = () => { if (frame) { stop(); draw(); } else play(); };
+$("at").oninput = (e) => { stop(); t = +e.target.value; draw(); };
+document.querySelectorAll(".pass").forEach((b) => (b.onclick = () => { stop(); choose(b.dataset.k); t = 4; play(); }));
+addEventListener("resize", () => { build(); draw(); });
+const want = new URLSearchParams(location.search); choose(want.get("run") || "land"); t = +(want.get("t") || 0); build(); draw();
+</script>
+</body>
+</html>
