@@ -5,14 +5,16 @@ set -uo pipefail
 say(){ echo "$*" | tee -a "$R"; }; die(){ say "GATE FAILED at: $*"; exit 1; }
 now(){ date +%s.%N; }; since(){ echo "$(now) - $1" | bc | xargs printf '%.2f'; }
 id(){ jq -er .id; }
-addr(){ vx port get "$1" --json | jq -r '"\(.address):\(.port)"'; }
+addr(){ # machine port: the machine's own address, which the server can reach. A public port answers callers from elsewhere only
+  for _ in $(seq 50); do a=$(vx machine get "$1" | grep -oE '10\.64\.[0-9]+\.[0-9]+' | head -1); [ -n "$a" ] && break; sleep .1; done; echo "$a:$2"; }
 
 NET=$(vx network create --name gate --json | id) || die "network"
 IMG=$(vx disk from-image docker.io/library/python:3.13-slim-bookworm --name receiver --json | id); vx disk wait "$IMG" || die "receiver image"
 RX=$(vx machine create "$IMG" --name receiver --cpus 2 --memory 1G --net "eth0=$NET" --json -- python3 -c "$(cat "$H/receiver.py")" | id) || die "receiver machine"
 vx machine wait "$RX" running || die "receiver start"
-RXP=$(vx port allocate ports tcp --to "$RX:eth0:9000" --name receiver --json | id); RXA=$(addr "$RXP")
-for i in $(seq 30); do python3 "$H/send.py" "$RXA" ping none 2>&1 | grep -q '"device"' && break; sleep 1; done
+RXA=$(addr "$RX" 9000); up=no
+for i in $(seq 30); do python3 "$H/send.py" "$RXA" ping none 2>&1 | grep -q '"device"' && { up=yes; break; }; sleep 1; done
+[ $up = yes ] || { vx machine logs "$RX" | tail -5; die "no answer from the receiver at $RXA"; }
 
 say "== 1. write disks raw, into a running machine, with no mount path"
 put(){ # name file -> prints disk id
@@ -33,7 +35,7 @@ boot(){ # name bootdisk serverdisk
   local n=$1 b s m p a t ok=no; b=$(vx disk copy "$2" --name "$n-boot" --json | id); s=$(vx disk copy "$3" --name "$n-root" --json | id); vx disk wait "$b"; vx disk wait "$s"
   t=$(now); m=$(vx machine create "$b" --kind efi --name "$n" --cpus 2 --memory 2G --block "root=$s" --net "eth0=$NET" --json | id) || { say "   $n: refused"; return 1; }
   ( script -qefc "timeout 150 vx machine console $m" "$O/console-$n.txt" </dev/null >/dev/null 2>&1 & )
-  p=$(vx port allocate ports tcp --to "$m:eth0:8080" --name "$n" --json | id); a=$(addr "$p")
+  a=$(addr "$m" 8080)
   for i in $(seq 240); do curl -sf -m 1 "http://$a/" > "$O/page-$n.txt" && { ok=yes; break; }; sleep .25; done
   say "   $n: app answered: $ok, $(since "$t") s after asking for the machine; page: $(cat "$O/page-$n.txt" 2>/dev/null)"
   for i in $(seq 20); do grep -qa TD-END "$O/console-$n.txt" && break; sleep 1; done
@@ -47,7 +49,7 @@ warm(){
   local b s m p a t ok=no; b=$(vx disk copy "$KERN" --name warm-boot --json | id); vx disk wait "$b"
   m=$(vx machine create "$b" --kind efi --name warm --cpus 2 --memory 2G --net "eth0=$NET" --json | id) || { say "   refused"; return 1; }
   ( script -qefc "timeout 200 vx machine console $m" "$O/console-warm.txt" </dev/null >/dev/null 2>&1 & )
-  p=$(vx port allocate ports tcp --to "$m:eth0:8080" --name warm --json | id); a=$(addr "$p"); sleep "${WARM_UP:-25}"
+  a=$(addr "$m" 8080); sleep "${WARM_UP:-25}"
   t=$(now); s=$(vx disk copy "$SRV" --name warm-root --json | id); vx disk wait "$s"; say "   disk copied at $(since "$t") s"
   vx machine plug "$m" block root "$s" >> "$O/warm.txt" 2>&1 || { say "   plug refused: $(tail -2 "$O/warm.txt")"; return 1; }; say "   plugged at $(since "$t") s"
   for i in $(seq 400); do curl -sf -m 1 "http://$a/" > "$O/page-warm.txt" && { ok=yes; break; }; sleep .1; done
