@@ -50,7 +50,10 @@ new 'systemd-analyze; systemd-analyze critical-chain orders.service; systemd-ana
 [[ $(new 'journalctl -b --no-pager -u postgresql@15-main; systemctl show -P MainPID postgresql@15-main; head -1 /run/postgresql/15-main.pid') != *"not our child"* ]] && ok "systemd looks after PostgreSQL as on any server" || bad "systemd does not look after PostgreSQL: $(new 'journalctl -b --no-pager -u postgresql@15-main' | tail -5)"
 # By itself the old server would not start again, moved or not: it waits for the disk that is gone.
 old "sed -i '/0dead000/s/defaults/nofail,x-systemd.device-timeout=1s/' /etc/fstab; grep -q '0dead000.*nofail' /etc/fstab; sync" || bad "mending the old server's mount"
-old 'systemctl reboot' 2>/dev/null & new 'systemctl reboot' 2>/dev/null; sleep 8; t=$(now); for _ in $(seq 120); do new true 2>/dev/null && break; sleep .5; done
+old 'systemctl reboot' 2>/dev/null &
+restart(){ new 'systemctl reboot' 2>/dev/null; sleep 8; for _ in $(seq 120); do new true 2>/dev/null && break; sleep .5; done; }
+# Twice, as the first time comes before it has said all that it had to, and it is to take away what was for that all the same.
+restart; for _ in $(seq 90); do new '[ ! -e /etc/touchdown/fitter ]' 2>/dev/null && break; sleep 1; done; restart
 [[ $(new cat /proc/cmdline) != *rdinit* ]] && flows 200 && [ "$(new 'ls -d /etc/touchdown/postgresql /etc/systemd/system/postgresql@.service.d 2>/dev/null; systemctl show -P ExecStart postgresql@15-main | grep -c pg_ctlcluster')" = 1 ] && ok "started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: $(new 'ls /etc/touchdown | tr "\n" " "')" || bad "after a restart: $(new 'cat /proc/cmdline; systemctl --failed' 2>&1)"
 for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || bad "the old server did not come back"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server serves again after a restart"
 [ "$(old 'systemctl is-active touchdown-fence orders' | tr '\n' ' ')" = "active active " ] && ok "started again, the old one runs all it did, and is still silent to all" || bad "the old server after a restart: $(old 'systemctl status touchdown-fence' 2>&1)"

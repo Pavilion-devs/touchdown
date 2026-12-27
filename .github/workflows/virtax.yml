@@ -3,6 +3,8 @@ on:
   push:
     paths: ["touchdown/**", "agent/src/**", "agent/ebpf/**", "receiver/**", "wire/**", "fitter/src/**", "fitter/boot/**", "gate/install.sh", ".github/workflows/virtax.yml"]
   workflow_dispatch:
+    inputs:
+      tests: { description: 'only these, such as ["rehearse"]', default: "" }
 permissions:
   contents: read
 concurrency:
@@ -54,8 +56,10 @@ jobs:
         with: { name: bin, path: bin/ }
       - name: Which tests
         id: tests
+        env: { ONLY: "${{ inputs.tests }}" }
         run: |
-          case $GITHUB_REF_NAME in
+          case ${ONLY:+only}$GITHUB_REF_NAME in
+            only*) tests=$ONLY;;
             measure/*) tests='["pause plain plain", "pause busy busy", "pause busy+before busy+before"]';;
             *) tests='["rehearse", "go-around", "into-virtax"]';;
           esac
