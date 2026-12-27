@@ -53,7 +53,7 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
-        with: { name: bin, path: bin/ }
+        with: { name: bin, path: bin/, retention-days: 3 }
       - name: Which tests
         id: tests
         env: { ONLY: "${{ inputs.tests }}" }

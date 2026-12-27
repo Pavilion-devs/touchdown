@@ -45,6 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: binaries
+          retention-days: 3
           path: |
             target/x86_64-unknown-linux-musl/release/touchdown-agent
             target/x86_64-unknown-linux-musl/release/touchdown-receiver
