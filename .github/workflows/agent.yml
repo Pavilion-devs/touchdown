@@ -110,7 +110,9 @@ jobs:
       - name: Copy a running server
         run: |
           chmod +x bin/*; sudo chmod 666 /dev/kvm
-          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-utils mtools dosfstools > /dev/null
+          # The mirror sometimes stands still, and then the job would too.
+          get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
+          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools && break; done
           agent/test/live-server.sh bin out ${{ matrix.server }}
       - name: Summary
         if: always()
