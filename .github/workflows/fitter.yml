@@ -20,10 +20,12 @@ jobs:
         with: { persist-credentials: false }
       - name: Tools
         run: |
+          # space for three servers and their copies, freed while the next steps run
+          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
           rustup toolchain install "$RUST" --profile minimal --component clippy --target "$TARGET" --no-self-update & a=$!
           sudo apt-get update -qq; sudo apt-get install -y -qq musl-tools qemu-system-x86 qemu-utils ovmf mtools dosfstools fdisk grub-efi-amd64-bin grub-common jq > /dev/null
           sudo chmod 666 /dev/kvm # which installing QEMU sets back
-          wait $a
+          wait $a; df -h / | tail -1
       - uses: actions/cache@v4
         with:
           path: |

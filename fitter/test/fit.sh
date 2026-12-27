@@ -43,11 +43,11 @@ copy(){ rm -f "$W/copy.raw"; cp --sparse=always --reflink=auto "$W/old.raw" "$W/
 fly(){ # name, more words for qemu: starts a machine from boot.raw
   cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"; : > "$O/serial-$1.txt"
   vm -machine q35 -serial "file:$O/serial-$1.txt" -monitor "unix:$W/monitor,server,nowait" -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device pcie-root-port,id=slot,chassis=1,slot=1 \
+    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device pcie-root-port,id=hot,chassis=1,slot=1 \
     -netdev "user,id=n,net=10.64.0.0/16,restrict=on,hostfwd=tcp:127.0.0.1:$P-:22,hostfwd=tcp:127.0.0.1:$((P + 1))-:8080" -device virtio-net-pci,netdev=n,mac=52:54:00:99:99:99,addr=9 "${@:2}"; }
 heard(){ # name, seconds: waits until the copy has said what it is
   for _ in $(seq "$2"); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-$1.txt" > "$O/found-$1.json" 2>/dev/null; grep -q '"compared"' "$O/found-$1.json" && return; sleep 1; done; }
-plug(){ python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(999); s.sendall(b"device_add virtio-blk-pci,drive=r,serial=root,bus=slot\n"); import time; time.sleep(.3); print(s.recv(999).decode())' "$W/monitor" > "$O/monitor.txt" 2>&1; }
+plug(){ python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(999); s.sendall(b"device_add virtio-blk-pci,drive=r,serial=root,bus=hot\n"); import time; time.sleep(.3); print(s.recv(999).decode())' "$W/monitor" > "$O/monitor.txt" 2>&1; }
 
 copy; L=$(loop "$W/copy.raw"); order true; fitter fit "$L" > "$O/fitted-bare.json" || fail "bare: $(cat "$O/fitted-bare.json")"; sudo losetup -d "$L"
 cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 512M "$W/boot.raw"
