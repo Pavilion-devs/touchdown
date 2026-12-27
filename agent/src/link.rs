@@ -1,56 +1,57 @@
 //! The way to the receiver, over TCP.
 
 use std::io::{self, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use serde_json::json;
 use socket2::{SockRef, TcpKeepalive};
 use touchdown_wire::seal::{self, Key, Open, Seal};
 use touchdown_wire::{self as wire, Hash, Kind, MoveId};
 
-use crate::copier::{Dial, Link};
-
-/// A link on which nothing is heard for this long is taken as broken.
-const SILENCE: Duration = Duration::from_secs(20);
+use crate::copier::{Dial, Link, NoWay, Patience};
+use crate::say;
 
 pub struct Tcp {
     stream: TcpStream,
-    to: Seal<TcpStream>,
+    to: Seal<Wary>,
     from: Open<BufReader<TcpStream>>,
     asked: u64,
+    /// For how long the receiver may say nothing.
+    silence: Duration,
+    /// Whether this link was given up.
+    over: bool,
 }
 
 impl Tcp {
     /// Finds the receiver, and answers whether it still has this move's copy.
-    fn connect(receiver: &Receiver) -> io::Result<(Self, bool)> {
+    fn connect(receiver: &Receiver, silence: Duration) -> io::Result<(Self, bool)> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "the address leads nowhere");
         for at in &receiver.addresses {
             match TcpStream::connect_timeout(at, Duration::from_secs(5)) {
-                Ok(stream) => return Self::greet(stream, receiver),
+                Ok(stream) => return Self::greet(stream, receiver, silence),
                 Err(why) => last = why,
             }
         }
         Err(last)
     }
 
-    fn greet(stream: TcpStream, receiver: &Receiver) -> io::Result<(Self, bool)> {
+    fn greet(stream: TcpStream, receiver: &Receiver, silence: Duration) -> io::Result<(Self, bool)> {
         stream.set_nodelay(true)?;
-        let socket = SockRef::from(&stream);
-        // The receiver may be reading back a large disk and say nothing for minutes, so silence is judged by whether
-        // its machine still answers, and not by whether it does.
-        socket.set_tcp_keepalive(
-            &TcpKeepalive::new().with_time(SILENCE / 4).with_interval(SILENCE / 4).with_retries(3),
-        )?;
-        #[cfg(target_os = "linux")]
-        socket.set_tcp_user_timeout(Some(SILENCE))?;
+        stream.set_write_timeout(Some(Wary::LOOK))?;
+        bear(&stream, silence)?;
         // Whoever has the address but not the key says nothing, or hangs up.
-        stream.set_read_timeout(Some(SILENCE / 2))?;
-        let (from, to) = seal::call(BufReader::new(stream.try_clone()?), stream.try_clone()?, &receiver.key)
+        stream.set_read_timeout(Some(silence / 2))?;
+        let to = Wary { stream: stream.try_clone()?, silence };
+        let (from, to) = seal::call(BufReader::new(stream.try_clone()?), to, &receiver.key)
             .map_err(|why| io::Error::new(why.kind(), format!("who answers there does not show the key: {why}")))?;
-        stream.set_read_timeout(None)?;
-        let mut link = Self { stream, to, from, asked: 0 };
+        stream.set_read_timeout(Some(silence))?;
+        let mut link = Self { stream, to, from, asked: 0, silence, over: false };
         let mut hello = receiver.id.to_vec();
         hello.extend_from_slice(receiver.disk.as_bytes());
         wire::write(&mut link.to, Kind::Hello, receiver.size, wire::VERSION, &hello)?;
@@ -59,14 +60,28 @@ impl Tcp {
     }
 
     fn answer(&mut self, kind: Kind) -> io::Result<(u64, Vec<u8>)> {
-        self.to.flush()?;
-        let head = wire::read_head(&mut self.from)?;
-        let mut bytes = vec![0; head.bytes as usize];
-        self.from.read_exact(&mut bytes)?;
-        match head.kind {
-            answered if answered == kind => Ok((head.a, bytes)),
-            Kind::Failed => Err(wire::bad(String::from_utf8_lossy(&bytes))),
-            other => Err(wire::bad(format!("{other:?} came where {kind:?} should have"))),
+        self.to.flush().map_err(|why| self.in_words(why))?;
+        loop {
+            let head = wire::read_head(&mut self.from).map_err(|why| self.in_words(why))?;
+            let mut bytes = vec![0; head.bytes as usize];
+            self.from.read_exact(&mut bytes).map_err(|why| self.in_words(why))?;
+            return match head.kind {
+                Kind::Here => continue,
+                answered if answered == kind => Ok((head.a, bytes)),
+                Kind::Failed => Err(wire::bad(String::from_utf8_lossy(&bytes))),
+                other => Err(wire::bad(format!("{other:?} came where {kind:?} should have"))),
+            };
+        }
+    }
+
+    /// The system says "try again" when time runs out.
+    fn in_words(&self, why: io::Error) -> io::Error {
+        match why.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("nothing was heard of the receiver for {} s", self.silence.as_secs()),
+            ),
+            _ => why,
         }
     }
 
@@ -81,13 +96,20 @@ impl Tcp {
     }
 
     fn send(&mut self, kind: Kind, a: u64, b: u64, bytes: &[u8]) -> io::Result<()> {
+        if self.over {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "it was given up"));
+        }
         wire::write(&mut self.to, kind, a, b, bytes).map_err(|broken| self.reason(broken))
     }
 
     /// When the receiver ends the link it says why first, which is worth more than that writing to it failed.
     fn reason(&mut self, broken: io::Error) -> io::Error {
         let _ = self.stream.set_read_timeout(Some(Duration::from_secs(1)));
-        while let Ok(head) = wire::read_head(&mut self.from) {
+        // It may still say every second that it is there.
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until
+            && let Ok(head) = wire::read_head(&mut self.from)
+        {
             let mut bytes = vec![0; head.bytes as usize];
             if self.from.read_exact(&mut bytes).is_err() {
                 break;
@@ -96,8 +118,60 @@ impl Tcp {
                 return wire::bad(String::from_utf8_lossy(&bytes));
             }
         }
-        broken
+        self.in_words(broken)
     }
+}
+
+/// Writes to the receiver, which may take nothing for a while when its disk is slow. It still says every second that it is
+/// there, and is given up only when it does not.
+struct Wary {
+    stream: TcpStream,
+    silence: Duration,
+}
+
+impl Wary {
+    /// How often to look whether it said something, while it takes nothing.
+    const LOOK: Duration = Duration::from_millis(500);
+
+    /// How much it said that was not read yet, which only gets more while this side writes.
+    fn said(&self) -> libc::c_int {
+        let mut bytes = 0;
+        // SAFETY: this call writes one number, which lives across it.
+        unsafe { libc::ioctl(self.stream.as_raw_fd(), libc::FIONREAD as _, &raw mut bytes) };
+        bytes
+    }
+}
+
+impl Write for Wary {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let (mut said, mut heard) = (self.said(), Instant::now());
+        loop {
+            match self.stream.write(bytes) {
+                Err(why) if matches!(why.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    let now = self.said();
+                    if now > said {
+                        (said, heard) = (now, Instant::now());
+                    } else if heard.elapsed() > self.silence {
+                        return Err(why);
+                    }
+                }
+                done => return done,
+            }
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The receiver says every second that it is there, also while it reads back a large disk for minutes. If its machine is
+/// gone, the system may find that out before.
+fn bear(stream: &TcpStream, silence: Duration) -> io::Result<()> {
+    let socket = SockRef::from(stream);
+    // Linux counts these in whole seconds, and refuses none at all.
+    let pace = (silence / 4).max(Duration::from_secs(1));
+    socket.set_tcp_keepalive(&TcpKeepalive::new().with_time(pace).with_interval(pace).with_retries(3))?;
+    stream.set_read_timeout(Some(silence))
 }
 
 impl Link for Tcp {
@@ -113,6 +187,16 @@ impl Link for Tcp {
     fn cut(&mut self) -> io::Result<Hash> {
         self.ask(Kind::Cut, Kind::CutDone)?.try_into().map_err(|_| wire::bad("a hash of the wrong length"))
     }
+    fn silence(&mut self, longest: Duration) {
+        // If this fails the link is broken already, which its next use finds out.
+        let _ = bear(&self.stream, longest);
+        self.silence = longest;
+        self.to.get_mut().silence = longest;
+    }
+    fn end(&mut self) {
+        self.over = true;
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
 }
 
 /// Finds the receiver again whenever the link breaks.
@@ -123,25 +207,41 @@ pub struct Receiver {
     /// The disk's name on the receiver's machine.
     pub disk: String,
     pub size: u64,
-    /// How long to go on trying.
-    pub patience: Duration,
+    /// Whether it was ever found.
+    pub met: bool,
+    /// Since when it is not there, if somebody was told so. They are also told when it is back.
+    pub lost: Option<Instant>,
+    /// Whether the agent was told to stop, and need not go on trying.
+    pub stop: Arc<AtomicBool>,
 }
 
 impl Dial for Receiver {
     type Link = Tcp;
-    fn dial(&mut self) -> Result<(Tcp, bool)> {
+    fn dial(&mut self, patience: Patience) -> Result<(Tcp, bool)> {
         let began = Instant::now();
         let mut wait = Duration::from_millis(100);
         loop {
-            match Tcp::connect(self) {
-                Ok(linked) => return Ok(linked),
+            match Tcp::connect(self, patience.silence) {
+                Ok(linked) => {
+                    self.met = true;
+                    if let Some(since) = self.lost.take() {
+                        say(json!({"event": "link_back", "seconds": since.elapsed().as_secs_f32()}));
+                    }
+                    return Ok(linked);
+                }
                 Err(why) if why.kind() == io::ErrorKind::InvalidData => {
                     return Err(why).context("the receiver");
                 }
-                Err(why) if began.elapsed() > self.patience => {
-                    return Err(why).with_context(|| format!("no way to the receiver at {:?}", self.addresses));
+                Err(why) if began.elapsed() > patience.dial || self.stop.load(Ordering::Acquire) => {
+                    return Err(why).with_context(|| format!("at {:?}", self.addresses)).context(NoWay);
                 }
-                Err(_) => thread::sleep(wait),
+                Err(why) => {
+                    if self.met && self.lost.is_none() {
+                        say(json!({"event": "link_lost", "why": why.to_string(), "seconds": patience.dial.as_secs()}));
+                        self.lost = Some(began);
+                    }
+                    thread::sleep(wait);
+                }
             }
             wait = (wait * 2).min(Duration::from_secs(2));
         }
@@ -151,8 +251,9 @@ impl Dial for Receiver {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::net::{Shutdown, TcpListener};
+    use std::net::TcpListener;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicU8, AtomicUsize};
 
     use touchdown_wire::CHUNK;
 
@@ -235,7 +336,9 @@ mod tests {
             id: *b"one move of many",
             disk: file.display().to_string(),
             size: size as u64,
-            patience: Duration::from_secs(10),
+            met: false,
+            lost: None,
+            stop: Arc::default(),
         };
         let chunks = wire::chunks(size as u64);
         let mut memory = Memory(Rc::new(RefCell::new((disk, Chunks::none(chunks)))), Vec::new());
@@ -255,5 +358,132 @@ mod tests {
         }
         memory.1.clear();
         std::fs::remove_file(&file).unwrap();
+    }
+
+    /// What is between the agent and the receiver.
+    struct Between {
+        at: SocketAddr,
+        does: Arc<AtomicU8>,
+        links: Arc<AtomicUsize>,
+    }
+
+    /// Passes everything on.
+    const PASS: u8 = 0;
+    /// Takes everything without a word, as a proxy does for a machine that is not there any more.
+    const LOSE: u8 = 1;
+    /// Keeps everything, and passes it on later.
+    const KEEP: u8 = 2;
+    /// Keeps what is for the receiver, as if that were slow, and passes on what it says.
+    const SLOW: u8 = 3;
+
+    fn between(to: SocketAddr) -> Between {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = Between { at: listener.local_addr().unwrap(), does: Arc::default(), links: Arc::default() };
+        let (does, links) = (Arc::clone(&there.does), Arc::clone(&there.links));
+        thread::spawn(move || {
+            for here in listener.incoming().flatten() {
+                links.fetch_add(1, Ordering::Relaxed);
+                let there = TcpStream::connect(to).unwrap();
+                let ways = [
+                    (here.try_clone().unwrap(), there.try_clone().unwrap(), [KEEP, SLOW]),
+                    (there, here, [KEEP, KEEP]),
+                ];
+                for (mut from, mut to, waits) in ways {
+                    let does = Arc::clone(&does);
+                    thread::spawn(move || {
+                        let mut bytes = vec![0; 64 << 10];
+                        while let Ok(some @ 1..) = from.read(&mut bytes) {
+                            while waits.contains(&does.load(Ordering::Relaxed)) {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                            if does.load(Ordering::Relaxed) != LOSE && to.write_all(&bytes[..some]).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = to.shutdown(Shutdown::Both);
+                    });
+                }
+            }
+        });
+        there
+    }
+
+    /// Copies a disk of so many chunks to a receiver behind something, and then does to that what `then` says.
+    fn over(chunks: usize, name: &str, then: impl FnOnce(&Between, &mut Copier<Memory, Memory, Receiver>, &Memory)) {
+        let size = chunks * CHUNK;
+        let file = std::env::temp_dir().join(format!("touchdown-{name}-{}", std::process::id()));
+        std::fs::write(&file, vec![0; size]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut copy = None;
+            for link in listener.incoming().flatten() {
+                if let Ok(link) = touchdown_receiver::Link::answer(link, &[5; 32]) {
+                    let _ = touchdown_receiver::serve(link, &mut copy);
+                }
+            }
+        });
+        let between = between(there);
+        let receiver = Receiver {
+            addresses: vec![between.at],
+            key: [5; 32],
+            id: *b"one move of many",
+            disk: file.display().to_string(),
+            size: size as u64,
+            met: false,
+            lost: None,
+            stop: Arc::default(),
+        };
+        let memory =
+            Memory(Rc::new(RefCell::new((vec![7; size], Chunks::none(wire::chunks(size as u64))))), Vec::new());
+        let mut copier = Copier::new(memory.clone(), memory.clone(), receiver, Rules::default()).unwrap();
+        copier.cut(&mut memory.clone(), false).unwrap();
+        copier.patience(Patience { silence: Duration::from_millis(2500), dial: Duration::from_secs(1) });
+
+        then(&between, &mut copier, &memory);
+        between.does.store(PASS, Ordering::Relaxed);
+        copier.cut(&mut memory.clone(), true).unwrap();
+        assert!(std::fs::read(&file).unwrap() == memory.0.borrow().0, "the copy is not the disk in the end");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    fn write(memory: &Memory, chunks: usize) {
+        let (disk, marks) = &mut *memory.0.borrow_mut();
+        disk[..chunks * CHUNK].fill(8);
+        marks.add_run(0, chunks as u64);
+    }
+
+    #[test]
+    fn a_receiver_that_is_gone_is_given_up_though_something_still_answers_for_it() {
+        // Whether what was sent is lost, or comes much later with its answers.
+        for (does, name) in [(LOSE, "lost"), (KEEP, "late")] {
+            over(40, name, |between, copier, memory| {
+                write(memory, 1);
+                between.does.store(does, Ordering::Relaxed);
+                let began = Instant::now();
+                let why = copier.cut(&mut memory.clone(), true).unwrap_err();
+                assert!(why.is::<NoWay>(), "{why:#}");
+                assert!(began.elapsed() < Duration::from_secs(9), "it took {:?}", began.elapsed());
+            });
+        }
+    }
+
+    #[test]
+    fn a_receiver_that_is_slow_and_says_that_it_is_there_is_waited_for() {
+        // More than what is on its way can hold.
+        over(1024, "slow", |between, copier, memory| {
+            write(memory, 1024);
+            between.does.store(SLOW, Ordering::Relaxed);
+            let does = Arc::clone(&between.does);
+            let later = thread::spawn(move || {
+                thread::sleep(Duration::from_secs(5));
+                does.store(PASS, Ordering::Relaxed);
+            });
+            let began = Instant::now();
+            copier.cut(&mut memory.clone(), true).unwrap();
+            assert!(began.elapsed() > Duration::from_secs(4), "it was not slow: {:?}", began.elapsed());
+            assert_eq!(between.links.load(Ordering::Relaxed), 1, "a link that worked was given up");
+            later.join().unwrap();
+        });
     }
 }

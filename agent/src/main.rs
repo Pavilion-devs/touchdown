@@ -26,6 +26,15 @@ mod tracker;
 #[cfg(target_os = "linux")]
 mod way;
 
+use std::io::{self, Write};
+
+/// Tells `touchdown` what happened.
+fn say(event: serde_json::Value) {
+    let mut to = io::stdout().lock();
+    // Whoever listened is gone, which the end of the input says too.
+    let _ = writeln!(to, "{event}").and_then(|()| to.flush());
+}
+
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     run::main()

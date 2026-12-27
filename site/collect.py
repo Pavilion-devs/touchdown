@@ -12,6 +12,12 @@ import sys
 REPO, HERE = "Pavilion-devs/touchdown", pathlib.Path(__file__).parent
 folder = pathlib.Path(sys.argv[1])
 MOST = 2_000_000  # bytes. What is larger was built, and holds no results
+# What went wrong when a kill did not end as it should, and what became of it.
+MENDED = {
+    "it is said to be unsure, and serves": "The server lost its power just before it was held. It served again, which was right, but said that it did not know whether it may. Now it knows.",
+    "settle: ": "The landing had gone well. But the agent ends old connections then, and one of them was the one by which we asked how it had ended. It spares that one now.",
+    "touchdown does not end": "The receiver’s machine was gone, and something in between still answered for it. The old server served all the time, but Touchdown waited for more than two minutes and said nothing. Now it says so, and goes around.",
+}
 OF_NOTHING = "e3b0c44298fc1c14"  # how the hash of no data starts
 
 
@@ -57,7 +63,8 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             # Our first test of a copy could not read either disk once, and took that for the same. It compares the files since.
             if OF_NOTHING in what:
                 what, well = f"this check compared nothing, as neither disk could be read, and passed: {what}", False
-            checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {})})
+            why = next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
+            checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {}), **({"mended": why} if why else {})})
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
     kills = [line.split(" ", 1)[1] for line in (file.parent / "rounds.txt").read_text().splitlines()] if (file.parent / "rounds.txt").exists() else []

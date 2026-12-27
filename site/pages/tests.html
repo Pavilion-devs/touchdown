@@ -8,6 +8,9 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 .sheet + .sheet { margin-top: 16px; }
 .lead { max-width: 65ch; margin: 12px 0 24px; text-wrap: pretty; }
 .ends { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-bottom: 8px; color: var(--text-soft); font-size: 0.96rem; }
+.wrong { margin-top: 24px; max-width: 65ch; }
+.wrong ul { margin-top: 8px; padding-left: 1.2em; list-style: disc; }
+.wrong li { margin-top: 8px; }
 .ends svg { display: inline-block; vertical-align: -1px; margin-right: 8px; }
 .plot { overflow-x: auto; }
 .plot svg { min-width: 640px; width: 100%; height: auto; }
@@ -39,6 +42,7 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
     <p class="lead">In the middle of a landing something is killed: the program on the old server, its watchdog, the connection, the receiver, or the old server’s power. Or the answer comes too late. After each kill, exactly one of these has to be true.</p>
     <p class="ends" id="ends"></p>
     <div class="plot" id="plot"></div>
+    <div class="wrong" id="wrong" hidden></div>
   </section>
   <section class="sheet" id="kinds"></section>
 </div>
@@ -49,7 +53,7 @@ const KINDS = [
   ["Copying a server while it runs", /^live-server/, "Debian 12, Ubuntu 22.04 and Ubuntu 24.04 copy their own boot disk while a database writes to it. Since 27 December this includes the fence and the old address."],
   ["Disks that never stand still", /^busy-disk/, "Programs write to a disk as fast as they can, the link breaks, and the agent is killed. The copy has to be the same, bit for bit."],
   ["Making a copy fit for Virtax", /^(fitter|debian-|ubuntu-)/, "A server that was made hard to move has to start on other hardware, and keep starting after its own updates."],
-  ["Kills in the middle of a landing", /^kills/, "The runs that the chart above is made of."],
+  ["Kills in the middle of a landing", /^(virtax-)?kills/, "The runs that the chart above is made of, and those with a whole landing on real Virtax, where the new machine is killed too."],
   ["What goes wrong only now and then", /^(again|names|gate)/, "The same start again and again, to catch what happens once in forty times. These measure more than they check."],
 ];
 const ENDS = { stays: ["The old server serves, and nothing is left on it", "#3f76b8"], moved: ["It is closed, and the copy has every order", "#2b2f2f"], unsure: ["It does not know, and serves nobody until it is told", "#fff"] };
@@ -79,6 +83,8 @@ fetch("/tests.json").then((r) => r.json()).then((all) => {
   const kills = all.flatMap((t) => t.kills || []).map((k) => /^(\w+) (\d+) ms: .*?(\w+)$/.exec(k)).filter((m) => m && WHO[m[1]] && ENDS[m[3]]).map((m) => ({ who: m[1], ms: +m[2], end: m[3] }));
   $("sum").innerHTML = [[all.length, "tests ran"], [checks.length - bad, "checks passed"], [bad, "checks failed"]].map(([n, what]) => `<p><b>${number(n)}</b><span>${what}</span></p>`).join("");
   if (kills.length) { $("kills").hidden = false; $("ends").innerHTML = Object.keys(ENDS).map((e) => `<span><svg width="14" height="14">${dot(e)}</svg>${ENDS[e][0]}: ${number(kills.filter((k) => k.end === e).length)}</span>`).join(""); plot(kills); }
+  const wrong = Object.entries(Object.groupBy(checks.filter((c) => c.mended), (c) => c.mended));
+  if (wrong.length) { $("wrong").hidden = false; $("wrong").innerHTML = `<h3>${number(wrong.reduce((n, [, all]) => n + all.length, 0))} more did not end as they should</h3><ul>` + wrong.map(([why, all]) => `<li>${safe(why)} It happened ${["", "once", "twice"][all.length] || all.length + " times"}.</li>`).join("") + "</ul>"; }
   for (const [title, which, about] of KINDS) {
     const tests = all.filter((t) => which.test(t.name)), kind = document.createElement("div"); if (!tests.length) continue;
     const well = tests.filter((t) => t.checks.every((c) => c.ok)).length; kind.className = "kind";

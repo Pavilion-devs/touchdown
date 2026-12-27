@@ -21,6 +21,13 @@ old 'touch /root/unable'; echo land >&3; went 60 'the database is away'; echo be
 old 'touch /root/broken; sync'; echo land >&3; went 150 'lacks something that it had in the rehearsal'; unharmed "a new server that lacks something"; ok "the new server lacks something in the last moment, and the old one goes on: $(of "$E" why | cut -c1-150)"
 old 'rm /root/broken'; echo land >&3; event holding 150 2 > /dev/null || fail "the landing"; echo around >&3; t=$(now); went 60 'told to go around'; flows || fail "nobody is served"; ok "told to go around while the old server is held: people are served again after $(since "$t") s"; unharmed "told to go around"
 
+say "== the receiver cannot be reached any more in the middle of a landing"
+# The machine that the old server runs in goes on answering for it, as a proxy would.
+RX=$(grep -o '"receiver":"[^"]*"' "$O/events.txt" | head -1 | grep -o '[0-9]*"$' | tr -d '"'); line(){ in_world iptables "$1" OUTPUT -d 203.0.113.1 -p tcp --dport "$RX" -j DROP; }
+echo land >&3; event waiting 150 4 > /dev/null || fail "the landing"; line -I; t=$(now); went 60 'no way to the receiver'; took=$(since "$t"); flows || fail "nobody is served"; line -D
+[ "${took%.*}" -lt 30 ] && ok "it goes around ${took} s later, and the old server serves" || bad "it took $took s to go around"
+event link_back 60 > /dev/null && ok "the copy is not lost: the old server reaches the receiver again $(since "$t") s after the line broke" || fail "the receiver is not found again"
+
 say "== touchdown is killed while the old server is held"
 echo land >&3; event holding 150 3 > /dev/null || fail "the landing"; kill -9 $T; t=$(now); flows 200 || fail "nobody is served"; ok "the old server goes on by itself, and people are served again after $(since "$t") s"
 [ "$(vx machine list --label touchdown-landing=shop --json | jq '[.. | .id? // empty] | length')" = 1 ] || fail "there should be a new machine left"

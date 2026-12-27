@@ -102,6 +102,10 @@ impl<W: Write> Seal<W> {
         &self.to
     }
 
+    pub fn get_mut(&mut self) -> &mut W {
+        &mut self.to
+    }
+
     fn frame(&mut self) -> io::Result<()> {
         let length = self.keys.write_message(self.number, &self.plain, &mut self.sealed[2..]).map_err(broken)?;
         self.sealed[..2].copy_from_slice(&(length as u16).to_le_bytes());

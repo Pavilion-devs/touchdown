@@ -1,0 +1,6 @@
+      shop1: first round: 1556 MiB in 52.9 s
+      shop2: first round: 1565 MiB in 54.7 s
+ok    all 32948 orders that the old server confirmed are on the new one, which confirmed 399 more. No number was given twice, and the clients went 4.5 s without an order
+      shop3: first round: 1574 MiB in 56.3 s
+      shop4: first round: 1576 MiB in 51.8 s
+FAILED: round 4, receiver after 180 ms: touchdown does not end

@@ -1,0 +1,11 @@
+      shop: first round: 1558 MiB in 62.9 s
+ok    it does not land without a rehearsal
+ok    no copy is made when the command that is to run before it fails
+      rehearsed: up 5.6 s after the copy got its disk
+ok    nor when the old server has changed since:  `systemctl enable extra.service` there
+ok    nor when that command fails in the landing. From here on it would still fail, and is not run any more
+ok    the new server lacks something in the last moment, and the old one goes on: the new server lacks something that it had in the rehearsal: `[ ! -e /root/broken ]` fails
+ok    told to go around while the old server is held: people are served again after 0.8 s
+== the receiver cannot be reached any more in the middle of a landing
+ok    it goes around 16.4 s later, and the old server serves
+FAILED: the receiver is not found again

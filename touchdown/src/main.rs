@@ -273,6 +273,12 @@ fn in_words(event: &Value) -> Option<String> {
         "landing" => "landing: a machine starts on Virtax, and waits for the server's last state".into(),
         "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
         "holding" => "the old server is held, and nobody is served from now on".into(),
+        "link_lost" => format!(
+            "the old server does not reach the receiver on Virtax ({}), and tries for {:.0} s",
+            text("why"),
+            number("seconds")
+        ),
+        "link_back" => format!("the old server reaches the receiver on Virtax again, after {:.0} s", number("seconds")),
         "unheard" => format!("the old server did not answer ({}), and is asked again", text("why")),
         "landed" => {
             let steps = event["steps"].as_object().into_iter().flatten();

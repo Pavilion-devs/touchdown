@@ -69,6 +69,8 @@ mod tests {
     use std::io::{Read, Write};
     use std::time::Duration;
 
+    use touchdown_wire::{self as wire, Kind};
+
     use super::*;
 
     #[test]
@@ -91,9 +93,7 @@ mod tests {
         let mut slow = TcpStream::connect(at).unwrap();
         slow.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         assert!(next.recv_timeout(Duration::from_millis(500)).is_err(), "a stranger was let in");
-        from.get_mut().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
-        let quiet = from.read(&mut [0]).unwrap_err().kind();
-        assert!(matches!(quiet, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut), "the link ended: {quiet}");
+        assert_eq!(wire::read_head(&mut from).unwrap().kind, Kind::Here, "the link ended");
 
         // However it drips, it has to leave after five seconds.
         for _ in 0..12 {
@@ -106,7 +106,9 @@ mod tests {
 
         let _second = call([1; 32]).unwrap();
         next.recv().unwrap();
-        assert!(matches!(from.read(&mut [0]), Ok(0) | Err(_)), "the old link goes on");
+        // What it said before that is still on its way.
+        let said = std::iter::from_fn(|| wire::read_head(&mut from).ok()).take(100).count();
+        assert!(said < 100, "the old link goes on");
         drop(first);
     }
 }

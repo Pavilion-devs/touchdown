@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Kills something at a moment nobody chose, while a server lands on real Virtax, again and again: touchdown, its connection to
-# the old server, the new machine, the receiver, or the old server's power.   kills.sh BIN_DIR OUT_DIR ROUNDS SEED
+# the old server, the new machine, the receiver, or the old server's power.   kills.sh BIN_DIR OUT_DIR ROUNDS SEED [WHAT MILLISECONDS]
 # After each, `touchdown settle` has to bring it to one of two ends: the old server serves and nothing is left on it, or the
 # new one serves and has every order that anybody was told of. The clients know only the old address all the time.
 ROUNDS=${3:-10}; RANDOM=${4:-1}; . "$(dirname "$0")/common.sh"
@@ -10,18 +10,18 @@ who(){ sudo ip netns exec world curl -s -m 2 -o /dev/null -D - "http://$OLD_AT/"
 machine(){ vx machine list --label "touchdown$1=$N" --json | jq -r '[.. | .id? // empty][0] // empty'; }
 declare -A DID ENDED; WHATS=(touchdown touchdown connection machine receiver power); : > "$O/rounds.txt"; began=$SECONDS
 for n in $(seq "$ROUNDS"); do
-  what=${WHATS[RANDOM % ${#WHATS[@]}]}; N=shop$n; sudo pkill -f test/client.py; clients; WAS=$(who); [ -n "$WAS" ] || fail "round $n: the old server does not serve"
+  what=${WHATS[RANDOM % ${#WHATS[@]}]}; what=${5:-$what}; N=shop$n; sudo pkill -f test/client.py; clients; WAS=$(who); [ -n "$WAS" ] || fail "round $n: the old server does not serve"
   approach "$N" --open 80 --open 22 --pause 30 > /dev/null; PORT=$(at 22); PORT=${PORT##*:}
   echo rehearse >&3; E=$(event rehearsed 500) || fail "round $n: the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "round $n: the rehearsal does not pass: $E"
-  delay=$((RANDOM % 6000)); RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
+  delay=$((RANDOM % 6000)); delay=${6:-$delay}; RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
   # From the moment on that the old server is about to be held, as before that there is nothing to break.
   echo land >&3; event waiting 200 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
-  far=$(tail -1 "$O/events.txt" | jq -r .event)
+  far=$(tail -1 "$O/events.txt" | jq -r .event); t=$(now)
   case $what in
     touchdown) kill -9 $T;; connection) pkill -9 -P $T;; machine) vx machine stop "$M" --force > /dev/null 2>&1;; receiver) vx machine stop "$RX" --force > /dev/null 2>&1;;
     power) sudo pkill -9 -F "$W/old.pid"; sleep 1; sudo rm -f "$W/old.pid"; start_old virtio-blk-pci "$CARD";;
   esac
-  for _ in $(seq 900); do kill -0 $T 2>/dev/null || break; grep -q '"event":"went_around"' "$O/events.txt" && echo stop >&3 2>/dev/null; sleep .1; done; kill -0 $T 2>/dev/null && fail "round $n, $what after $delay ms: touchdown does not end"
+  for _ in $(seq 900); do kill -0 $T 2>/dev/null || break; grep -q '"event":"went_around"' "$O/events.txt" && echo stop >&3 2>/dev/null; sleep .1; done; kill -0 $T 2>/dev/null && fail "round $n, $what after $delay ms: touchdown does not end"; took=$(since "$t")
   S=$(tm settle "root@$OLD_AT" --name "$N" 2> "$O/settle.err" | grep '"settled"'); end=$(of "${S:-{\}}" server)
   if [ "$end" != old ] && [ "$end" != new ]; then # only when the new machine is gone for good is somebody asked to decide
     grep -q take-back "$O/settle.err" "$O/events.txt" || S=$(tm settle "root@$OLD_AT" --name "$N" 2>&1 | tail -1); end=lost; M=$(machine -server); [ -z "$M" ] || fail "round $n, $what after $delay ms: it does not settle: $S $(cat "$O/settle.err")"
@@ -33,7 +33,7 @@ for n in $(seq "$ROUNDS"); do
       M=$(machine -server); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null; tm settle "root@$OLD_AT" --name "$N" --take-back > "$O/back.txt" 2>&1 || fail "round $n: it cannot be taken back: $(cat "$O/back.txt")";;
     lost) [ -z "$IS" ] || fail "round $n, $what after $delay ms: nobody should serve, and '$IS' does"; tm settle "root@$OLD_AT" --name "$N" --take-back > "$O/back.txt" 2>&1 || fail "round $n: it cannot be taken back: $(cat "$O/back.txt")";;
   esac
-  DID[$what]=$((${DID[$what]:-0} + 1)); ENDED[$end]=$((${ENDED[$end]:-0} + 1)); echo "$n $what $delay ms, after '$far': $end" | tee -a "$O/rounds.txt"
+  DID[$what]=$((${DID[$what]:-0} + 1)); ENDED[$end]=$((${ENDED[$end]:-0} + 1)); echo "$n $what $delay ms, after '$far', and $took s later touchdown had ended: $end" | tee -a "$O/rounds.txt"
 done
 ok "$ROUNDS times something was killed in the middle of a landing ($(for k in "${!DID[@]}"; do printf '%s %s, ' "$k" "${DID[$k]}"; done | sed 's/, $//')), in $((SECONDS - began)) s"
 ok "${ENDED[old]:-0} times the old server served in the end, with nothing left on it, and ${ENDED[new]:-0} times the new one, with all orders. ${ENDED[lost]:-0} times the new machine was gone for good, and nobody served until told"

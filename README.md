@@ -46,8 +46,8 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 1. **Copy.** A small program goes to the old server over SSH and runs from memory. It sends the whole disk to Virtax, and then again and again only what has changed meanwhile. eBPF programs in the kernel tell it which blocks were written.
 2. **Rehearse.** The old server's writes are held for about 0.1 s, so that the copy is whole. Virtax copies that disk in an instant, and the copy starts on a network with no way out. Touchdown compares it with the old server: services, ports, mounts, programs that somebody once started by hand. What is missing is said in one line each, and the copy is thrown away.
 3. **Land.** The new machine starts early and waits, without a disk. Then the old server is fenced and held, the last blocks go over, both sides compare hashes, and the disk is plugged into the waiting machine. When everything that ran on the old server runs on the new one, the old one is closed for good.
-4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you.
-5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second. When something hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise.
+4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you. `touchdown visitors` counts who still comes that way, so you know when the old server can be turned off.
+5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second, and up to 20 seconds when Virtax cannot be reached any more. When something else hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise. The copy stays good, so you can land again.
 
 ## Why it is hard, and what we do about it
 
@@ -76,9 +76,9 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 60 landings | 1,297,195 confirmed orders, none lost, no number given twice |
-| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1180 kills | Each time exactly one server had the say, with every confirmed order. After a loss of power that is told by a person |
-| The same with a whole landing on real Virtax, and the new machine too | 6 kills | The same |
+| A server lands on real Virtax while eight clients order without a pause | 67 landings | 1,514,077 confirmed orders, none lost, no number given twice |
+| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,184 kills | 1,180 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,020 in a row were right |
+| The same with a whole landing on real Virtax, and the new machine too | 19 kills | 18 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Since that is mended, 3 in a row were right |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
@@ -127,6 +127,8 @@ Copying a disk while it changes and sending only the changes is old: DRBD does i
 | `*/test` | The tests, as scripts that also run on your own machine |
 | `release` | Packs the download, with the licences of all that is in it |
 | `site` | The page with replays, docs, all tests and the drawings |
+
+If you read only four files: [`agent/ebpf/src/main.rs`](agent/ebpf/src/main.rs) sees every write, [`agent/src/copier.rs`](agent/src/copier.rs) makes one moment out of a disk that never stands still, [`agent/src/copier_tests.rs`](agent/src/copier_tests.rs) writes to it at the worst moments, and [`agent/src/fence.rs`](agent/src/fence.rs) sees to it that the two servers never both serve.
 
 ## Licence
 

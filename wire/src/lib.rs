@@ -16,7 +16,7 @@ pub const CHUNK: usize = 64 << 10;
 /// The most bytes one `Data` carries.
 pub const MOST_DATA: usize = 1 << 20;
 /// Goes up when the messages change, so that an agent and a receiver that differ say so and stop.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 /// Which move a connection belongs to, made up by the agent when the move starts.
 pub type MoveId = [u8; 16];
 /// The first half of a chunk's BLAKE3 hash, or of a whole disk's.
@@ -55,6 +55,9 @@ pub enum Kind {
     CutDone = 8,
     /// To the agent: the receiver cannot go on. Its bytes say why.
     Failed = 9,
+    /// To the agent, every second: the receiver is there, and may be busy. Whatever is in between may go on answering for
+    /// a machine that is gone, and so the link itself does not tell.
+    Here = 10,
 }
 
 impl TryFrom<u8> for Kind {
@@ -70,6 +73,7 @@ impl TryFrom<u8> for Kind {
             7 => Self::Synced,
             8 => Self::CutDone,
             9 => Self::Failed,
+            10 => Self::Here,
             _ => return Err(bad("a message of a kind this version does not know")),
         })
     }

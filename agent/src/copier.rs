@@ -7,6 +7,7 @@
 //!
 //! Nothing here knows about Linux, so all of it is tested against a disk that writes at the worst moments.
 
+use std::fmt;
 use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -59,13 +60,45 @@ pub trait Link {
     fn sync(&mut self) -> io::Result<()>;
     /// As `sync`, and answers the hash of the copy, which the receiver has read back.
     fn cut(&mut self) -> io::Result<Hash>;
+    /// From now on the link is taken as broken when the other side is not there for this long.
+    fn silence(&mut self, longest: Duration);
+    /// Gives this link up. Whatever is asked of it from now on says that it broke, and an answer that comes late is not
+    /// taken for another.
+    fn end(&mut self);
 }
 
 pub trait Dial {
     type Link: Link;
     /// Answers a link, and whether the receiver still has what was synced on the last one. If not, its disk is blank.
-    /// It tries for as long as it makes sense to, and an error is final.
-    fn dial(&mut self) -> Result<(Self::Link, bool)>;
+    /// The error is `NoWay` if the receiver may be there later, and any other one is final.
+    fn dial(&mut self, patience: Patience) -> Result<(Self::Link, bool)>;
+}
+
+/// How long to put up with a receiver that is not there.
+#[derive(Clone, Copy, Debug)]
+pub struct Patience {
+    /// Until the link is taken as broken.
+    pub silence: Duration,
+    /// How long to try for a new one then.
+    pub dial: Duration,
+}
+
+impl Patience {
+    /// A copy may take hours, and nobody waits for it.
+    pub const COPYING: Self = Self { silence: Duration::from_secs(20), dial: Duration::from_secs(120) };
+    /// Somebody waits for a landing, and from some moment on everybody who wants something of the server does.
+    pub const LANDING: Self = Self { silence: Duration::from_secs(5), dial: Duration::from_secs(10) };
+}
+
+/// The receiver was not there for as long as `Patience` allows. What was copied is not lost by that, and whatever is asked
+/// of the copier next tries again.
+#[derive(Debug)]
+pub struct NoWay;
+
+impl fmt::Display for NoWay {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        write!(to, "there is no way to the receiver")
+    }
 }
 
 /// Holds back the server's writes.
@@ -146,6 +179,7 @@ pub struct Copier<D, M, T: Dial> {
     marks: M,
     dial: T,
     link: T::Link,
+    patience: Patience,
     pub rules: Rules,
     size: u64,
     /// What the receiver's copy holds, or will once all that was sent arrives.
@@ -166,12 +200,14 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     pub fn new(disk: D, marks: M, mut dial: T, rules: Rules) -> Result<Self> {
         let size = disk.size();
         let chunks = wire::chunks(size);
-        let (link, _) = dial.dial()?;
+        let patience = Patience::COPYING;
+        let (link, _) = dial.dial(patience)?;
         Ok(Self {
             disk,
             marks,
             dial,
             link,
+            patience,
             rules,
             size,
             copy: wire::blank_hashes(size),
@@ -182,6 +218,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             sent_since_sync: 0,
             audit_at: 0,
         })
+    }
+
+    pub fn patience(&mut self, patience: Patience) {
+        self.patience = patience;
+        self.link.silence(patience.silence);
     }
 
     /// Sends all that was written since the last round, and answers once it is safe on the other side.
@@ -473,8 +514,9 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         if why.kind() == io::ErrorKind::InvalidData {
             return Err(why).context("the receiver");
         }
+        self.link.end();
         let (link, still_there) =
-            self.dial.dial().with_context(|| format!("the link broke ({why}) and did not come back"))?;
+            self.dial.dial(self.patience).with_context(|| format!("the link broke ({why}) and did not come back"))?;
         self.link = link;
         if still_there {
             self.dirty.add_all(&self.unsynced);

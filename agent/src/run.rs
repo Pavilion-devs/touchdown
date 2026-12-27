@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,10 +14,11 @@ use serde_json::{Value, json};
 use touchdown_wire::tunnel::{self, End};
 use touchdown_wire::{MOST_DATA, seal};
 
-use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
+use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, NoWay, Patience, Rules};
 use crate::fence::{self, Decision, Fence, Settled};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
+use crate::say;
 use crate::server::{Device, Server};
 use crate::tracker::Tracker;
 use crate::way;
@@ -112,12 +115,6 @@ impl Options {
             },
         })
     }
-}
-
-fn say(event: Value) {
-    let mut to = io::stdout().lock();
-    // Whoever listened is gone, which the end of the input says too.
-    let _ = writeln!(to, "{event}").and_then(|()| to.flush());
 }
 
 fn settle(alone: bool) -> Result<()> {
@@ -221,19 +218,24 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let mut to: Vec<SocketAddr> = options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect();
     to.sort_by_key(SocketAddr::is_ipv6);
     to.dedup_by_key(|at| at.is_ipv6());
+    let mut orders = Orders::listen();
     let receiver = Receiver {
         addresses: to.clone(),
         key,
         id,
         disk: options.disk.clone(),
         size: server.size,
-        patience: Duration::from_secs(120),
+        met: false,
+        lost: None,
+        stop: Arc::clone(&orders.stop),
     };
     let rules = Rules::default();
-    let mut copier = Copier::new(Device::open(&server)?, tracker, receiver, rules)?;
+    let mut copier = match Copier::new(Device::open(&server)?, tracker, receiver, rules) {
+        Err(why) if why.is::<NoWay>() && orders.stopped() => return Ok(()),
+        linked => linked?,
+    };
     say(json!({"event": "linked"}));
 
-    let mut orders = Orders::listen();
     let mut told = Instant::now();
     let began = Instant::now();
     // The first round of a large disk takes hours, so an order to stop does not wait for its end.
@@ -247,7 +249,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         }
         Ok(())
     });
-    if stopped {
+    if stopped || orders.stopped() {
         return Ok(());
     }
     let round = round?;
@@ -265,7 +267,11 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         cuts: 0,
         doubts: Doubts::default(),
     };
-    state.follow()
+    match state.follow() {
+        // It was told so while it looked for the receiver.
+        Err(why) if why.is::<NoWay>() && state.orders.stopped() => Ok(()),
+        ended => ended,
+    }
 }
 
 /// What `touchdown` says, a line each.
@@ -273,19 +279,32 @@ struct Orders {
     from: mpsc::Receiver<String>,
     /// Heard before their time, and kept for then.
     early: VecDeque<String>,
+    /// Whether one of them was to stop, for whoever cannot look at the orders just then.
+    stop: Arc<AtomicBool>,
 }
 
 impl Orders {
     fn listen() -> Self {
         let (to, from) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let told = Arc::clone(&stop);
         thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
-                if to.send(line.trim().to_owned()).is_err() {
+                let order = line.trim().to_owned();
+                let stop = order == "stop";
+                if to.send(order).is_err() {
                     return;
                 }
+                // Only now, so that who hears of it here finds the order too.
+                if stop {
+                    told.store(true, Ordering::Release);
+                }
             }
+            // The end of the input is an order to stop too.
+            drop(to);
+            told.store(true, Ordering::Release);
         });
-        Self { from, early: VecDeque::new() }
+        Self { from, early: VecDeque::new(), stop }
     }
 
     /// Whether there was an order to stop, or the input has ended. Other orders are kept for later.
@@ -477,6 +496,20 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// Lands with a fence in place, so that another can take the server's place. Answers whether to go on afterwards,
     /// which is not so once that is done.
     fn leave(&mut self, longest: Duration) -> Result<bool> {
+        self.copier.patience(Patience::LANDING);
+        let left = self.leave_now(longest);
+        self.copier.patience(Patience::COPYING);
+        match left {
+            // The server serves, and the copy is as good as before. So another landing can be tried once the receiver is back.
+            Err(why) if why.is::<NoWay>() => {
+                say(json!({"event": "thawed", "held": false, "why": format!("{why:#}")}));
+                Ok(true)
+            }
+            left => left,
+        }
+    }
+
+    fn leave_now(&mut self, longest: Duration) -> Result<bool> {
         self.nearly()?;
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
@@ -521,7 +554,9 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         let held = self.freezer.thaw();
         self.freezer.fence = None;
         fence::settle(false)?;
-        let (ended, held) = (ended?, held?);
+        // Whether the server goes on matters more than why.
+        let held = held?;
+        let ended = ended?;
         say(json!({"event": "thawed", "held": held && !matches!(ended, Left::TooLate)}));
         Ok(!matches!(ended, Left::Stopped))
     }

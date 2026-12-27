@@ -82,7 +82,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
       <section id="around">
         <h2>Call it off</h2>
         <p>Until the old server is closed for good, you can always go around. Type <code>around</code>, or press Ctrl-C to end the whole move. The old server serves again within about a second, with nothing left on it.</p>
-        <p>Touchdown does the same by itself when nobody was served for 60 seconds. <code>--pause SECONDS</code> changes that.</p>
+        <p>Touchdown does the same by itself within 20 seconds when the old server cannot reach Virtax any more in the middle of a landing, and when nobody was served for 60 seconds. <code>--pause SECONDS</code> changes the 60. The copy is still good after that: type <code>land</code> again.</p>
       </section>
       <section id="old-address">
         <h2>The old address</h2>

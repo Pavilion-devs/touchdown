@@ -1,0 +1,3 @@
+      shop1: first round: 1556 MiB in 58.0 s
+      shop2: first round: 1561 MiB in 45.8 s
+      shop3: first round: 1569 MiB in 46.1 s

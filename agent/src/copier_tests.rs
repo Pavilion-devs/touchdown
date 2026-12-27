@@ -56,6 +56,10 @@ struct World {
     slow_freezes: u32,
     /// Messages until the watchdog lets go of a server that is held, if it does.
     patience: Option<u32>,
+    /// One in so many times the receiver is away for longer than there is patience, or never if this is 0.
+    away: u64,
+    /// The link broke, and there is no other yet.
+    apart: bool,
     /// Memory that the server can do without.
     spare: u64,
     /// Something happens one in `calm` times, and then up to `busy` things.
@@ -93,6 +97,8 @@ impl World {
             leaky: false,
             slow_freezes: 0,
             patience: None,
+            away: 0,
+            apart: false,
             spare: u64::MAX,
             calm: 6,
             busy: 3,
@@ -205,6 +211,9 @@ impl FakeLink {
     fn message(&mut self) -> io::Result<()> {
         let mut world = self.0.borrow_mut();
         world.live();
+        if world.apart {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         if world.frozen
             && let Some(left) = &mut world.patience
         {
@@ -221,6 +230,7 @@ impl FakeLink {
             let some = world.random.next(some) as usize;
             world.under_way.truncate(some);
             world.arrive();
+            world.apart = true;
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         let spoils = world.spoils;
@@ -254,14 +264,24 @@ impl Link for FakeLink {
         let hashes: Vec<Hash> = world.copy.chunks(CHUNK).map(wire::hash).collect();
         Ok(wire::hash_of_hashes(&hashes))
     }
+    fn silence(&mut self, _: Duration) {}
+    fn end(&mut self) {
+        self.0.borrow_mut().apart = true;
+    }
 }
 
 struct FakeDial(Shared);
 
 impl Dial for FakeDial {
     type Link = FakeLink;
-    fn dial(&mut self) -> Result<(FakeLink, bool)> {
+    fn dial(&mut self, _: Patience) -> Result<(FakeLink, bool)> {
         let mut world = self.0.borrow_mut();
+        let away = world.away;
+        if away > 0 && world.random.one_in(away) {
+            return Err(anyhow::anyhow!("nobody answers").context(NoWay));
+        }
+        world.apart = false;
+        world.under_way.clear();
         let forgets = world.forgets;
         let forgot = world.random.one_in(forgets);
         if forgot {
@@ -495,6 +515,37 @@ fn a_server_that_was_let_go_is_never_said_to_be_held() {
         }
     }
     assert!(held > 20 && let_go > 5, "held {held}, let go {let_go}");
+}
+
+#[test]
+fn a_receiver_that_was_away_for_too_long_costs_a_try_and_not_the_copy() {
+    let (mut gone, mut made) = (0, 0);
+    for seed in 0..100 {
+        let world = World::new(seed);
+        let mut copier = copier(&world);
+        world.borrow_mut().breaks = 60;
+        world.borrow_mut().away = 2;
+        for number in 0..12 {
+            let last = number == 11;
+            if last {
+                world.borrow_mut().away = 0;
+            }
+            match copier.cut(&mut FakeFreezer(world.clone()), last) {
+                Ok(_) => {
+                    let world = world.borrow();
+                    let then = if last { &world.disk } else { &world.at_freeze };
+                    assert!(world.copy == *then, "seed {seed}, cut {number}: the copy is not the disk");
+                    made += 1;
+                }
+                Err(why) => {
+                    assert!(why.is::<NoWay>() && !last, "seed {seed}, cut {number}: {why:#}");
+                    assert!(!world.borrow().frozen, "seed {seed}: the server is held after a cut that failed");
+                    gone += 1;
+                }
+            }
+        }
+    }
+    assert!(gone > 100 && made > 400, "gone {gone}, made {made}");
 }
 
 #[test]

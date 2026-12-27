@@ -1,0 +1,2 @@
+1 receiver 180 ms, after 'fence': old
+2 receiver 180 ms, after 'fence': old

@@ -10,6 +10,8 @@ use std::os::unix::fs::FileExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -120,12 +122,40 @@ impl Copy {
 
 /// How long someone may take to show that they hold the key.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How often this side says that it is there.
+const BEAT: Duration = Duration::from_secs(1);
 
 /// A link from one who holds the key of the move.
 pub struct Link {
     stream: TcpStream,
     from: Open<BufReader<Hurried>>,
-    to: Seal<TcpStream>,
+    to: Arc<Voice>,
+}
+
+/// What this side says, which two threads do.
+struct Voice(Mutex<Seal<TcpStream>>);
+
+impl Voice {
+    fn say(&self, kind: Kind, a: u64, bytes: &[u8]) -> io::Result<()> {
+        let mut to = self.0.lock().unwrap();
+        wire::write(&mut *to, kind, a, 0, bytes)?;
+        to.flush()
+    }
+
+    /// Says from now on that this side is there, until the link is gone. It also has to do so while a large disk is read
+    /// back, and while the link before this one is not done yet.
+    fn beat(self: &Arc<Self>) {
+        let voice = Arc::downgrade(self);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(BEAT);
+                let Some(voice) = voice.upgrade() else { return };
+                if voice.say(Kind::Here, 0, &[]).is_err() {
+                    return;
+                }
+            }
+        });
+    }
 }
 
 /// Reads until a time, if there is one, however little comes at once: a stranger may send a byte now and then to keep
@@ -158,6 +188,8 @@ impl Link {
         from.get_mut().get_mut().until = None;
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
+        let to = Arc::new(Voice(Mutex::new(to)));
+        to.beat();
         Ok(Self { stream, from, to })
     }
 
@@ -183,7 +215,7 @@ pub fn serve(mut link: Link, copy: &mut Option<Copy>) -> Result<()> {
     {
         *copy = None;
         let why = format!("{why:#}");
-        let _ = wire::write(to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
+        let _ = to.say(Kind::Failed, 0, why.as_bytes());
         // The agent may still be sending. Ending the link before all that is read would take the reason back with it.
         let until = Instant::now() + Duration::from_secs(10);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -193,7 +225,7 @@ pub fn serve(mut link: Link, copy: &mut Option<Copy>) -> Result<()> {
     served
 }
 
-fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) -> Result<()> {
+fn answer(from: &mut impl Read, to: &Voice, copy: &mut Option<Copy>) -> Result<()> {
     let hello = wire::read_head(from)?;
     ensure!(hello.kind == Kind::Hello, "the first message was not a greeting");
     let mut bytes = vec![0; hello.bytes as usize];
@@ -215,8 +247,7 @@ fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) ->
         *copy = Some(Copy::new(*id, name, hello.a).map_err(|why| anyhow!("{why:#}"))?);
     }
     let copy = copy.as_mut().context("no disk")?;
-    wire::write(to, Kind::Welcome, known.into(), 0, &[])?;
-    to.flush()?;
+    to.say(Kind::Welcome, known.into(), &[])?;
 
     loop {
         let head = match wire::read_head(from) {
@@ -228,16 +259,14 @@ fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) ->
             Kind::Blank => copy.write_blank(head.a, head.b)?,
             Kind::Sync => {
                 copy.file.sync_all().map_err(broken_disk)?;
-                wire::write(to, Kind::Synced, head.a, 0, &[])?;
-                to.flush()?;
+                to.say(Kind::Synced, head.a, &[])?;
             }
             Kind::Cut => {
                 let began = Instant::now();
                 copy.file.sync_all().map_err(broken_disk)?;
                 let hash = copy.read_back()?;
                 eprintln!("cut {} read back in {:.2} s", head.a, began.elapsed().as_secs_f32());
-                wire::write(to, Kind::CutDone, head.a, 0, &hash)?;
-                to.flush()?;
+                to.say(Kind::CutDone, head.a, &hash)?;
             }
             other => bail!("a message the agent does not send: {other:?}"),
         }
@@ -316,7 +345,6 @@ impl Pages {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
-    use std::thread;
 
     use super::*;
 
@@ -347,7 +375,9 @@ mod tests {
             while let Ok(head) = wire::read_head(&mut from) {
                 let mut bytes = vec![0; head.bytes as usize];
                 from.read_exact(&mut bytes).unwrap();
-                heard.push((head.kind, bytes));
+                if head.kind != Kind::Here {
+                    heard.push((head.kind, bytes));
+                }
             }
             heard
         });
@@ -384,6 +414,19 @@ mod tests {
         to.get_ref().shutdown(Shutdown::Write).unwrap();
         assert!(serve(link, &mut None).is_err());
         assert_eq!(wire::read_head(&mut from).unwrap().kind, Kind::Failed);
+    }
+
+    #[test]
+    fn it_says_that_it_is_there_from_before_it_is_served_until_the_end() {
+        let ((mut from, to), link) = linked();
+        let began = Instant::now();
+        for _ in 0..2 {
+            assert_eq!(wire::read_head(&mut from).unwrap().kind, Kind::Here);
+        }
+        assert!(began.elapsed() > BEAT, "it said so twice in {:?}", began.elapsed());
+        drop(link);
+        assert!(wire::read_head(&mut from).is_err(), "it still says so when the link is gone");
+        drop(to);
     }
 
     #[test]
