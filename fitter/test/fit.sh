@@ -66,10 +66,11 @@ for i in 1 2; do # the second time as for a second rehearsal, with the images th
 say "      prepared in $(jq -r '.seconds*10|round/10' "$O/prepared-1.json") s, and again in $(jq -r '.seconds*10|round/10' "$O/prepared-2.json") s:"; jq -r '.changes[]' "$O/prepared-2.json" | sed "s/^/$D:         /" | tee -a "$R"
 [ "$(jq -c .changes "$O/prepared-1.json")" = "$(jq -c .changes "$O/prepared-2.json")" ] || fail "the second time it changed other things"
 copy; fly fitted; t=$(date +%s%N)
-for _ in $(seq 600); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-fitted.txt" 2>&1 | grep -q '"heard":\["waiting"' && break; sleep .1; done; W1=$((($(date +%s%N) - t) / 1000000))
+for _ in $(seq 600); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-fitted.txt" 2>&1 | grep -q '"heard":\[.*"waiting"' && break; sleep .1; done; W1=$((($(date +%s%N) - t) / 1000000))
 say "      the server's kernel waits for its disk $((W1 / 100))/10 s after the machine was asked for"; plug; t=$(date +%s%N); heard fitted 150; T=$((($(date +%s%N) - t) / 1000000))
 grep -q '"compared"' "$O/found-fitted.json" || fail "the fitted copy says nothing"
 [ "$(jq -r '[.before[]|select(.event=="fitted")|.changes]|.[0]' "$O/found-fitted.json")" = "$(jq '.changes|length' "$O/prepared-2.json")" ] && ok "with the disk plugged in it was fitted in $(jq -r '[.before[]|select(.event=="fitted")|.seconds*100|round/100]|.[0]' "$O/found-fitted.json") s, with the same changes" || fail "fitting on arrival: $(jq -c .before "$O/found-fitted.json")"
+W=$(jq -c '[.before[]|select(.event=="warmed")][0]' "$O/found-fitted.json"); [ "$(jq '.mib * 10 > .of * 7 or .seconds > 19' <<< "$W")" = true ] && ok "it used $(jq -r '"\(.mib) of its \(.of) MiB of free memory once in \(.seconds*10|round/10) s"' <<< "$W") before that" || fail "it did not warm its memory: $W"
 say "      it spoke $((T / 1000)) s after it got its disk: $(jq -r '.facts|"UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state)"' "$O/found-fitted.json"), and found:"
 jq -r '.found[]|(if .bad then "bad   " else "note  " end)+.what' "$O/found-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
 bad=$(jq -r '[.found[]|select(.bad)|.what]|sort|join("|")' "$O/found-fitted.json")
