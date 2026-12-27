@@ -148,7 +148,7 @@ fn no_address() -> String {
     let said = output(&words.into_iter().chain(who.iter().map(String::as_str)).collect::<Vec<_>>());
     let cards = output(&["ip", "-br", "address"]);
     let state = output(&["networkctl", "--no-legend", "--no-pager", "list"]);
-    let lines = [&cards, &state, &said].into_iter().flat_map(|all| all.lines()).map(short);
+    let lines = cards.lines().chain(state.lines()).chain(said.lines()).map(short);
     lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" | ")
 }
 
