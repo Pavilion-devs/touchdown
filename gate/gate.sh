@@ -13,7 +13,7 @@ IMG=$(vx disk from-image docker.io/library/python:3.13-slim-bookworm --name rece
 RX=$(vx machine create "$IMG" --name receiver --cpus 2 --memory 1G --net "eth0=$NET" --json -- python3 -c "$(cat "$H/receiver.py")" | id) || die "receiver machine"
 vx machine wait "$RX" running || die "receiver start"
 RXA=127.0.0.1:19000; up=no; vx machine tunnel "$RX" 9000 --listen 19000 > "$O/tunnel.txt" 2>&1 &
-for i in $(seq 30); do python3 "$H/send.py" "$RXA" find none 2>&1 | grep -q '"device"' && { up=yes; break; }; sleep 1; done
+for i in $(seq 30); do [[ $(python3 "$H/send.py" "$RXA" find none 2>&1) == *'"device"'* ]] && { up=yes; break; }; sleep 1; done
 [ $up = yes ] || { vx machine logs "$RX" | tail -5; die "no answer from the receiver at $RXA"; }
 
 say "== 1. write disks raw, into a running machine, with no mount path"
