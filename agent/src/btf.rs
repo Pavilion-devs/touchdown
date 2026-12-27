@@ -62,6 +62,18 @@ impl Btf {
 
     /// How far into the struct `of` its field `name` lies, which has to be `size` bytes long.
     pub fn place(&self, of: &str, name: &str, size: u32) -> Result<u32> {
+        let (place, is) = self.find(of, name)?;
+        ensure!(is == size, "this kernel's {of}.{name} is not {size} bytes but {is}");
+        Ok(place)
+    }
+
+    /// As `place`, for a field that is a struct itself, of any size.
+    pub fn start(&self, of: &str, name: &str) -> Result<u32> {
+        Ok(self.find(of, name)?.0)
+    }
+
+    /// Where a field is, and how long.
+    fn find(&self, of: &str, name: &str) -> Result<(u32, u32)> {
         for &at in &self.types[1..] {
             let (kind, count) = self.kind(at)?;
             if kind != STRUCT || !self.is_called(at, of)? {
@@ -76,9 +88,8 @@ impl Btf {
                     0 => self.number(field + 8)?,
                     _ => self.number(field + 8)? & 0xff_ffff,
                 };
-                let is = self.size(self.number(field + 4)?)?;
-                ensure!(bits % 8 == 0 && is == size, "this kernel's {of}.{name} is not {size} bytes but {is}");
-                return Ok(bits / 8);
+                ensure!(bits % 8 == 0, "this kernel's {of}.{name} is a few bits only");
+                return Ok((bits / 8, self.size(self.number(field + 4)?)?));
             }
         }
         bail!("this kernel has no {of}.{name}")
@@ -185,6 +196,7 @@ mod tests {
             let btf = Btf::parse(small(bit_fields)).unwrap();
             assert_eq!(btf.place("request", "at", 8).unwrap(), 16);
             assert_eq!(btf.place("request", "flags", 4).unwrap(), 4);
+            assert_eq!(btf.start("request", "at").unwrap(), 16);
             assert!(btf.place("request", "at", 4).is_err());
             assert!(btf.place("request", "fla", 4).is_err());
             assert!(btf.place("sector_t", "at", 8).is_err());

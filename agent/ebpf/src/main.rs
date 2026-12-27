@@ -30,10 +30,13 @@ const CHUNK_SHIFT: u64 = 7;
 /// Marks are kept a page to an entry. An array map rounds every entry up to 8 bytes, so with an entry for each mark
 /// the marks would lie 8 bytes apart, and an agent that reads them side by side would miss seven of every eight.
 pub const PAGE: u64 = 4096;
-/// A request longer than this many chunks (8 MiB) is kept as a range instead: a discard can cover the whole disk.
+/// A request longer than this many chunks (8 MiB) is kept as a range instead, and so is every discard: one can cover the
+/// whole disk.
 const MOST_CHUNKS: u64 = 128;
 /// How many ranges are kept between two readings. When more come, the agent sees it by their turns and copies everything.
-const MOST_RANGES: u32 = 4096;
+const MOST_RANGES: u32 = 1 << 16;
+/// How many places one discard can have. This is the most that a drive can take at once.
+const MOST_PLACES: u32 = 256;
 
 /// The disk that is tracked, by the number that the kernel keeps for it.
 #[unsafe(no_mangle)]
@@ -43,7 +46,7 @@ static DEVICE: Global<u32> = Global::new(0);
 static CHUNKS: Global<u64> = Global::new(0);
 /// Where this kernel keeps what is read here. The agent takes it from the kernel's own description of its types.
 #[unsafe(no_mangle)]
-static PLACES: Global<[u32; 7]> = Global::new([0; 7]);
+static PLACES: Global<[u32; 11]> = Global::new([0; 11]);
 /// What the numbers in `PLACES` are, one after the other.
 const REQUEST_QUEUE: usize = 0;
 const REQUEST_FLAGS: usize = 1;
@@ -52,10 +55,16 @@ const REQUEST_SECTOR: usize = 3;
 const QUEUE_DISK: usize = 4;
 const DISK_MAJOR: usize = 5;
 const DISK_MINOR: usize = 6;
+const REQUEST_BIO: usize = 7;
+const BIO_NEXT: usize = 8;
+const BIO_SECTOR: usize = 9;
+const BIO_SIZE: usize = 10;
 
 /// The kernel has the kind of a request in the lowest byte of its flags. From `RAW` on they are a drive's own commands,
 /// of which the odd ones send something to it.
 const READ: u8 = 0;
+const DISCARD: u8 = 3;
+const SECURE_ERASE: u8 = 5;
 const RAW: u8 = 32;
 
 #[repr(C)]
@@ -79,8 +88,10 @@ pub struct Counts {
     pub completed: u64,
     /// Ranges added to `RANGES` since the start.
     pub ranges: u64,
-    /// Raw commands sent to the drive. They may have written anywhere, so the agent copies everything again.
+    /// Requests that may have written anywhere, such as raw commands to the drive. The agent looks at everything again.
     pub raw: u64,
+    /// The flags of the last of those, whose lowest byte is what kind of request it was.
+    pub raw_flags: u64,
     /// Requests that could not be marked. Anything but nought means that the marks cannot be trusted.
     pub lost: u64,
 }
@@ -96,7 +107,7 @@ static RANGES: Array<Range, { MOST_RANGES as usize }, MAPPED> = Array::new();
 static COUNTS: Array<Counts, 1, MAPPED> = Array::new();
 
 /// Every program is there three times, because the kernel does not start one that is running on the same processor already:
-/// one that an interrupt brings up in the middle of it is left out, on a busy disk about once a second.
+/// one that an interrupt brings up in the middle of it is left out. It counts them, and the agent reports the count.
 ///
 /// What runs on a processor can be interrupted by a soft interrupt, and that by a hard one, and each is inside one program
 /// at a time. So when a request comes up, no more than two of the three are held up below it, and the third marks it. This
@@ -173,11 +184,18 @@ fn mark(request: *const u8, length: Option<u32>) -> Option<*mut Counts> {
     }
     let counts = COUNTS.get_ptr_mut(0)?;
     if kind >= RAW {
-        if kind & 1 == 1 {
+        // One without data may do anything too, such as an NVMe command to blank a part of the drive.
+        if kind & 1 == 1 || length == 0 {
             // SAFETY: the map gave the place.
-            unsafe { add(&raw mut (*counts).raw) };
+            unsafe {
+                core::ptr::write_volatile(&raw mut (*counts).raw_flags, u64::from(flags));
+                add(&raw mut (*counts).raw);
+            }
         }
         return None;
+    }
+    if kind == DISCARD || kind == SECURE_ERASE {
+        return keep_discard(counts, request, &places);
     }
     // A flush carries nothing.
     let sectors = u64::from(length) >> 9;
@@ -208,6 +226,34 @@ fn mark(request: *const u8, length: Option<u32>) -> Option<*mut Counts> {
             // SAFETY: the map gave the page, and the rest of a division by its size is inside it.
             unsafe { core::ptr::write_volatile(page.cast::<u8>().add((chunk % PAGE) as usize), 1) };
         }
+    }
+    Some(counts)
+}
+
+/// The kernel puts discards of places far apart into one request, which then has the sector of the first and the length of
+/// all. So each is taken from the list that the request was made of.
+#[inline(always)]
+fn keep_discard(counts: *mut Counts, request: *const u8, places: &[u32; 11]) -> Option<*mut Counts> {
+    let Some(mut bio) = field::<*const u8>(request, places[REQUEST_BIO]) else {
+        return lost();
+    };
+    for _ in 0..MOST_PLACES {
+        if bio.is_null() {
+            return Some(counts);
+        }
+        let place = (field::<u64>(bio, places[BIO_SECTOR]), field::<u32>(bio, places[BIO_SIZE]));
+        let (Some(sector), Some(size), Some(next)) = (place.0, place.1, field::<*const u8>(bio, places[BIO_NEXT])) else {
+            return lost();
+        };
+        if size >> 9 != 0 {
+            keep_range(counts, sector, u64::from(size) >> 9);
+        }
+        bio = next;
+    }
+    if !bio.is_null() {
+        // More than there can be, so the agent has to look at everything.
+        // SAFETY: the map gave the place.
+        unsafe { add(&raw mut (*counts).raw) };
     }
     Some(counts)
 }

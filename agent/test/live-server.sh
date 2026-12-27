@@ -41,6 +41,11 @@ mkfifo "$W/orders"; $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --
 event tracking 20 > /dev/null || fail "tracking"; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
 C=$(event copied 200) || fail "first round"; say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s; $(confirmed) orders confirmed so far"
 for i in 1 2; do
+  # Many small files, every other one deleted, on a disk that is slow to take discards: the kernel then joins discards of
+  # places far apart into one request.
+  [ $i = 2 ] && say "      $(old 'D=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)"); Q=/sys/block/$D/queue; echo mq-deadline > $Q/scheduler; echo 4 > $Q/nr_requests; mount -o remount,discard /
+    mkdir /many; for n in $(seq 6000); do head -c 16384 /dev/urandom > /many/$n; done; sync; rm /many/*[02468]; sync; sleep 2; rm -r /many; sync; fstrim /; sleep 1; sync
+    set -- $(cat /sys/block/$D/stat); echo "discards: ${12} requests, ${13} more merged into them, $((${14} / 2048)) MiB"' 2>&1 | tail -1)"
   sleep 1; before=$(confirmed); echo cut >&3; C=$(event cut 60 $i) || fail "cut $i"; cp --sparse=always "$W/copy.raw" "$W/new.raw"; echo go >&3
   server new "$W/new.raw" 2223 || fail "the copy did not start"
   got=$(new "cd /; su postgres -c \"psql -qAt -c 'create extension amcheck' -c \\\"select bt_index_check('orders_pkey', true)\\\" -c 'select count(*) from orders where id <= $before'\"" 2> "$O/check.err" | tail -1)
@@ -48,7 +53,7 @@ for i in 1 2; do
   [ "$got" = "$before" ] || fail "the copy has $got of $before confirmed orders; $(cat "$O/check.err")"
   ok "cut $i: the copy starts, has all $before confirmed orders, database sound, system $units"; say "      writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms, $(of "$C" left) chunks left, try $(of "$C" tries)"
   kill "$(cat "$W/new.pid")"; sleep 1; rm -f "$W/new.pid" "$W/new.raw"; done
-A=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A" seconds) s, no write went unseen" || fail "audit"
+N=$(grep -c '"event":"audited"' "$O/events.txt"); A=$(event audited 200 $((N + 2))) && ok "audit: the whole disk read again in $(of "$A" seconds) s, no write went unseen" || fail "audit"
 echo land >&3; C=$(event landed 60) || fail "landing"; sleep .3; moving && fail "orders came in during the landing"
 cmp "$W/old.raw" "$W/copy.raw" && ok "landing: orders held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and the whole disk is the same: $(sha256sum < "$W/copy.raw" | cut -c1-32)" || fail "landing: the copy differs"
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] && moving && ok "called off: the old server takes orders again, $(confirmed) so far" || fail "the old server did not go on"

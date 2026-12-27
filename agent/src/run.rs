@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use touchdown_wire::MOST_DATA;
 
-use crate::copier::{Copier, Cut, Dial, Disk, Freezer, Marks, Rules};
+use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
 use crate::server::{Device, Server};
@@ -158,6 +158,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         audit: options.audit,
         hold: options.hold,
         cuts: 0,
+        doubts: Doubts::default(),
     };
     state.follow()
 }
@@ -227,6 +228,7 @@ struct State<'a, D, M, T: Dial> {
     audit: u64,
     hold: Duration,
     cuts: u32,
+    doubts: Doubts,
 }
 
 impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
@@ -255,12 +257,18 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 None => {
                     if self.audit > 0 && self.copier.audit()? {
                         say(json!({"event": "audited", "seconds": audited.elapsed().as_secs_f32(),
-                            "left_out": self.copier.left_out()?}));
+                            "left_out": self.copier.doubts()?.left_out}));
                         audited = Instant::now();
                     }
                     if rounds.elapsed() > Duration::from_secs(1) {
                         let began = Instant::now();
                         let round = self.copier.round(&mut |_, _| Ok(()))?;
+                        let now = self.copier.doubts()?;
+                        if now != self.doubts {
+                            self.doubts = now;
+                            say(json!({"event": "doubt", "left_out": now.left_out, "raw": now.raw,
+                                "raw_flags": now.raw_flags, "overflowed": now.overflowed}));
+                        }
                         if round.marked > 0 {
                             say(json!({"event": "round", "chunks": round.marked, "sent": round.sent,
                                 "seconds": began.elapsed().as_secs_f32()}));

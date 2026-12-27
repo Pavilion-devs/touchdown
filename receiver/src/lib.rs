@@ -157,7 +157,8 @@ fn answer(from: &mut impl Read, to: &mut impl Write, copy: &mut Option<Copy>) ->
     if !known {
         // Lets go of the old one first, as it may be the same disk.
         *copy = None;
-        *copy = Some(Copy::new(*id, name, hello.a)?);
+        // Said in words, as none of what can go wrong here is the link's fault.
+        *copy = Some(Copy::new(*id, name, hello.a).map_err(|why| anyhow!("{why:#}"))?);
     }
     let copy = copy.as_mut().context("no disk")?;
     wire::write(to, Kind::Welcome, known.into(), 0, &[])?;
@@ -216,7 +217,7 @@ fn blank(file: &File, at: u64, length: u64) -> Result<()> {
         use std::os::fd::AsRawFd;
         const BLKZEROOUT: libc::c_ulong = 0x127f;
         let range = [at, length];
-        if file.metadata()?.file_type().is_block_device() {
+        if file.metadata().map_err(broken_disk)?.file_type().is_block_device() {
             // SAFETY: this call reads two numbers, which live across it.
             if unsafe { libc::ioctl(file.as_raw_fd(), BLKZEROOUT as _, range.as_ptr()) } != 0 {
                 return Err(broken_disk(io::Error::last_os_error()));
@@ -309,6 +310,18 @@ mod tests {
         assert_eq!(heard[0].0, Kind::Failed);
         assert!(copy.is_none(), "the copy is still trusted");
         fs::remove_file(name).unwrap();
+    }
+
+    #[test]
+    fn a_disk_that_is_not_there_is_said_to_be_so() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut agent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (link, _) = listener.accept().unwrap();
+        let hello = [&[1; 16], &b"/nowhere/at/all"[..]].concat();
+        wire::write(&mut agent, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello).unwrap();
+        agent.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(serve(&link, &mut None).is_err());
+        assert_eq!(wire::read_head(&mut agent).unwrap().kind, Kind::Failed);
     }
 
     #[test]

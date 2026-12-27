@@ -13,14 +13,14 @@ use touchdown_wire::{self as wire, CHUNK};
 
 use crate::btf::Btf;
 use crate::chunks::Chunks;
-use crate::copier::Marks;
+use crate::copier::{Doubts, Marks};
 use crate::server::{self, Server};
 
 static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touchdown-agent-ebpf"));
 
 /// These have to be as in `agent/ebpf/src/main.rs`.
 const PAGE: usize = 4096;
-const MOST_RANGES: u64 = 4096;
+const MOST_RANGES: u64 = 1 << 16;
 
 #[repr(C)]
 struct Range {
@@ -35,6 +35,7 @@ struct Counts {
     completed: AtomicU64,
     ranges: AtomicU64,
     raw: AtomicU64,
+    raw_flags: AtomicU64,
     lost: AtomicU64,
 }
 
@@ -45,8 +46,10 @@ pub struct Tracker {
     chunks: u64,
     /// Ranges read so far.
     read: u64,
-    /// Raw commands at the time of the last look.
+    /// Requests that may have written anywhere, at the time of the last look.
     raw: u64,
+    /// How often there were more ranges than there is room for.
+    overflowed: u64,
     /// The programs, to ask the kernel how often it left one out.
     asked: Vec<OwnedFd>,
     /// Keeps the programs attached, and lets them go with the agent, however it ends.
@@ -70,6 +73,10 @@ impl Tracker {
             btf.place("request_queue", "disk", 8)?,
             btf.place("gendisk", "major", 4)?,
             btf.place("gendisk", "first_minor", 4)?,
+            btf.place("request", "bio", 8)?,
+            btf.place("bio", "bi_next", 8)?,
+            btf.start("bio", "bi_iter")? + btf.place("bvec_iter", "bi_sector", 8)?,
+            btf.start("bio", "bi_iter")? + btf.place("bvec_iter", "bi_size", 4)?,
         ];
         let mut programs = EbpfLoader::new()
             .override_global("DEVICE", &device, true)
@@ -97,6 +104,7 @@ impl Tracker {
             chunks,
             read: 0,
             raw: 0,
+            overflowed: 0,
             asked,
             _programs: programs,
         })
@@ -154,12 +162,15 @@ impl Tracker {
             if kept() > self.read + MOST_RANGES {
                 // A later one may have been written over it, so nothing is known about what these were.
                 self.read = kept();
+                self.overflowed += 1;
                 into.add_run(0, self.chunks);
                 return Ok(());
             }
+            let end = sector.checked_add(sectors).and_then(|end| end.checked_mul(512));
+            let end = end.context("a write past the end of the disk")?;
+            ensure!(sectors > 0 && end.div_ceil(CHUNK as u64) <= self.chunks, "a write past the end of the disk");
             let first = sector * 512 / CHUNK as u64;
-            let last = (sector + sectors - 1) * 512 / CHUNK as u64;
-            ensure!(last < self.chunks, "a write past the end of the disk");
+            let last = (end - 1) / CHUNK as u64;
             into.add_run(first, last - first + 1);
             self.read = turn;
         }
@@ -199,8 +210,13 @@ impl Marks for Tracker {
         Ok(())
     }
 
-    fn left_out(&self) -> Result<u64> {
-        self.asked.iter().map(left_out).sum()
+    fn doubts(&self) -> Result<Doubts> {
+        Ok(Doubts {
+            left_out: self.asked.iter().map(left_out).sum::<Result<u64>>()?,
+            raw: self.raw,
+            raw_flags: self.counts[0].raw_flags.load(Ordering::Relaxed),
+            overflowed: self.overflowed,
+        })
     }
 }
 

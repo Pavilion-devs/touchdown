@@ -25,13 +25,25 @@ pub trait Disk {
     fn read(&mut self, first: u64, count: u64) -> io::Result<&[u8]>;
 }
 
+/// What kept the marks from being plain, since the start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Doubts {
+    /// The kernel left out one of the programs that mark, and another was there to do it.
+    pub left_out: u64,
+    /// Requests that may have written anywhere, after which the whole disk is looked at again.
+    pub raw: u64,
+    /// The kernel's flags of the last of them.
+    pub raw_flags: u64,
+    /// More large requests between two looks than there is room to keep, after which it is looked at again too.
+    pub overflowed: u64,
+}
+
 /// What has been written to the disk.
 pub trait Marks {
     /// Moves every mark into `into`. Fails when a write may have gone unmarked.
     fn take(&mut self, into: &mut Chunks) -> Result<()>;
-    /// How often the kernel left out one of the programs that mark, where another was there to do it.
-    fn left_out(&self) -> Result<u64> {
-        Ok(0)
+    fn doubts(&self) -> Result<Doubts> {
+        Ok(Doubts::default())
     }
     /// Gives the disk a moment to report a write.
     fn wait(&self) {
@@ -216,6 +228,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             }
             freezer.settle()?;
             self.round(&mut |_, _| Ok(()))?;
+            // A round leaves nothing to do unless the link broke at its end, and then it may be a lot.
+            if !self.dirty.is_empty() {
+                why = "the link broke".into();
+                continue;
+            }
             freezer.settle()?;
             let began = Instant::now();
             freezer.freeze(self.rules.longest_freeze)?;
@@ -376,9 +393,8 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         Ok(self.audit_at == 0)
     }
 
-    /// See `Marks::left_out`.
-    pub fn left_out(&self) -> Result<u64> {
-        self.marks.left_out()
+    pub fn doubts(&self) -> Result<Doubts> {
+        self.marks.doubts()
     }
 
     /// Bytes sent so far.
