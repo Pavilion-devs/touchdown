@@ -107,7 +107,8 @@ static RANGES: Array<Range, { MOST_RANGES as usize }, MAPPED> = Array::new();
 static COUNTS: Array<Counts, 1, MAPPED> = Array::new();
 
 /// Every program is there three times, because the kernel does not start one that is running on the same processor already:
-/// one that an interrupt brings up in the middle of it is left out. It counts them, and the agent reports the count.
+/// one that an interrupt brings up in the middle of it is left out. On some machines a busy disk makes that happen several
+/// times a second, and on others never. The kernel counts it, and the agent reports the count.
 ///
 /// What runs on a processor can be interrupted by a soft interrupt, and that by a hard one, and each is inside one program
 /// at a time. So when a request comes up, no more than two of the three are held up below it, and the third marks it. This
