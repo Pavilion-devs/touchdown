@@ -69,6 +69,23 @@ if [ -n "${P:-}" ]; then
   t=$(now); b=$(vx disk copy "$(vx point get "$P" --json | jq -r '.disks[] | select(.name == "boot") | .disk')" --name forked-boot --json | id); vx disk wait "$b"
   if F=$(vx machine create "$b" --point "$P" --name forked --net "eth0=$NET" --wait --json | id); then say "   running from the point after $(since "$t") s"; record "$F" forked; sleep 1; land "$F" forked; gone "$F"; else say "   refused"; fi; fi
 
+say "== 5c. a plain start against a warm landing: seconds from asking for the last disk copy to the app's answer"
+timed(){ # plain|warm
+  local b m s a t; case $1 in
+    plain) b=$(vx disk copy "$CHAIN" --name t-boot --json | id); vx disk wait "$b" > /dev/null; t=$(now)
+      s=$(vx disk copy "$COPY" --name t-root --json | id); vx disk wait "$s" > /dev/null
+      m=$(vx machine create "$b" --kind efi --name t --cpus 2 --memory 2G --block "root=$s" --net "eth0=$NET" --json | id);;
+    warm) b=$(vx disk copy "$(vx point get "$P" --json | jq -r '.disks[] | select(.name == "boot") | .disk')" --name t-boot --json | id); vx disk wait "$b" > /dev/null
+      m=$(vx machine create "$b" --point "$P" --name t --net "eth0=$NET" --wait --json | id); sleep 1; t=$(now)
+      s=$(vx disk copy "$COPY" --name t-root --json | id); vx disk wait "$s" > /dev/null; vx machine plug "$m" block root "$s" > /dev/null;; esac
+  a=$(addr "$m"); python3 "$H/send.py" "$RXA" reach "http://$a:8080/" > "$O/page-t.txt" 2>&1 && since "$t" || echo none
+  gone "$m" > /dev/null 2>&1; }
+pkill -f 'vx machine console'; PL=""; WA=""
+for i in 1 2 3 4 5; do
+  if [ $((i % 2)) = 1 ]; then x=$(timed plain); y=$(timed warm); else y=$(timed warm); x=$(timed plain); fi
+  PL="$PL $x"; WA="$WA $y"; say "   round $i: plain $x, warm $y (load $(cut -d' ' -f1 /proc/loadavg))"; done
+mid(){ tr ' ' '\n' | grep . | sort -g | sed -n 3p; }; say "   middle of five: plain $(echo "$PL" | mid) s, warm $(echo "$WA" | mid) s"
+
 say "== 6. how many live copies before layers become a problem"
 LAST=""; for i in $(seq "${COPIES:-10}"); do
   python3 "$H/send.py" "$RXA" patch server > /dev/null || { say "   write failed at copy $i"; break; }

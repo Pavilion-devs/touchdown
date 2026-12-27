@@ -32,10 +32,11 @@ N
 chmod +x $M/usr/local/bin/td-report
 printf '[Unit]\nAfter=multi-user.target\n[Service]\nExecStart=/bin/sh -c "/usr/local/bin/td-report > /run/r; cat /run/r > /dev/ttyS0"\n[Install]\nWantedBy=multi-user.target\n' > $M/etc/systemd/system/td-report.service
 ln -sf /etc/systemd/system/td-report.service $W/td-report.service
-K=$(ls $M/lib/modules | tail -1); cp $M/boot/vmlinuz-$K vmlinuz; cp $M/boot/initrd.img-$K initrd; umount $M
+K=$(ls $M/lib/modules | tail -1); cp $M/boot/vmlinuz-$K vmlinuz; cp $M/boot/initrd.img-$K initrd
+ARGS=$(sed -nE 's/^[[:space:]]*linux[[:space:]].* ro (.*)$/\1/p' $M/boot/grub/grub.cfg | head -1); echo "the server starts its kernel with: $ARGS"; umount $M
 ROOT=$(blkid -p -s UUID -o value -O "$RO" server.raw)
 printf 'insmod part_gpt\ninsmod ext2\necho "touchdown: looking for the server disk"\nls\nsearch --no-floppy --fs-uuid --set=root %s\nset timeout=0\nconfigfile ($root)/boot/grub/grub.cfg\n' "$ROOT" > chain.cfg
-printf 'insmod part_gpt\ninsmod fat\nsearch --no-floppy --file /td/vmlinuz --set=root\necho "touchdown: starting the server kernel"\nlinux /td/vmlinuz root=UUID=%s ro console=ttyS0 rdinit=/touchdown-wait\ninitrd /td/initrd /td/wait\nboot\n' "$ROOT" > kernel.cfg
+printf 'insmod part_gpt\ninsmod fat\nsearch --no-floppy --file /td/vmlinuz --set=root\necho "touchdown: starting the server kernel"\nlinux /td/vmlinuz root=UUID=%s ro %s rdinit=/touchdown-wait\ninitrd /td/initrd /td/wait\nboot\n' "$ROOT" "$ARGS" > kernel.cfg
 (T=$(mktemp -d); cd "$T"; install -m 755 "$H/wait.sh" touchdown-wait; echo touchdown-wait | cpio -o -H newc --quiet) > wait
 for n in chain kernel; do
   grub-mkstandalone -O x86_64-efi -o BOOTX64.EFI "boot/grub/grub.cfg=$n.cfg"
