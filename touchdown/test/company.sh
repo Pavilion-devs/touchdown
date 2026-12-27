@@ -2,7 +2,8 @@
 # Lands a server like those in a small company, with everything on it in one go.   company.sh BIN_DIR OUT_DIR SYSTEM
 # PostgreSQL with a web service, MariaDB, Redis, a web server, a queue of mails that wait to be sent, a timer, a firewall, and three
 # containers: one with a volume and a port, one that is privileged, and one that shares the server's own network and processes.
-# People order by the old address all the time. Two programs write to MariaDB and Redis, and tell of each write that was confirmed.
+# People order by the old address all the time. A program on the server writes to MariaDB and Redis, and tells somebody outside of
+# each write that was confirmed. It goes on doing so on the old server after the landing, but nobody may hear of that.
 SYSTEM=${3:-debian-12}; OLD_MEMORY=2048; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
 say "== $SYSTEM, Linux $(old uname -r)"
@@ -19,7 +20,9 @@ old 'cat > /usr/local/bin/ledger.py; export DEBIAN_FRONTEND=noninteractive; set 
   docker run -d --name keeper --restart always --privileged alpine:3 sh -c "while :; do sleep 1; done" > /dev/null
   docker run -d --name watcher --restart always --network host --pid host alpine:3 sh -c "while :; do echo watching | nc -l -p 9100; done" > /dev/null
   for port in 22 80 8080 8081; do ufw allow $port/tcp > /dev/null; done; ufw --force enable > /dev/null; systemctl start ufw; sync' > "$O/setup.txt" 2>&1 <<'P' || fail "setting it up: $(tail -5 "$O/setup.txt")"
-"""Writes to MariaDB and to Redis without a pause, and says each number once it is confirmed."""
+"""Writes to MariaDB and to Redis without a pause, and tells somebody outside of each number once it is confirmed."""
+import socket
+import sys
 import threading
 
 import pymysql
@@ -31,20 +34,22 @@ def sales():
     cursor = database.cursor()
     while True:
         cursor.execute("insert into sales (note) values (uuid())")
-        print("mariadb", cursor.lastrowid, flush=True)
+        outside.sendall(b"mariadb %d\n" % cursor.lastrowid)
 
 
 def visits():
     store = redis.Redis()
     while True:
-        print("redis", store.incr("visits"), flush=True)
+        outside.sendall(b"redis %d\n" % store.incr("visits"))
 
 
+outside = socket.create_connection((sys.argv[1], 9999))
 threading.Thread(target=sales).start()
 visits()
 P
-clients; ssh $KEY root@$OLD_AT 'python3 /usr/local/bin/ledger.py' > "$O/ledger.txt" 2> "$O/ledger.err" &
-last(){ grep "^$1 " "$O/ledger.txt" | tail -1 | cut -d' ' -f2; }; sleep 3; [ -n "$(last mariadb)" ] && [ -n "$(last redis)" ] || fail "nothing is written: $(cat "$O/ledger.err")"
+clients; street python3 -c 'import shutil, socket, sys; shutil.copyfileobj(socket.create_server(("", 9999)).accept()[0].makefile("rb", 0), sys.stdout.buffer.raw)' > "$O/ledger.txt" & sleep 1
+old "nohup python3 /usr/local/bin/ledger.py $VISITOR > /tmp/ledger.err 2>&1 < /dev/null &"
+last(){ sed '$d' "$O/ledger.txt" | grep "^$1 " | tail -1 | cut -d' ' -f2; }; sleep 3; [ -n "$(last mariadb)" ] && [ -n "$(last redis)" ] || fail "nothing is written: $(old cat /tmp/ledger.err)"
 things(){ # what has to be the same on both
   "$@" 'cd /home/ada; echo "mails that wait: $(mailq | grep -c someone)"; echo "ada: $(getent shadow ada | md5sum | cut -c1-12) $(id -nG ada)"; echo "her file: $(stat -c %h notes) names, $(getfattr --only-values -n user.colour notes) $(getfacl -c notes 2> /dev/null | grep www-data) $(getcap my-ping) $(stat -c "%s bytes in %b blocks" sparse)"
     echo "containers: $(docker ps --format "{{.Names}} {{.State}}" | sort | tr "\n" " ")"; echo "privileged: $(docker inspect -f "{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{.HostConfig.PidMode}}" keeper watcher | tr "\n" " ")"

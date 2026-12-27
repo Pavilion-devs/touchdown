@@ -1,0 +1,10 @@
+      shop: first round: 2277 MiB in 39.3 s
+{"up_seconds":9.217329025268555,"waits_for":[{"name":"postgresql@16-main.service","seconds":1.6684269905090332},{"name":"apparmor.service","seconds":0.8024510145187378},{"name":"boot-efi.mount","seconds":0.3185090124607086},{"name":"snapd.apparmor.service","seconds":0.30878201127052307},{"name":"multipathd.service","seconds":0.22382299602031708}]}
+      nobody was served for 10.4 s: copy 0.08, fence 0.03, fit 1.66, last blocks 0.12, open 0.03, plug 0.01, reach 0.03, start 8.46 s
+{"mib":624,"of":729,"seconds":26.340656280517575}
+               total        used        free      shared  buff/cache   available
+Mem:             956         335         562          17         217         621
+Swap:              0           0           0
+300 MB .410517096 s
+300 MB .412089165 s
+KEPT /var/tmp/td.WhMp 31921

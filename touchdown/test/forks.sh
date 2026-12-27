@@ -18,7 +18,9 @@ one(){ # number: starts one, and writes down when it ran, when it took its first
   m=$(vx machine create "$b" --point "$P" --block "root=$r" --net "main=$n" --egress main=none --name "fork-$1" --wait --json | id) || return; x=$(since "$a")
   p=$(vx port allocate ports tcp --to "$m:main:80" --json | jq -r .port); q=$(vx port allocate ports tcp --to "$m:main:22" --json | jq -r .port)
   for _ in $(seq 120); do FIRST=$(in_world curl -s -m 1 -X POST "http://203.0.113.1:$p/") && [ -n "$FIRST" ] && break; done
-  echo "$x $(since "$a") $FIRST $(in_world ssh $KEY -p "$q" root@203.0.113.1 "cat /proc/sys/kernel/random/boot_id; cd /; su postgres -c \"psql -qAtc 'select count(*) from orders where id <= $AT'\"" | tr '\n' ' ')" > "$O/fork-$1.txt"; }
+  local first who; first=$(since "$a")
+  # So many at once are slow on a small machine, and ssh may give up. The question is asked again then.
+  for _ in 1 2 3 4 5; do who=$(in_world ssh $KEY -p "$q" root@203.0.113.1 "cat /proc/sys/kernel/random/boot_id; cd /; su postgres -c \"psql -qAtc 'select count(*) from orders where id <= $AT'\"" | tr '\n' ' ') && [ "$(wc -w <<< "$who")" = 2 ] && break; done; echo "$x $first $FIRST $who" > "$O/fork-$1.txt"; }
 AT=$(tail -400 "$O/clients.txt" | awk -v t="$began" '$1 < t && $2 == "new" { print $3 }' | sort -n | tail -1); THERE=$(new "cd /; su postgres -c \"psql -qAtc 'select count(*) from orders where id <= $AT'\""); began=$(now)
 all=; for n in $(seq "$MANY"); do one "$n" 2>> "$O/vx.err" & all="$all $!"; done; wait $all; took=$(since "$began")
 cat "$O"/fork-*.txt | awk -v was="$WAS" -v there="$THERE" -v many="$MANY" '$4 == was && $5 == there { good++; if ($1 > ran) ran = $1; if ($2 > first) first = $2 } END { print "      the last of them ran after " ran " s, and took its first order after " first " s"; exit good != many }' | tee -a "$R"

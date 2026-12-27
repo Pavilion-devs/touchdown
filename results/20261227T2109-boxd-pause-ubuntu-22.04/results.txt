@@ -1,0 +1,10 @@
+      shop: first round: 2193 MiB in 42.4 s
+{"up_seconds":6.932412624359131,"waits_for":[{"name":"postgresql@14-main.service","seconds":1.4153800010681152},{"name":"snapd.apparmor.service","seconds":0.6393569707870483}]}
+      nobody was served for 7.2 s: copy 0.04, fence 0.02, fit 0.88, last blocks 0.1, open 0.02, plug 0.01, reach 0.02, start 6.12 s
+{"mib":608,"of":710,"seconds":22.003738403320312}
+               total        used        free      shared  buff/cache   available
+Mem:             952         201         498          16         252         588
+Swap:              0           0           0
+300 MB 1.564581895 s
+300 MB .459934031 s
+KEPT /var/tmp/td.jNxK 32128

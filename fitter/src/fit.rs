@@ -78,12 +78,16 @@ pub struct Order {
     pub id: String,
 }
 
+/// The marks of files, and the hash of what was in each.
+type Marks = BTreeMap<String, [String; 2]>;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
     /// What the copy's own boot menu starts.
     pub start: Start,
     /// The start-up images by their hashes, and whether there is another to take its place.
     pub images: BTreeMap<String, bool>,
+    pub marks: Marks,
     /// The settings that name one of the server's old addresses.
     pub named: BTreeMap<String, Vec<String>>,
 }
@@ -470,10 +474,11 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         network(&order.facts, &mut changes)?;
         clock.step("network");
         named = old_address(order, &mut changes)?;
+        clock.step("old address");
         if let Some(end) = &order.tunnel {
             way_in(end, &mut changes)?;
         }
-        clock.step("old address");
+        clock.step("way in");
         old_host(&mut changes)?;
         // Who reports takes it away again.
         if order.report {
@@ -481,10 +486,10 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         }
     }
     clock.step("old host");
-    let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes, &mut clock)? };
+    let (images, marks) = if order.bare { Default::default() } else { drivers(order, images, &mut changes, &mut clock)? };
     let start = boot(place, &order.facts.kernel, &mut changes)?;
     clock.step("boot menu");
-    let known = Known { start, images: made, named };
+    let known = Known { start, images, marks, named };
     if let Some(before) = &order.known {
         ensure!(
             known.start == before.start,
@@ -614,7 +619,8 @@ fn old_address(order: &Order, changes: &mut Vec<String>) -> Result<BTreeMap<Stri
         return Ok(all);
     };
     for (at, address) in card.addresses.iter().enumerate() {
-        // Reading all settings takes a while, for which nobody is served in a landing.
+        // Reading all settings takes a while, for which nobody is served in a landing. A program that was told of it since
+        // the rehearsal lacks it in the new server, and then the landing is called off.
         let before = order.known.as_ref().and_then(|known| known.named.get(address).cloned());
         let named = before.unwrap_or_else(|| {
             let mut named = Vec::new();
@@ -777,13 +783,13 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
 }
 
 /// Virtax's disks need drivers that a server on other disks may have left out of its start-up image. Answers the images
-/// that were there by their hashes, and whether another took its place.
+/// that were there by their hashes and whether another took its place, and the marks of their files.
 fn drivers(
     order: &Order,
     images: &str,
     changes: &mut Vec<String>,
     clock: &mut Clock,
-) -> Result<BTreeMap<String, bool>> {
+) -> Result<(BTreeMap<String, bool>, Marks)> {
     let kernels: Vec<String> =
         files("/boot", "").into_iter().filter(|path| path.starts_with("/boot/vmlinuz-")).collect();
     let age = |path: &&String| fs::metadata(path).and_then(|is| is.modified()).ok();
@@ -793,11 +799,23 @@ fn drivers(
     let next = settings::start(&menu, &order.facts.kernel).map(|start| start.kernel);
     let wanted: BTreeSet<&str> =
         newest.into_iter().chain(next.as_deref()).chain([order.facts.kernel.as_str()]).collect();
-    let mut seen = BTreeMap::new();
+    let (mut seen, mut marks) = (BTreeMap::new(), BTreeMap::new());
     for kernel in wanted {
         let image = format!("/boot/initrd.img-{kernel}");
         let there = Path::new(&image).exists();
-        let was = if there { hash(&fs::read(&image)?) } else { String::new() };
+        let was = if there {
+            let mark = mark(&image)?;
+            // Reading it all takes up to half a second, for which nobody is served in a landing.
+            let before = order.known.as_ref().and_then(|known| known.marks.get(&image));
+            let was = match before.filter(|[then, _]| *then == mark) {
+                Some([_, was]) => was.clone(),
+                None => hash(&fs::read(&image)?),
+            };
+            marks.insert(image.clone(), [mark, was.clone()]);
+            was
+        } else {
+            String::new()
+        };
         let ready = format!("{images}/{was}");
         let another = match &order.known {
             _ if !there => {
@@ -836,7 +854,14 @@ fn drivers(
             .push(format!("the start-up image of {kernel} was made again, as it lacked the drivers of Virtax's disks"));
         clock.step("new start-up image");
     }
-    Ok(seen)
+    Ok((seen, marks))
+}
+
+/// What the file system says of a file. The time of its last change is among it, which no program can set, and so whoever
+/// writes to the file changes this.
+fn mark(path: &str) -> Result<String> {
+    let is = fs::metadata(path).with_context(|| path.to_owned())?;
+    Ok(format!("{} {} {}.{} {}.{}", is.ino(), is.size(), is.mtime(), is.mtime_nsec(), is.ctime(), is.ctime_nsec()))
 }
 
 /// Whether a start-up image has no drivers for Virtax's disks. Fails when the kernel has none for its network card.

@@ -1,0 +1,9 @@
+== debian-12, Linux 6.1.0-59-cloud-amd64, with docker
+      shop: first round: 2289 MiB in 59.0 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+FAILED: visitors had trouble before the landing: # 1798405746.898 TimeoutError('timed out') after 30.0 s
+# 1798405781.226 RemoteDisconnected('Remote end closed connection without response') after 5.1 s
+# 1798405781.402 RemoteDisconnected('Remote end closed connection without response') after 5.1 s

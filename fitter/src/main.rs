@@ -50,6 +50,7 @@ mod linux {
   touchdown-fitter report FILE     says over the serial port what this copy is, after the checks in FILE
   touchdown-fitter warm            uses all free memory once, as the first use of it is slow in a machine,
                                    and holds it until the input ends
+  touchdown-fitter wait            waits in a start-up image for the server's disk, and fits it
   touchdown-fitter tunnel FILE     lets those in who are passed on by the old server, as FILE says
   touchdown-fitter compare FACTS LOG
                                    what a copy lacks, by what it wrote on its serial port
@@ -71,7 +72,17 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             ["inside", images] => return inside(images),
             ["write", serial] => write(serial),
             ["reach", address, ref ports @ ..] => reach(address, ports),
-            ["report", checks] => report(checks),
+            ["report", checks] => {
+                let ran = report(checks);
+                // The start is over, and the host may have use for the memory that is free from now on. If this fails,
+                // it has that after the server's next start.
+                let _ = wait::hand_back(true);
+                ran
+            }
+            ["wait"] => {
+                wait::in_the_image();
+                return ExitCode::SUCCESS;
+            }
             ["warm"] => match wait::warm() {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(why) => Err(why),
@@ -187,9 +198,6 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             thread::sleep(Duration::from_secs(2));
         }
         fit::no_more_reports();
-        // The start is over, and its host may have use for what is free from now on. If this fails, that comes with the
-        // server's next start.
-        let _ = wait::hand_back(true);
         Ok(json!({"event": "said"}))
     }
 }

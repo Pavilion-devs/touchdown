@@ -1,8 +1,9 @@
 //! The first program of the machine that a copy is to run in. It is there before the copy is.
 //!
 //! The machine starts the server's own kernel, with the start-up image that the rehearsal made, and then this in place
-//! of the image's own first program. So all of a start that does not need the server's disk is over before the old server
-//! is held. When the disk comes, it is fitted, and the image's own first program goes on with it as with any start.
+//! of the image's own first program. That one is told to call this again where it first needs the server's disk, and does
+//! all that comes before: it finds the devices and brings their drivers. So all of a start that does not need the disk is
+//! over before the old server is held. When the disk comes, it is fitted, and the image goes on with it as with any start.
 
 use std::convert::Infallible;
 use std::fs::{self, File};
@@ -14,13 +15,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use crate::{fit, serial};
 
 /// The serial number of the server's disk.
 const DISK: &str = "root";
+/// Where the images of Debian and Ubuntu say how a server's disk is mounted. This is read right before it is.
+const MOUNTS: &str = "/scripts/local";
+/// It counts from `starttime` how long a disk may take to come, and this one took as long as the landing did.
+const HOOK: &str = "
+mount_top()
+{
+	/touchdown/fitter wait
+	read -r starttime _ < /proc/uptime
+	starttime=${starttime%%.*}
+	local_top
+}
+";
 const OF_THE_KERNEL: [(&str, &str); 3] = [("proc", "/proc"), ("sysfs", "/sys"), ("devtmpfs", "/dev")];
 
 /// How much memory is taken at once.
@@ -71,12 +84,15 @@ fn warmed() -> Value {
 /// Whether the machine hands memory back to its host that it no longer uses. It does so 2 seconds later, and the host
 /// takes it away. A server that starts uses and frees memory all the time, and would wait for the same pages again.
 pub fn hand_back(on: bool) -> Result<()> {
+    let driver = Path::new("/sys/bus/virtio/drivers/virtio_balloon");
     for device in fs::read_dir("/sys/bus/virtio/devices")?.flatten() {
-        let kind = fs::read_to_string(device.path().join("modalias"))?;
-        if kind.starts_with(ITS_KIND) && device.path().join("driver").exists() != on {
-            let how = if on { "bind" } else { "unbind" };
-            let driver = format!("/sys/bus/virtio/drivers/virtio_balloon/{how}");
-            fs::write(driver, device.file_name().as_encoded_bytes()).context("the driver for its memory")?;
+        if !fs::read_to_string(device.path().join("modalias")).is_ok_and(|kind| kind.starts_with(ITS_KIND)) {
+            continue;
+        }
+        ensure!(driver.exists(), "the driver for its memory is not there yet, and comes with the server's own start");
+        if device.path().join("driver").exists() != on {
+            let how = driver.join(if on { "bind" } else { "unbind" });
+            fs::write(how, device.file_name().as_encoded_bytes()).context("the driver for its memory")?;
         }
     }
     Ok(())
@@ -95,25 +111,51 @@ fn of_devices(folder: &Path, kinds: &mut Vec<String>) {
 
 /// Does not come back.
 pub fn first_program(words: &[String]) -> ! {
-    let Err(why) = wait_and_fit(words);
+    let Err(why) = start(words);
+    failed(&why)
+}
+
+/// Comes back when the server's disk is there and fits.
+pub fn in_the_image() {
+    if let Err(why) = take_on() {
+        failed(&why);
+    }
+}
+
+fn failed(why: &anyhow::Error) -> ! {
     loop {
         let _ = serial::say(&json!({"event": "failed", "why": format!("{why:#}")}));
         thread::sleep(Duration::from_secs(2));
     }
 }
 
-fn wait_and_fit(words: &[String]) -> Result<Infallible> {
-    for (kind, at) in OF_THE_KERNEL {
-        fs::create_dir_all(at)?;
-        fit::mount(None, at, Some(kind), 0)?;
+fn start(words: &[String]) -> Result<Infallible> {
+    // Other images do all of their work once the disk is there.
+    let how = fs::read_to_string(MOUNTS).unwrap_or_default();
+    if how.contains("mount_top()") && how.contains("local_top()") {
+        fs::write(MOUNTS, how + HOOK)?;
+    } else {
+        for (kind, at) in OF_THE_KERNEL {
+            fs::create_dir_all(at)?;
+            fit::mount(None, at, Some(kind), 0)?;
+        }
+        take_on()?;
+        for (_, at) in OF_THE_KERNEL.iter().rev() {
+            fit::unmount(at)?;
+        }
     }
+    Err(Command::new("/init").args(words).exec()).context("going on with the server's own start")
+}
+
+/// Waits for the server's disk, and fits it.
+fn take_on() -> Result<()> {
     // Those that are built into the kernel are not found, and those that are missing show soon enough.
     let modprobe = ["/sbin/modprobe", "/usr/sbin/modprobe"].into_iter().find(|path| Path::new(path).exists());
     for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4"] {
         let _ = modprobe.map(|path| Command::new(path).args(["-q", module]).stderr(Stdio::null()).status());
     }
-    // The image's own first program brings these a little later, and with some images `btrfs`, which tries out for half a
-    // second what this processor does best. Nobody waits for that yet.
+    // Some images bring `btrfs` only with the disk, and that tries out for half a second what this processor does best.
+    // The others are there already where the image was asked first. Nobody waits for any of them yet.
     let mut kinds = vec!["btrfs".to_owned()];
     of_devices(Path::new("/sys/devices"), &mut kinds);
     let _ = modprobe.map(|path| Command::new(path).arg("-abq").args(kinds).stderr(Stdio::null()).status());
@@ -145,9 +187,9 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
         let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "memory": memory,
             "seconds": seconds});
         serial::say(&said)?;
+    } else {
+        // Nobody reports on this start, and so nobody would do this at its end.
+        let _ = hand_back(true);
     }
-    for (_, at) in OF_THE_KERNEL.iter().rev() {
-        fit::unmount(at)?;
-    }
-    Err(Command::new("/init").args(words).exec()).context("going on with the server's own start")
+    Ok(())
 }
