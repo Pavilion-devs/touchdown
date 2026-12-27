@@ -3,14 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use touchdown_fitter::facts::{Card, Check, Facts, Mount, Port, Started, State, Step, Unit, Wanted};
-use touchdown_fitter::{chain, compare};
+use touchdown_fitter::{chain, compare, settings};
 
 /// What a command wrote, whether it succeeded or not. Nothing when there is no such command.
 fn output(words: &[&str]) -> String {
@@ -43,6 +44,44 @@ pub fn look(checks: &[String]) -> Facts {
         fstab: fstab(&read("/etc/fstab")),
         checks: checks.iter().map(|command| check(command)).collect(),
         chain: vec![],
+        named: BTreeMap::new(),
+    }
+}
+
+/// The settings that name one of the server's addresses, by address. Reading them all takes a while, so this is not done for
+/// a copy, whose start somebody may wait for.
+pub fn named(facts: &Facts) -> BTreeMap<String, Vec<String>> {
+    let addresses = facts.card.iter().flat_map(|card| &card.addresses);
+    let named = addresses.map(|address| {
+        let mut found = Vec::new();
+        mentions(Path::new("/etc"), address, &mut found);
+        (address.clone(), found)
+    });
+    named.filter(|(_, found)| !found.is_empty()).collect()
+}
+
+/// Finds the files that name an address, and in which line.
+fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
+    // The copy gets a network of its own, and the others do not count.
+    let skipped =
+        ["/etc/touchdown", "/etc/netplan", "/etc/network", "/etc/systemd/network", "/etc/ssl", "/etc/cloud", "/etc/NetworkManager"];
+    let mut all: Vec<PathBuf> =
+        fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    all.sort();
+    for path in all {
+        let Ok(is) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if skipped.iter().any(|skipped| path == Path::new(skipped)) {
+            continue;
+        }
+        if is.is_dir() {
+            mentions(&path, address, found);
+        } else if is.is_file() && is.size() < 1 << 20 {
+            // What is no text is no setting.
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            found.extend(settings::names(&text, address).first().map(|line| format!("{}:{line}", path.display())));
+        }
     }
 }
 

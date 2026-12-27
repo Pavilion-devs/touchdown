@@ -228,6 +228,10 @@ impl Landing<'_> {
         if let Some(finding) = differs(&now, then).or_else(|| differs(then, &now)) {
             bail!("the old server has changed since the rehearsal, so rehearse again: {}", finding.what);
         }
+        // The copy has its old address as one of its own only if somebody uses it there.
+        if let Some((address, by)) = now.named.iter().find(|(address, _)| !then.named.contains_key(*address)) {
+            bail!("the old server has changed since the rehearsal, so rehearse again: {} names {address}", by[0]);
+        }
         Ok(())
     }
 

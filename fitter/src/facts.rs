@@ -1,5 +1,7 @@
 //! What a running server is seen to be.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +30,8 @@ pub struct Facts {
     pub checks: Vec<Check>,
     /// What a copy waited for until it had all that the old server has, the longest first.
     pub chain: Vec<Step>,
+    /// The settings that name one of the server's addresses, by address.
+    pub named: BTreeMap<String, Vec<String>>,
 }
 
 /// One thing that others had to wait for as a server started.

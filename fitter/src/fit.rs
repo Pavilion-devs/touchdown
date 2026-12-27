@@ -88,8 +88,6 @@ pub struct Known {
     /// The start-up images by their hashes, and whether there is another to take its place.
     pub images: BTreeMap<String, bool>,
     pub marks: Marks,
-    /// The settings that name one of the server's old addresses.
-    pub named: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -448,7 +446,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     }
     fs::create_dir_all(format!("{OURS}/before"))?;
     let mut clock = Clock::start();
-    let (mut changes, mut named) = (Vec::new(), BTreeMap::new());
+    let mut changes = Vec::new();
     let place = |what: &str| placed(order, what);
     let table = read("/etc/fstab");
     let words = table.lines().filter(|line| !line.trim_start().starts_with('#')).map(str::split_whitespace);
@@ -473,7 +471,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         }
         network(&order.facts, &mut changes)?;
         clock.step("network");
-        named = old_address(order, &mut changes)?;
+        old_address(&order.facts, &mut changes)?;
         clock.step("old address");
         if let Some(end) = &order.tunnel {
             way_in(end, &mut changes)?;
@@ -489,7 +487,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     let (images, marks) = if order.bare { Default::default() } else { drivers(order, images, &mut changes, &mut clock)? };
     let start = boot(place, &order.facts.kernel, &mut changes)?;
     clock.step("boot menu");
-    let known = Known { start, images, marks, named };
+    let known = Known { start, images, marks };
     if let Some(before) = &order.known {
         ensure!(
             known.start == before.start,
@@ -612,22 +610,13 @@ fn asks(card: &Card) -> Result<bool> {
     Ok(true)
 }
 
-/// Programs may be told to use the old address. It stays as one that the server has for itself. Answers where each is named.
-fn old_address(order: &Order, changes: &mut Vec<String>) -> Result<BTreeMap<String, Vec<String>>> {
-    let (facts, mut all) = (&order.facts, BTreeMap::new());
+/// Programs may be told to use the old address. It stays as one that the server has for itself.
+fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
     let Some(card) = &facts.card else {
-        return Ok(all);
+        return Ok(());
     };
     for (at, address) in card.addresses.iter().enumerate() {
-        // Reading all settings takes a while, for which nobody is served in a landing. A program that was told of it since
-        // the rehearsal lacks it in the new server, and then the landing is called off.
-        let before = order.known.as_ref().and_then(|known| known.named.get(address).cloned());
-        let named = before.unwrap_or_else(|| {
-            let mut named = Vec::new();
-            mentions(Path::new("/etc"), address, &mut named);
-            named
-        });
-        all.insert(address.clone(), named.clone());
+        let named = facts.named.get(address).map(Vec::as_slice).unwrap_or_default();
         // Those that wait on this address and on no other.
         let own: BTreeSet<u16> = facts
             .ports
@@ -649,7 +638,7 @@ fn old_address(order: &Order, changes: &mut Vec<String>) -> Result<BTreeMap<Stri
              ExecStart=/bin/sh -c 'ip address replace {address}/32 dev lo'\n\n[Install]\nWantedBy=multi-user.target\n"
         );
         enable(&format!("touchdown-address-{at}.service"), &unit)?;
-        let why = if named.is_empty() { String::new() } else { format!(", as it is named in {}", few(&named)) };
+        let why = if named.is_empty() { String::new() } else { format!(", as it is named in {}", few(named)) };
         changes.push(format!("the old address {address} stays as one of its own{why}"));
         if own.is_empty() {
             continue;
@@ -675,7 +664,7 @@ fn old_address(order: &Order, changes: &mut Vec<String>) -> Result<BTreeMap<Stri
             list.join(", ")
         ));
     }
-    Ok(all)
+    Ok(())
 }
 
 /// Has the copy let those in who are passed on by the old server.
@@ -701,31 +690,6 @@ fn few(all: &[String]) -> String {
     match all.len() {
         0..=3 => all.join(", "),
         many => format!("{} and {} more places", all[..2].join(", "), many - 2),
-    }
-}
-
-/// Finds the files that name an address, and in which line.
-fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
-    // Those of the network are changed already, and the others do not count.
-    let skipped =
-        [OURS, "/etc/netplan", "/etc/network", "/etc/systemd/network", "/etc/ssl", "/etc/cloud", "/etc/NetworkManager"];
-    let mut all: Vec<PathBuf> =
-        fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
-    all.sort();
-    for path in all {
-        let Ok(is) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if skipped.iter().any(|skipped| path == Path::new(skipped)) {
-            continue;
-        }
-        if is.is_dir() {
-            mentions(&path, address, found);
-        } else if is.is_file() && is.size() < 1 << 20 {
-            // What is no text is no setting.
-            let text = fs::read_to_string(&path).unwrap_or_default();
-            found.extend(settings::names(&text, address).first().map(|line| format!("{}:{line}", path.display())));
-        }
     }
 }
 

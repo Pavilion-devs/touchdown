@@ -44,6 +44,8 @@ about: How Touchdown moves a live server: which parts there are, what each one d
       <div><p>A watchdog lets it go when the agent dies, even by <code>kill -9</code>. It is locked in memory and touches no file, because a single write to the held disk would stop the watchdog itself.</p></div>
       <h3>A copied server does not start by itself somewhere else</h3>
       <div><p>It meets another way to start, other disks, another network card and another address. The fitter changes that on the copy, never on the old server. One small boot disk, the same for all, hands over to the server’s own boot menu. So the server’s own kernel updates go on working.</p></div>
+      <h3>A start takes long, and most of it does not need the disk</h3>
+      <div><p>So the new machine starts while people are still served. Its kernel comes up, finds the devices and brings their drivers. The server’s own start-up image does its work as always, up to the line where it mounts the server’s disk. There it asks our program first, and that waits for the disk, fits it, and lets the image go on.</p></div>
       <h3>A new machine’s memory is slow at the first touch</h3>
       <div><p>Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host, an Ubuntu server spent most of its start on that, and nobody was served meanwhile.</p><p>So the waiting machine writes to all its memory before the old server is held, and hands none back until its start is over. In one test that cut the pause from 19.3 to 8.1 seconds.</p></div>
       <h3>People still have the old address</h3>

@@ -64,9 +64,11 @@ As the first program of a machine it waits for the server's disk, fits it, and l
         }
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let ran = match words[..] {
-            ["look"] => serde_json::to_value(look::look(&[]))
-                .context("facts")
-                .map(|facts| json!({"event": "seen", "facts": facts})),
+            ["look"] => {
+                let mut facts = look::look(&[]);
+                facts.named = look::named(&facts);
+                serde_json::to_value(facts).context("facts").map(|facts| json!({"event": "seen", "facts": facts}))
+            }
             ["fit", serial] => fitted(serial),
             ["prepare", serial, starts] => prepared(serial, starts),
             ["inside", images] => return inside(images),
