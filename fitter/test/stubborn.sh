@@ -18,6 +18,8 @@ fi
 # A disk that is long gone, and a start-up image with nothing in it but what this server needs now.
 mkdir -p /data; echo 'UUID=0dead000-0000-4000-8000-000000000000 /data ext4 defaults 0 2' >> /etc/fstab
 echo MODULES=dep > /etc/initramfs-tools/conf.d/dep; update-initramfs -u; for i in /boot/initrd.img-*; do echo "$i: $(lsinitramfs $i | grep -c virtio_blk.ko) virtio_blk"; done
+# Nothing may run from shared memory, as guides to make a server safer say.
+echo 'tmpfs /dev/shm tmpfs defaults,nosuid,nodev,noexec 0 0' >> /etc/fstab; mount -o remount,noexec /dev/shm
 # A shop that waits on this address only, one thing that somebody started, and one that they forgot to enable.
 mkdir -p /srv/shop /srv/hand; echo "the shop is open" > /srv/shop/index.html; echo "SHOP_ADDRESS=$OLD" > /etc/shop.conf
 printf '[Unit]\nAfter=network.target\n[Service]\nEnvironmentFile=/etc/shop.conf\nExecStart=/usr/bin/python3 -m http.server 8080 --bind ${SHOP_ADDRESS} --directory /srv/shop\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/shop.service

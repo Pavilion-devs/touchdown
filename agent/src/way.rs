@@ -143,14 +143,16 @@ pub fn remove() -> Result<()> {
 }
 
 /// Ends the connections that people still have with this server and its containers, who would else wait for an answer
-/// that never comes. The kernel tells them, as when a program is killed. Answers how many those were.
+/// that never comes. The kernel tells them, as when a program is killed. Answers how many those were. Left alone is what the
+/// fence lets through: SSH from where the user is, who may just have come again to find out how the landing ended.
 pub fn say_goodbye(ssh: &str) -> Result<usize> {
-    let friend = ssh.split_whitespace().take(2).collect::<Vec<_>>();
-    let friend = match friend[..] {
-        [address, port] => address.split('%').next().and_then(|at| at.parse().ok()).zip(port.parse().ok()),
+    let friend = match ssh.split_whitespace().collect::<Vec<_>>()[..] {
+        [address, _, _, port] => address.split('%').next().and_then(|at| at.parse().ok()).zip(port.parse().ok()),
         _ => None,
     };
-    let friend = friend.map(|(address, port): (IpAddr, u16)| (address.to_canonical(), port));
+    let friend = friend.map(|(address, port): (IpAddr, u16)| (port, address.to_canonical()));
+    // In a container the same port is another one outside, which the fence does not let through.
+    let own = fs::metadata("/proc/self/ns/net")?.ino();
     // Each container has its own part of the network, which the processes in it know.
     let mut worlds = HashMap::new();
     for process in fs::read_dir("/proc")?.flatten() {
@@ -159,7 +161,8 @@ pub fn say_goodbye(ssh: &str) -> Result<usize> {
             worlds.entry(about.ino()).or_insert(world);
         }
     }
-    let ended = worlds.into_values().map(|world| {
+    let ended = worlds.into_iter().map(|(number, world)| {
+        let friend = friend.filter(|_| number == own);
         // In a thread of its own, as that stays there.
         thread::spawn(move || {
             // SAFETY: this changes only which network this thread sees.
@@ -172,8 +175,8 @@ pub fn say_goodbye(ssh: &str) -> Result<usize> {
     Ok(ended.collect::<Vec<_>>().into_iter().map(|thread| thread.join().unwrap_or(0)).sum())
 }
 
-/// Ends all connections of one kind that this thread's network has with others, but the friend's.
-fn end_all(family: u8, friend: Option<(IpAddr, u16)>) -> Result<usize> {
+/// Ends all connections of one kind that this thread's network has with others, but those of the friend with that port here.
+fn end_all(family: u8, friend: Option<(u16, IpAddr)>) -> Result<usize> {
     const BY_FAMILY: u16 = 20;
     const DESTROY: u16 = 21;
     // By the kernel's numbers of a connection's states: all but those that wait for new ones or are over.
@@ -188,8 +191,8 @@ fn end_all(family: u8, friend: Option<(IpAddr, u16)>) -> Result<usize> {
     let mut ended = 0;
     for one in kernel.ask(BY_FAMILY, true, &ask(&[0; ID]))? {
         let Some(id) = one.get(4..4 + ID) else { continue };
-        let Some((far, port)) = other_end(family, id) else { continue };
-        if far.is_loopback() || friend == Some((far, port)) {
+        let Some((port, far)) = ends(family, id) else { continue };
+        if far.is_loopback() || friend == Some((port, far)) {
             continue;
         }
         // It may have ended by itself meanwhile.
@@ -201,15 +204,16 @@ fn end_all(family: u8, friend: Option<(IpAddr, u16)>) -> Result<usize> {
 /// The size of what the kernel knows a connection by: both ports, both addresses, a card and a cookie.
 const ID: usize = 48;
 
-fn other_end(family: u8, id: &[u8]) -> Option<(IpAddr, u16)> {
-    let port = u16::from_be_bytes(*id.get(2..)?.first_chunk()?);
+/// The port here, and the address there.
+fn ends(family: u8, id: &[u8]) -> Option<(u16, IpAddr)> {
+    let port = u16::from_be_bytes(*id.first_chunk()?);
     let address = id.get(20..)?;
     let address = if i32::from(family) == libc::AF_INET {
         IpAddr::V4(Ipv4Addr::from(*address.first_chunk::<4>()?))
     } else {
         IpAddr::from(*address.first_chunk::<16>()?).to_canonical()
     };
-    Some((address, port))
+    Some((port, address))
 }
 
 #[cfg(test)]
@@ -217,15 +221,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_connection_is_known_by_its_other_end() {
+    fn a_connection_is_known_by_the_port_here_and_the_address_there() {
         let mut id = [0; ID];
         id[..4].copy_from_slice(&[0, 80, 0xc3, 0x50]);
         id[4..8].copy_from_slice(&[192, 0, 2, 10]);
         id[20..24].copy_from_slice(&[198, 51, 100, 7]);
-        assert_eq!(other_end(libc::AF_INET as u8, &id), Some(("198.51.100.7".parse().unwrap(), 50000)));
+        assert_eq!(ends(libc::AF_INET as u8, &id), Some((80, "198.51.100.7".parse().unwrap())));
         id[20..36].copy_from_slice(&"::ffff:198.51.100.7".parse::<std::net::Ipv6Addr>().unwrap().octets());
-        assert_eq!(other_end(libc::AF_INET6 as u8, &id), Some(("198.51.100.7".parse().unwrap(), 50000)));
-        assert_eq!(other_end(libc::AF_INET as u8, &id[..8]), None);
+        assert_eq!(ends(libc::AF_INET6 as u8, &id), Some((80, "198.51.100.7".parse().unwrap())));
+        assert_eq!(ends(libc::AF_INET as u8, &id[..8]), None);
     }
 
     #[test]

@@ -22,6 +22,20 @@ confirmed(){ grep -E '^[0-9]+$' "$O/orders.txt" | tail -1; }
 moving(){ local a; a=$(confirmed); for _ in $(seq 60); do sleep .05; [ "$(confirmed)" != "$a" ] && return 0; done; return 1; }
 
 
+in_world(){ sudo ip netns exec world "$@"; }; street(){ sudo ip netns exec street "$@"; }
+own_address(){ # system: gives the old server a fixed address on a network of its own, and visitors one on another. Sets what old_server needs
+  case $1 in
+    debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2;;
+    ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img;;
+    ubuntu-24.04) URL=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img;;
+  esac
+  OLD_AT=198.51.100.10 OLD_PORT=22 FROM=198.51.100.10 FOLK=street VISITOR=192.0.2.7 PATIENCE=30
+  in_world ip tuntap add lan0 mode tap; in_world ip addr add 198.51.100.1/24 dev lan0; in_world ip link set lan0 up
+  sudo ip netns add street; street ip link set lo up; sudo ip link add st0 netns world type veth peer name eth0 netns street
+  in_world ip addr add 192.0.2.1/24 dev st0; in_world ip link set st0 up; street ip addr add $VISITOR/24 dev eth0; street ip link set eth0 up; street ip route add default via 192.0.2.1
+  in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -A POSTROUTING -o up1 -j MASQUERADE; sudo ip route add 198.51.100.0/24 via 203.0.113.2
+  NETWORK='{"version": 2, "ethernets": {"main": {"match": {"macaddress": "52:54:00:aa:bb:cc"}, "addresses": ["198.51.100.10/24"], "gateway4": "198.51.100.1", "nameservers": {"addresses": ["1.1.1.1"]}}}}'
+  CARD="tap,ifname=lan0,script=no,downscript=no,model=virtio-net-pci,mac=52:54:00:aa:bb:cc"; }
 old_server(){ # url, how qemu calls its disk, and its network: starts an old server in the world, with PostgreSQL
   ssh-keygen -q -t ed25519 -N '' -f "$W/key"; curl -fsSL --retry 3 -o "$W/image" "$1" || fail "no image"
   qemu-img convert -O raw "$W/image" "$W/old.raw"; rm "$W/image"; truncate -s 5G "$W/old.raw"
@@ -46,6 +60,8 @@ docker_shop(){ # the same in two containers, one for the orders and one for the 
     docker run -q -d --name shop --network shop --restart always -p 80:80 shop; sync' < "$(dirname "$0")/orders.py" > "$O/docker.txt" 2>&1 || fail "the containers: $(tail -3 "$O/docker.txt")"
   ASK='docker exec db psql -U postgres -qAtc "select id from orders"'; }
 clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
+  # The service was only just told to start.
+  for _ in $(seq 100); do sudo ip netns exec $FOLK bash -c "exec 3<> /dev/tcp/$OLD_AT/80" 2> /dev/null && break; sleep .1; done
   : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec $FOLK python3 "$(dirname "$0")/client.py" "http://$OLD_AT/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
   for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
 served(){ grep -vc "^#" "$O/clients.txt"; }

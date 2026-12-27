@@ -55,7 +55,7 @@ say "== touchdown is killed in the middle of a copy"
 mv "$O/events.txt" "$O/events-shop.txt"; exec 3>&-; sleep 1000 > "$W/orders" & sleep .2
 "$BIN/touchdown" approach root@203.0.113.2 --name wreck --ssh "ssh $KEY -p 2222" --from 203.0.113.2/32 --parts "$BIN" --json < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
 event progress 120 5 > /dev/null || fail "the second move"; kill -9 $T; sleep 3
-[ -z "$(old 'pgrep -f [/]proc/self/fd/9; ls /dev/shm | grep touchdown')" ] && moving && ok "on the old server nothing is left of it, and orders go on" || fail "the agent is still on the old server"
+[ -z "$(old 'pgrep -f [/]proc/self/fd/9; ls /dev/shm /run | grep touchdown')" ] && moving && ok "on the old server nothing is left of it, and orders go on" || fail "the agent is still on the old server"
 n=$(left wreck); [ "$n" -ge 5 ] || fail "only $n things to clean up, so this shows nothing"
 "$BIN/touchdown" abort wreck && [ "$(left wreck)" = 0 ] && ok "touchdown abort finds and removes the $n things it left on Virtax" || fail "abort left $(left wreck) things"
 say "PASSED"

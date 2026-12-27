@@ -33,7 +33,7 @@ $S bash -s "$D" "$OLD" "$MAC" > "$O/prepare.txt" 2>&1 < "$H/stubborn.sh" || { ta
 $S 'printf "[Service]\nExecStart=/bin/sh -c \"sleep 7; exec python3 -m http.server 3002\"\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/late.service; systemctl daemon-reload
   systemctl enable -q --now late.service; for _ in $(seq 40); do ss -ltn | grep -q :3002 && exit; sleep .5; done; exit 1' || fail "the late service"
 grep -E '^card|virtio_blk' "$O/prepare.txt" | sed "s/^/$D:       /"
-$S 'cat > /dev/shm/fitter; chmod 700 /dev/shm/fitter; /dev/shm/fitter look; rm /dev/shm/fitter' < "$BIN/touchdown-fitter" > "$O/seen.txt" || fail "looking at the server"
+$S 'cat > /root/fitter; chmod 700 /root/fitter; /root/fitter look; rm /root/fitter' < "$BIN/touchdown-fitter" > "$O/seen.txt" || fail "looking at the server"
 jq -e .facts "$O/seen.txt" > "$O/old.json" || fail "no facts"
 say "the old server: $(jq -r '"\(.system), \(.kernel), UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state), \(.units|length) units, \(.ports|length) ports"' "$O/old.json")"
 KEYS=$($S 'cat /etc/ssh/ssh_host_ed25519_key.pub'); $S 'sync; systemctl poweroff' ; for _ in $(seq 60); do kill -0 "$(cat "$W/pid" 2>/dev/null)" 2>/dev/null || break; sleep .5; done; off

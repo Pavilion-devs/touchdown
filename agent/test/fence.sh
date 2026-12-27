@@ -29,11 +29,14 @@ agent; echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"; again
 S=$(settle); fenced "unsure"; [ "$S" = unsure ] && old '/root/touchdown-agent check /' > "$O/check.txt" 2>&1; grep -q 'this server is fenced' "$O/check.txt" || fail "it should not know how the landing ended: $S $(cat "$O/check.txt")"
 [ "$(settle alone)" = stays ] && free "taken back" && ok "it loses its power in the middle: it comes back fenced, says that it does not know how it ended, and serves again once told" || fail "taking the fence away"
 
-agent; knock; echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"
+# Somebody else comes by SSH from the same place, as the user does who asks how it ended.
+agent; knock; mkfifo "$W/second"; $SSH -p 2222 root@127.0.0.1 'read -r x; echo "still $x"' < "$W/second" > "$W/said" & SECOND=$!; exec 6> "$W/second"; sleep .5
+echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"
 echo commit >&3; C=$(event fenced 10) || fail "commit"; event left 20 > /dev/null || fail "the agent did not end well"; echo opened >&3; event way_on 20 > /dev/null || fail "the agent did not end"; fenced "committed"
 ask; answered 3 && fail "a connection from before still gets answers"; exec 5>&-
+echo here >&6; exec 6>&-; wait $SECOND; [ "$(cat "$W/said")" = "still here" ] || fail "a second connection by SSH from here was ended"
 old 'curl -s -m 3 -o /dev/null http://10.0.2.2:9009; [ $? = 28 ]' || fail "it still reaches others"; old 'curl -s -m 3 -o /dev/null http://127.0.0.1:8000 && ping -c 1 -W 2 10.0.2.2 > /dev/null' || fail "it does not reach itself, or its gateway"
-ok "committed: fenced in $(printf %.1f "$(of "$C" fence_ms)") ms. New and old connections get no answer and it reaches nobody, but it reaches itself and we reach it"
+ok "committed: fenced in $(printf %.1f "$(of "$C" fence_ms)") ms. New and old connections get no answer and it reaches nobody, but it reaches itself and we reach it, also by a second connection from before"
 [ "$(settle)" = moved ] || fail "it forgot that it moved"; again shutdown; fenced "after a restart"; [ "$(settle)" = moved ] && ok "it is still fenced after a restart, and knows why" || fail "it forgot over a restart"
 [ "$(settle alone)" = stays ] && free "for good" && again shutdown && free "after another restart" && ok "taken back for good, nothing is left of the fence" || fail "taking it back"
 fi

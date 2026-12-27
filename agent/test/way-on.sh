@@ -79,7 +79,7 @@ echo commit >&3; event fenced 10 > /dev/null || fail "commit"; event left 20 > /
 echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
 is new || fail "people do not get to the new server, or it does not see who they are: $(visit) $(stops 2>&1 | tee "$O/stops.txt")"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
-soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "$(of "$E" ended) connections from before were ended, so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
+soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "connections from before were ended ($(of "$E" ended)), so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
 is box 81 || fail "a container is not reached: $(visit 81)"; for port in 80 81; do [ "$(blob $port)" = "$SUM" ] || fail "20 MB from port $port"; [ "$(give $port)" = "$SUM" ] || fail "20 MB to port $port"; done; ok "a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways"
 on new python3 -c "
 import socket

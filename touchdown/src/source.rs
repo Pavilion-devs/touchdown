@@ -14,6 +14,12 @@ pub struct Way {
     pub server: String,
 }
 
+/// Makes `$f`, a file in memory that can be run, and `gone`, which takes it away. Many servers let nothing run from
+/// `/dev/shm`, as guides to make them safer say. There it gets a file system of its own, which is off again at once.
+const MEMORY: &str = r##"f=$(mktemp /dev/shm/touchdown.XXXXXX); gone() { rm -f "$f"; }; trap gone EXIT; \
+printf '#!/bin/sh\n' > "$f"; chmod 700 "$f"; if ! "$f" 2> /dev/null; then gone; d=$(mktemp -d /run/touchdown.XXXXXX); \
+gone() { umount -l "$d" 2> /dev/null || :; rmdir "$d"; }; mount -t tmpfs -o mode=700 touchdown "$d"; f=$d/agent; fi"##;
+
 pub struct Agent {
     ssh: Child,
     orders: ChildStdin,
@@ -27,8 +33,8 @@ impl Agent {
         // `head` takes no more than its share, so what follows on the same input is the agent's orders. The file is gone
         // before the agent starts, so however that ends, nothing stays.
         let run = quoted(&format!(
-            "set -e; export SSH_CONNECTION=\"$1\"; f=$(mktemp /dev/shm/touchdown.XXXXXX); trap 'rm -f \"$f\"' EXIT; \
-             head -c {} > \"$f\"; chmod 700 \"$f\"; exec 9< \"$f\"; rm \"$f\"; exec /proc/self/fd/9 {}",
+            "set -e; export SSH_CONNECTION=\"$1\"; {MEMORY}; \
+             head -c {} > \"$f\"; chmod 700 \"$f\"; exec 9< \"$f\"; gone; trap - EXIT; exec /proc/self/fd/9 {}",
             agent.len(),
             words.join(" ")
         ));
@@ -106,12 +112,12 @@ mod tests {
         }
     }
 
-    // It needs `/proc` and `/dev/shm`, as the old server has them.
+    // It needs `/proc` and `/dev/shm`, as the old server has them, and root where nothing may run from `/dev/shm`.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_agent_hears_orders_and_leaves_nothing_behind() {
         let script = br#"#!/bin/sh
-printf '{"event": "%s", "files": "%s", "ssh": "%s"}\n' "$1" "$(ls /dev/shm)" "$SSH_CONNECTION"; read order; printf '{"event": "%s"}\n' "$order"
+printf '{"event": "%s", "files": "%s", "ssh": "%s"}\n' "$1" "$(ls /dev/shm /run | tr '\n' ' ')" "$SSH_CONNECTION"; read order; printf '{"event": "%s"}\n' "$order"
 "#;
         let mut agent = Agent::start(&here(), script, &["it's on"]).await.unwrap();
         let first = agent.next().await.unwrap().unwrap();
