@@ -11,6 +11,7 @@ tell(){ jq -r '(.changes // [])[] | "        changed: " + .' <<< "$1" | tee -a "
 old_server https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2 ide-hd \
   "user,net=192.0.2.0/24,host=192.0.2.2,dns=192.0.2.3,dhcpstart=$OLD,hostfwd=tcp:203.0.113.2:2222-$OLD:22,model=e1000,mac=$MAC"
 old bash -s debian-12 $OLD $MAC < "$H/fitter/test/stubborn.sh" > "$O/prepare.txt" 2>&1 || { tail -20 "$O/prepare.txt"; fail "making the server stubborn"; }
+C=$("$BIN/touchdown" check root@203.0.113.2 --ssh "ssh $KEY -p 2222" --parts "$BIN") || fail "touchdown check"; say "      touchdown check: $C"
 say "== the old server: Debian 12, Linux $(old uname -r), $(old '[ -d /sys/firmware/efi ] && echo UEFI || echo BIOS'), $(old "ip -br -4 a | grep -v ^lo; grep -c virtio_blk <(lsinitramfs /boot/initrd.img-\$(uname -r))" | tr -s ' \n' ' ')virtio_blk in its start-up image"
 orders; at=$(confirmed)
 mkfifo "$W/orders"; "$BIN/touchdown" approach root@203.0.113.2 --name shop --ssh "ssh $KEY -p 2222" --from 203.0.113.2/32 --parts "$BIN" --json \

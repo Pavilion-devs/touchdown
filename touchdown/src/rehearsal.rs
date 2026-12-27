@@ -13,8 +13,8 @@ use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::Facts;
 use touchdown_fitter::said::Listener;
 use virtax::{
-    Block, Bytes, Client, DiskId, Egress, Ended, Exec, MachineId, Net, NetworkId, RemoveDisks, Size, Typed, WhenItEnds,
-    Written,
+    Block, Bytes, Client, Conflict, DiskId, Egress, Ended, Exec, MachineId, Net, NetworkId, RemoveDisks, Size, Typed,
+    WhenItEnds, Written,
 };
 
 use crate::site::{self, PART_OF};
@@ -22,6 +22,8 @@ use crate::site::{self, PART_OF};
 const FITTER: &str = "/touchdown-fitter";
 /// How long a copy may take to start and to say what it sees.
 const PATIENCE: Duration = Duration::from_secs(300);
+/// How long a disk may be held by the machine that had it before.
+const LETS_GO: Duration = Duration::from_secs(60);
 /// What a copy writes when it will not start any more, so that nobody waits for it.
 const STUCK: [&str; 5] = [
     "Kernel panic - not syncing",
@@ -193,17 +195,26 @@ impl Hangar {
         // Room for what the kernel keeps for itself, and does not count.
         let memory = wishes.memory.unwrap_or_else(|| (old.memory >> 20).next_multiple_of(256).max(512));
         let cpus = wishes.cpus.unwrap_or_else(|| old.cpus.max(1));
-        let machine = self
-            .client
-            .machines()
-            .create_efi(&boot.id, Size::new(cpus, Bytes::mib(memory)))
-            .name(name)
-            .label(PART_OF, &self.name)
-            .block(Block::new("root", &disk))
-            .net(Net::new("main", &self.network).egress(Egress::Nothing))
-            .wait()
-            .await
-            .context("Virtax refused the copy's machine")?;
+        let asked = Instant::now();
+        let machine = loop {
+            let machine = self
+                .client
+                .machines()
+                .create_efi(&boot.id, Size::new(cpus, Bytes::mib(memory)))
+                .name(name)
+                .label(PART_OF, &self.name)
+                .block(Block::new("root", &disk))
+                .net(Net::new("main", &self.network).egress(Egress::Nothing))
+                .wait()
+                .await;
+            match machine {
+                // The helper's worker lets the disk go a moment after it was unplugged.
+                Err(virtax::Error::Conflict(Conflict::DiskNotLetGo { .. })) if asked.elapsed() < LETS_GO => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                machine => break machine.context("Virtax refused the copy's machine")?,
+            }
+        };
         let id = machine.machine().id.clone();
         let heard = match site::arrived(machine, "the copy's machine") {
             Ok(_) => tokio::select! {
