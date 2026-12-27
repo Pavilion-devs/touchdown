@@ -38,7 +38,7 @@ own_address(){ # system: gives the old server a fixed address on a network of it
   CARD="tap,ifname=lan0,script=no,downscript=no,model=virtio-net-pci,mac=52:54:00:aa:bb:cc"; }
 old_server(){ # url, how qemu calls its disk, and its network: starts an old server in the world, with PostgreSQL
   ssh-keygen -q -t ed25519 -N '' -f "$W/key"; curl -fsSL --retry 3 -o "$W/image" "$1" || fail "no image"
-  qemu-img convert -O raw "$W/image" "$W/old.raw"; rm "$W/image"; truncate -s 5G "$W/old.raw"
+  qemu-img convert -O raw "$W/image" "$W/old.raw"; rm "$W/image"; truncate -s "${OLD_DISK:-5G}" "$W/old.raw"
   printf 'instance-id: old\nlocal-hostname: old-server\n' > "$W/meta-data"
   printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user-data"
   mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::; [ -z "${NETWORK:-}" ] || mcopy -i "$W/seed.img" - ::network-config <<< "$NETWORK"
@@ -73,7 +73,7 @@ approach(){ # name, more words: starts a move, with its orders on file 3, and wa
   exec 3>&-; rm -f "$W/orders"; mkfifo "$W/orders"; [ -s "$O/events.txt" ] && mv "$O/events.txt" "$O/events-$(date +%s).txt"; : > "$O/events.txt"
   "$BIN/touchdown" approach "root@$OLD_AT" --name "$1" --ssh "${LINE:-ssh} $KEY -p $OLD_PORT" --from "$FROM/32" --parts "$BIN" --json "${@:2}" < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
   exec 3> "$W/orders"; E=$(event ready 150) || fail "$1: the receiver's machine"; at(){ of "$(jq -c ".open[]? | select(.port == $1)" <<< "$READY")" at; }; READY=$E
-  E=$(event copied 400) || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
+  E=$(event copied "${FIRST:-400}") || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
 traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service /sys/class/net/touchdown /etc/systemd/system/*touchdown-way-on.service /etc/systemd/system/*/touchdown-way-on.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
 judge(){ # what the clients were told, held against what the new server has
   new "${ASK:-cd /; su postgres -c \"psql -qAtc 'select id from orders'\"}" > "$O/there.txt" || fail "asking the new server for its orders"

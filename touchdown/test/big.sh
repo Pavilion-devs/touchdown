@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Lands a server with a big disk, much on it, and a program that writes all over it all the time.
+# big.sh BIN_DIR OUT_DIR [GIB_OF_DISK] [GIB_ON_IT] [MIB_WRITTEN_EACH_SECOND]
+# What was on it is compared by its hashes in the end, and what people ordered meanwhile as in the other tests.
+SIZE=${3:-40} DATA=${4:-12} RATE=${5:-10}; OLD_DISK=${SIZE}G FIRST=1200; . "$(dirname "$0")/common.sh"
+old_server https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2 virtio-blk-pci \
+  "user,model=virtio-net-pci,hostfwd=tcp:203.0.113.2:2222-:22,hostfwd=tcp:203.0.113.2:80-:80"
+shop
+# Nothing of it can be packed or left out, and each part is another one.
+old "set -e; mkdir -p /srv/data; cd /srv/data; for i in \$(seq $DATA); do head -c 1G /dev/zero | openssl enc -aes-128-ctr -K \$(printf '%032x' \$i) -iv 0 > part\$i 2> /dev/null; done; sync; sha256sum part* > sums" || fail "filling the disk"
+old 'cat > /usr/local/bin/churn.py; printf "[Service]\nExecStart=/usr/bin/python3 /usr/local/bin/churn.py '"$RATE"'\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/churn.service; systemctl daemon-reload; systemctl enable -q --now churn.service' <<'PY' || fail "the program that writes"
+"""Writes so many MiB each second to random places of a file of 2 GiB, and has each second's part on the disk before the next."""
+import os
+import random
+import sys
+import time
+
+SIZE, PIECE, each = 2 << 30, 64 << 10, int(sys.argv[1]) * 16
+file = os.open("/srv/churn", os.O_RDWR | os.O_CREAT, 0o600)
+os.posix_fallocate(file, 0, SIZE)
+while True:
+    began = time.monotonic()
+    for _ in range(each):
+        os.pwrite(file, os.urandom(PIECE), random.randrange(SIZE // PIECE) * PIECE)
+    os.fdatasync(file)
+    time.sleep(max(0, 1 - (time.monotonic() - began)))
+PY
+written(){ old "awk '\$3 == \"vda\" { print int(\$10 / 2048) }' /proc/diskstats"; }; sleep 5; A=$(written); t=$(now); sleep 10; B=$(written)
+say "== a disk of $SIZE GiB with $(old "df -BG --output=used / | tail -1 | tr -dc 0-9") GiB on it, to which $(((B - A) / 10)) MiB are written each second"
+
+clients; approach shop --open 80 --open 22; echo "http://$(at 80)/" > "$W/new-url"; PORT=$(at 22); PORT=${PORT##*:}
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+C=$(written); sleep 5; [ "$(written)" -gt $((C + RATE)) ] || fail "nothing is written any more"
+echo land >&3; E=$(event landed 300) || fail "the landing"; steps "$E"; wait $T || fail "touchdown did not end well"; flows 200 || fail "nobody is served by the new server"; judge
+say "      $(jq -rs 'map(select(.event == "round")) | "\(length) rounds after the first one sent \((map(.sent) | add) / 1048576 | round) MiB of what had changed meanwhile"' "$O/events.txt")"
+S=$(new 'cd /srv/data && sha256sum --quiet -c sums 2>&1 | tail -3; wc -l < sums'); [ "$S" = "$DATA" ] && ok "all $DATA GiB are on the new server as they were on the old one" || bad "what was on the disk is not the same: $S"
+[ "$(new 'systemctl is-active churn.service')" = active ] && ok "the program that writes goes on there" || bad "the program that writes does not run"
+end

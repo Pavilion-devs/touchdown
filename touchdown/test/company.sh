@@ -47,7 +47,7 @@ outside = socket.create_connection((sys.argv[1], 9999))
 threading.Thread(target=sales).start()
 visits()
 P
-clients; street python3 -c 'import shutil, socket, sys; shutil.copyfileobj(socket.create_server(("", 9999)).accept()[0].makefile("rb", 0), sys.stdout.buffer.raw)' > "$O/ledger.txt" & sleep 1
+clients; street python3 -c 'import shutil, socket, sys; shutil.copyfileobj(socket.create_server(("", 9999)).accept()[0].makefile("rb", 0), sys.stdout.buffer.raw)' > "$O/ledger.txt" 2> /dev/null & sleep 1
 old "nohup python3 /usr/local/bin/ledger.py $VISITOR > /tmp/ledger.err 2>&1 < /dev/null &"
 last(){ sed '$d' "$O/ledger.txt" | grep "^$1 " | tail -1 | cut -d' ' -f2; }; sleep 3; [ -n "$(last mariadb)" ] && [ -n "$(last redis)" ] || fail "nothing is written: $(old cat /tmp/ledger.err)"
 things(){ # what has to be the same on both

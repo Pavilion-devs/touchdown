@@ -43,7 +43,9 @@ jobs:
       - name: Build
         run: |
           cargo +$RUST build --release --locked --target $TARGET
-          mkdir -p bin; cp target/$TARGET/release/touchdown{,-agent,-receiver,-fitter} bin/; bash fitter/boot/make.sh bin/touchdown-boot.img; ls -l bin
+          # As in release.yml, so that the tests run what people download.
+          mkdir -p bin; for part in touchdown touchdown-agent touchdown-receiver touchdown-fitter; do strip -o "bin/$part" "target/$TARGET/release/$part"; done
+          bash fitter/boot/make.sh bin/touchdown-boot.img; ls -l bin
       # Now, and not at the end, as then only a run that passes would leave it to the next one.
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
