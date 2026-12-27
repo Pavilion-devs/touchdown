@@ -89,6 +89,7 @@ mod tests {
         let mut rude = TcpStream::connect(at).unwrap();
         rude.write_all(&[0xff; 4096]).unwrap();
         let mut slow = TcpStream::connect(at).unwrap();
+        slow.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         assert!(next.recv_timeout(Duration::from_millis(500)).is_err(), "a stranger was let in");
         from.get_mut().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let quiet = from.read(&mut [0]).unwrap_err().kind();
@@ -99,9 +100,9 @@ mod tests {
             let _ = slow.write_all(&[0]);
             thread::sleep(Duration::from_millis(500));
         }
-        slow.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let gone = slow.read(&mut [0]);
-        assert!(!matches!(&gone, Err(why) if why.kind() == io::ErrorKind::WouldBlock), "a slow stranger still waits");
+        let waits = |why: &io::Error| matches!(why.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut);
+        assert!(!gone.as_ref().is_err_and(waits), "a slow stranger still waits");
 
         let _second = call([1; 32]).unwrap();
         next.recv().unwrap();
