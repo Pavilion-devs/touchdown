@@ -16,7 +16,7 @@ acks(){ echo $((10#$(cat "$W/ack1") + 10#$(cat "$W/ack2"))); }
 moving(){ local a; a=$(acks); for _ in $(seq 40); do sleep .05; [ "$(acks)" != "$a" ] && return 0; done; return 1; }
 same(){ cmp -s -n $((MB << 20)) "$W/src.img" "$W/dst.img"; } # the files behind both disks; fails if either is shorter
 start(){ # number, then the agent's options
-  E=$O/events$1.txt; : > "$E"; rm -f "$W/orders"; mkfifo "$W/orders"; "$BIN/touchdown-agent" copy "$W/one" --to 127.0.0.1:9000 --disk "$DST" "${@:2}" < "$W/orders" > "$E" 2> "$O/agent$1.err" & A=$!; exec 3> "$W/orders"; }
+  E=$O/events$1.txt; : > "$E"; rm -f "$W/orders"; mkfifo "$W/orders"; "$BIN/touchdown-agent" copy "$W/one" --to 127.0.0.1:9000 --disk "$DST" "${@:2}" < "$W/orders" > "$E" 2> "$O/agent$1.err" & A=$!; exec 3> "$W/orders"; echo $KEY >&3; }
 
 say "== $(uname -r), $(nproc) processors"
 MB=2048; truncate -s ${MB}M "$W/src.img"; truncate -s $((MB + 64))M "$W/dst.img"
@@ -27,7 +27,7 @@ cp -a /usr/lib/python3* /usr/include "$W/one/" 2>/dev/null; sync
 python3 "$H/writer.py" "$W/one" "$W/ack1" & python3 "$H/writer.py" "$W/one/two" "$W/ack2" & sleep 1
 sysctl -qw kernel.bpf_stats_enabled=1 # has the kernel time every program
 "$BIN/touchdown-agent" check "$W/one" >> "$R" || fail "check"
-"$BIN/touchdown-receiver" 127.0.0.1:9000 2> "$O/receiver.txt" & sleep .3
+KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); "$BIN/touchdown-receiver" 127.0.0.1:9000 <<< $KEY 2> "$O/receiver.txt" & sleep .3
 
 start 1 --audit 400
 event tracking 20 > /dev/null || fail "tracking"; sleep .5

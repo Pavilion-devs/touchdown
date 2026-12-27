@@ -4,8 +4,8 @@
 //! and a `disk copy` made after the cut has all of it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::net::TcpStream;
+use std::io::{self, BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
 use std::os::unix::fs::FileExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::FileTypeExt;
@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use touchdown_wire::seal::{self, Key, Open, Seal};
 use touchdown_wire::{self as wire, CHUNK, Hash, Kind, MOST_DATA, MoveId};
 
 /// The disk of one move, which outlives the link that fills it.
@@ -118,21 +119,53 @@ impl Copy {
     }
 }
 
+/// A link from one who holds the key of the move.
+pub struct Link {
+    stream: TcpStream,
+    from: Open<BufReader<TcpStream>>,
+    to: Seal<TcpStream>,
+}
+
+impl Link {
+    /// Finds out whether who is there holds the key, which is an error if not.
+    pub fn answer(stream: TcpStream, key: &Key) -> io::Result<Self> {
+        let patience = Some(Duration::from_secs(5));
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(patience)?;
+        stream.set_write_timeout(patience)?;
+        let (from, to) =
+            seal::answer(BufReader::with_capacity(256 << 10, stream.try_clone()?), stream.try_clone()?, key)?;
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(None)?;
+        Ok(Self { stream, from, to })
+    }
+
+    /// With this, another thread can end the link.
+    pub fn stream(&self) -> io::Result<TcpStream> {
+        self.stream.try_clone()
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
 /// Serves one link until it breaks or ends. What it filled stays in `copy`, for the next link of the same move.
-pub fn serve(link: &TcpStream, copy: &mut Option<Copy>) -> Result<()> {
-    let mut from = BufReader::with_capacity(256 << 10, link);
-    let mut to = BufWriter::new(link);
-    let served = answer(&mut from, &mut to, copy);
+pub fn serve(mut link: Link, copy: &mut Option<Copy>) -> Result<()> {
+    let Link { stream, from, to } = &mut link;
+    let served = answer(from, to, copy);
     // Only when it was the link that broke does the copy hold what this program knows of it.
     if let Err(why) = &served
         && why.downcast_ref::<io::Error>().is_none_or(|why| why.kind() == io::ErrorKind::InvalidData)
     {
         *copy = None;
         let why = format!("{why:#}");
-        let _ = wire::write(&mut to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
+        let _ = wire::write(to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
         // The agent may still be sending. Ending the link before all that is read would take the reason back with it.
         let until = Instant::now() + Duration::from_secs(10);
-        let _ = link.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut rest = vec![0; 256 << 10];
         while Instant::now() < until && matches!(from.read(&mut rest), Ok(1..)) {}
     }
@@ -266,29 +299,38 @@ mod tests {
 
     use super::*;
 
+    const KEY: Key = [3; 32];
+
+    /// Both ends of a link.
+    fn linked() -> ((Open<TcpStream>, Seal<TcpStream>), Link) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (here, _) = listener.accept().unwrap();
+        let answers = thread::spawn(move || Link::answer(here, &KEY));
+        (seal::call(there.try_clone().unwrap(), there, &KEY).unwrap(), answers.join().unwrap().unwrap())
+    }
+
     /// Says `messages` to a receiver that holds `copy`, and answers what it says after its welcome.
     fn tell(copy: &mut Option<Copy>, name: &str, messages: &[(Kind, u64, u64, Vec<u8>)]) -> Vec<(Kind, Vec<u8>)> {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut agent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (link, _) = listener.accept().unwrap();
+        let ((mut from, mut to), link) = linked();
         let hello = [&[1; 16], name.as_bytes()].concat();
         let messages = messages.to_vec();
         let agent = thread::spawn(move || {
             let mut heard = Vec::new();
-            let _ = wire::write(&mut agent, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello);
+            let _ = wire::write(&mut to, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello);
             for (kind, a, b, bytes) in &messages {
-                let _ = wire::write(&mut agent, *kind, *a, *b, bytes);
+                let _ = wire::write(&mut to, *kind, *a, *b, bytes);
             }
-            let _ = agent.shutdown(std::net::Shutdown::Write);
-            while let Ok(head) = wire::read_head(&mut agent) {
+            let _ = to.flush();
+            let _ = to.get_ref().shutdown(Shutdown::Write);
+            while let Ok(head) = wire::read_head(&mut from) {
                 let mut bytes = vec![0; head.bytes as usize];
-                agent.read_exact(&mut bytes).unwrap();
+                from.read_exact(&mut bytes).unwrap();
                 heard.push((head.kind, bytes));
             }
             heard
         });
-        let _ = serve(&link, copy);
-        drop(link);
+        let _ = serve(link, copy);
         agent.join().unwrap().split_off(1)
     }
 
@@ -314,14 +356,13 @@ mod tests {
 
     #[test]
     fn a_disk_that_is_not_there_is_said_to_be_so() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut agent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (link, _) = listener.accept().unwrap();
+        let ((mut from, mut to), link) = linked();
         let hello = [&[1; 16], &b"/nowhere/at/all"[..]].concat();
-        wire::write(&mut agent, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello).unwrap();
-        agent.shutdown(std::net::Shutdown::Write).unwrap();
-        assert!(serve(&link, &mut None).is_err());
-        assert_eq!(wire::read_head(&mut agent).unwrap().kind, Kind::Failed);
+        wire::write(&mut to, Kind::Hello, 4 * CHUNK as u64, wire::VERSION, &hello).unwrap();
+        to.flush().unwrap();
+        to.get_ref().shutdown(Shutdown::Write).unwrap();
+        assert!(serve(link, &mut None).is_err());
+        assert_eq!(wire::read_head(&mut from).unwrap().kind, Kind::Failed);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use touchdown_wire::MOST_DATA;
+use touchdown_wire::{MOST_DATA, seal};
 
 use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
 use crate::freezer::{self, Filesystems};
@@ -21,7 +21,8 @@ const USAGE: &str = "usage:
   touchdown-agent check PATH
       whether the disk that PATH is on can be copied while the server runs
   touchdown-agent copy PATH --to HOST:PORT --disk NAME [--audit MIB_A_SECOND] [--hold SECONDS]
-      copies it to the disk NAME of the receiver. Then, for each line on standard input:
+      copies it to the disk NAME of the receiver. The first line on standard input is the key of the move, 64
+      hexadecimal digits, which the receiver has too. Then, for each line:
         cut    makes the copy the disk as it is at one moment, and sends nothing more until `go`
         go     goes on after a cut
         land   as `cut`, and holds the server's writes until `thaw`, or for --hold seconds
@@ -106,6 +107,10 @@ fn about(server: &Server) -> Value {
 }
 
 fn copy(path: PathBuf, options: &Options) -> Result<()> {
+    // Not among the words of the command, where every user of the server could see it.
+    let mut key = String::new();
+    io::stdin().lock().read_line(&mut key)?;
+    let key = seal::key(&key).context("the first line of the input")?;
     let server = Server::find(&path)?;
     say(about(&server));
     ensure!(
@@ -129,6 +134,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let receiver = Receiver {
         // Looked up once, and not in a freeze, when the server may be unable to answer.
         addresses: options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect(),
+        key,
         id,
         disk: options.disk.clone(),
         size: server.size,

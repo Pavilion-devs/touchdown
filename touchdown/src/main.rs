@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use virtax::Client;
 
 use site::{Plan, REPLICA, Site};
@@ -200,6 +200,7 @@ async fn approach(options: &Options) -> Result<()> {
         at: options.at.clone(),
         from: options.from.clone(),
         image: options.image.clone(),
+        key: new_key().await?,
     };
     let began = Instant::now();
     let site = tokio::select! {
@@ -211,7 +212,7 @@ async fn approach(options: &Options) -> Result<()> {
     };
     options.say(&json!({"event": "ready", "receiver": site.receiver, "seconds": began.elapsed().as_secs_f32()}));
 
-    let flown = fly(options, &site, &agent).await;
+    let flown = fly(options, &site, &agent, &plan.key).await;
     if flown.is_err()
         && let Ok(said) = site.receiver_said().await
     {
@@ -222,9 +223,17 @@ async fn approach(options: &Options) -> Result<()> {
     flown.and(things.map(drop))
 }
 
-async fn fly(options: &Options, site: &Site, agent: &[u8]) -> Result<()> {
+/// A key for one move, as a line.
+async fn new_key() -> Result<String> {
+    let mut bytes = [0; 32];
+    tokio::fs::File::open("/dev/urandom").await?.read_exact(&mut bytes).await?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>() + "\n")
+}
+
+async fn fly(options: &Options, site: &Site, agent: &[u8], key: &str) -> Result<()> {
     let words = ["copy", &options.path, "--to", &site.receiver, "--disk", REPLICA];
     let mut agent = Agent::start(&options.way(), agent, &words).await?;
+    agent.order(key.trim()).await?;
     let mut orders = BufReader::new(tokio::io::stdin()).lines();
     // The disk that the next whole copy becomes.
     let mut next: Option<String> = None;

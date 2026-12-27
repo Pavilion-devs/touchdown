@@ -35,9 +35,9 @@ old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive
 say "== $WHICH, Linux $(old uname -r), root on $(old 'findmnt -no SOURCE,FSTYPE / | tr -s " "')"
 $SSH -p 2222 root@127.0.0.1 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
 scp -q -P 2222 ${SSH#ssh} "$BIN/touchdown-agent" root@127.0.0.1:/root/ || fail "sending the agent"
-"$BIN/touchdown-receiver" 127.0.0.1:9000 2> "$O/receiver.txt" & sleep 2; moving || fail "no orders come in"
+KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); "$BIN/touchdown-receiver" 127.0.0.1:9000 <<< $KEY 2> "$O/receiver.txt" & sleep 2; moving || fail "no orders come in"
 
-mkfifo "$W/orders"; $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --to 10.0.2.2:9000 --disk $W/copy.raw --audit 300" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & exec 3> "$W/orders"
+mkfifo "$W/orders"; $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --to 10.0.2.2:9000 --disk $W/copy.raw --audit 300" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & exec 3> "$W/orders"; echo $KEY >&3
 event tracking 20 > /dev/null || fail "tracking"; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
 C=$(event copied 200) || fail "first round"; say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s; $(confirmed) orders confirmed so far"
 for i in 1 2; do

@@ -1,12 +1,13 @@
 //! The way to the receiver, over TCP.
 
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use socket2::{SockRef, TcpKeepalive};
+use touchdown_wire::seal::{self, Key, Open, Seal};
 use touchdown_wire::{self as wire, Hash, Kind, MoveId};
 
 use crate::copier::{Dial, Link};
@@ -15,24 +16,26 @@ use crate::copier::{Dial, Link};
 const SILENCE: Duration = Duration::from_secs(20);
 
 pub struct Tcp {
-    to: BufWriter<TcpStream>,
-    from: BufReader<TcpStream>,
+    stream: TcpStream,
+    to: Seal<TcpStream>,
+    from: Open<BufReader<TcpStream>>,
     asked: u64,
 }
 
 impl Tcp {
-    fn connect(addresses: &[SocketAddr], id: &MoveId, disk: &str, size: u64) -> io::Result<(Self, bool)> {
+    /// Finds the receiver, and answers whether it still has this move's copy.
+    fn connect(receiver: &Receiver) -> io::Result<(Self, bool)> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "the address leads nowhere");
-        for at in addresses {
+        for at in &receiver.addresses {
             match TcpStream::connect_timeout(at, Duration::from_secs(5)) {
-                Ok(stream) => return Self::greet(stream, id, disk, size),
+                Ok(stream) => return Self::greet(stream, receiver),
                 Err(why) => last = why,
             }
         }
         Err(last)
     }
 
-    fn greet(stream: TcpStream, id: &MoveId, disk: &str, size: u64) -> io::Result<(Self, bool)> {
+    fn greet(stream: TcpStream, receiver: &Receiver) -> io::Result<(Self, bool)> {
         stream.set_nodelay(true)?;
         let socket = SockRef::from(&stream);
         // The receiver may be reading back a large disk and say nothing for minutes, so silence is judged by whether
@@ -45,14 +48,15 @@ impl Tcp {
         )?;
         #[cfg(target_os = "linux")]
         socket.set_tcp_user_timeout(Some(SILENCE))?;
-        let mut link = Self {
-            from: BufReader::new(stream.try_clone()?),
-            to: BufWriter::with_capacity(256 << 10, stream),
-            asked: 0,
-        };
-        let mut hello = id.to_vec();
-        hello.extend_from_slice(disk.as_bytes());
-        wire::write(&mut link.to, Kind::Hello, size, wire::VERSION, &hello)?;
+        // Whoever has the address but not the key says nothing, or hangs up.
+        stream.set_read_timeout(Some(SILENCE / 2))?;
+        let (from, to) = seal::call(BufReader::new(stream.try_clone()?), stream.try_clone()?, &receiver.key)
+            .map_err(|why| io::Error::new(why.kind(), format!("who answers there does not show the key: {why}")))?;
+        stream.set_read_timeout(None)?;
+        let mut link = Self { stream, to, from, asked: 0 };
+        let mut hello = receiver.id.to_vec();
+        hello.extend_from_slice(receiver.disk.as_bytes());
+        wire::write(&mut link.to, Kind::Hello, receiver.size, wire::VERSION, &hello)?;
         let (still_there, _) = link.answer(Kind::Welcome)?;
         Ok((link, still_there == 1))
     }
@@ -85,7 +89,7 @@ impl Tcp {
 
     /// When the receiver ends the link it says why first, which is worth more than that writing to it failed.
     fn reason(&mut self, broken: io::Error) -> io::Error {
-        let _ = self.from.get_ref().set_read_timeout(Some(Duration::from_secs(1)));
+        let _ = self.stream.set_read_timeout(Some(Duration::from_secs(1)));
         while let Ok(head) = wire::read_head(&mut self.from) {
             let mut bytes = vec![0; head.bytes as usize];
             if self.from.read_exact(&mut bytes).is_err() {
@@ -119,6 +123,7 @@ impl Link for Tcp {
 /// Finds the receiver again whenever the link breaks.
 pub struct Receiver {
     pub addresses: Vec<SocketAddr>,
+    pub key: Key,
     pub id: MoveId,
     /// The disk's name on the receiver's machine.
     pub disk: String,
@@ -133,7 +138,7 @@ impl Dial for Receiver {
         let began = Instant::now();
         let mut wait = Duration::from_millis(100);
         loop {
-            match Tcp::connect(&self.addresses, &self.id, &self.disk, self.size) {
+            match Tcp::connect(self) {
                 Ok(linked) => return Ok(linked),
                 Err(why) if why.kind() == io::ErrorKind::InvalidData => {
                     return Err(why).context("the receiver");
@@ -223,11 +228,15 @@ mod tests {
                         let _ = link.shutdown(Shutdown::Both);
                     });
                 }
-                let _ = touchdown_receiver::serve(&link, &mut copy);
+                let Ok(link) = touchdown_receiver::Link::answer(link, &[5; 32]) else {
+                    continue;
+                };
+                let _ = touchdown_receiver::serve(link, &mut copy);
             }
         });
         let receiver = Receiver {
             addresses,
+            key: [5; 32],
             id: *b"one move of many",
             disk: file.display().to_string(),
             size: size as u64,

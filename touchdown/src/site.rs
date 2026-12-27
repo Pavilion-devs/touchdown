@@ -21,6 +21,7 @@ pub const REPLICA: &str = "replica";
 const PORT: u16 = 9000;
 /// The receiver is sent into the running machine, so it does not have to be in an image or in a registry.
 const RECEIVER: &str = "/touchdown-receiver";
+const KEY: &str = "/touchdown-key";
 
 pub struct Plan {
     pub name: String,
@@ -34,6 +35,8 @@ pub struct Plan {
     pub from: Vec<String>,
     /// Any image with a shell.
     pub image: String,
+    /// The key of the move, as a line, by which the agent and the receiver know each other.
+    pub key: String,
 }
 
 pub struct Site {
@@ -81,7 +84,7 @@ impl Site {
             .wait();
         let (boot, replica) = tokio::try_join!(boot, replica)?;
 
-        let wait_for_it = format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT}");
+        let wait_for_it = format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} < {KEY}");
         let machine = client
             .machines()
             // It keeps 17 bytes for each chunk of 64 KiB.
@@ -100,13 +103,13 @@ impl Site {
             Arrival::CalledOff { why, .. } => bail!("Virtax did not start the receiver's machine: {why}"),
             other => bail!("someone else changed the receiver's machine while it started: {other:?}"),
         };
-        let size = Bytes::new(receiver.len() as u64);
-        client
-            .machine(&machine)
-            .fs()
-            .write(RECEIVER, tokio_stream::once(receiver), Some(0o755), Some(size))
-            .await
-            .context("sending the receiver into its machine")?;
+        // The receiver last, as the machine waits for that.
+        for (path, bytes, mode) in [(KEY, plan.key.clone().into_bytes(), 0o600), (RECEIVER, receiver, 0o755)] {
+            let size = Bytes::new(bytes.len() as u64);
+            let files = client.machine(&machine).fs();
+            let sent = files.write(path, tokio_stream::once(bytes), Some(mode), Some(size)).await;
+            sent.with_context(|| format!("sending {path} into the receiver's machine"))?;
+        }
 
         let port = client
             .ports()

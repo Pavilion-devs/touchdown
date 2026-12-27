@@ -4,6 +4,8 @@
 //! answers a `Hello`, a `Sync` and a `Cut`, in order. Everything else goes one way, so the link's delay is not paid for
 //! each chunk.
 
+pub mod seal;
+
 use std::io::{self, Read, Write};
 
 /// A disk is copied, marked and hashed in chunks of this many bytes. The last chunk of a disk may be shorter.
