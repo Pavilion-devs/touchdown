@@ -367,7 +367,9 @@ pub fn settle(alone: bool) -> Result<Settled> {
                 at_start(&std::env::var("SSH_CONNECTION").unwrap_or_default())?;
                 return Ok(Settled::Moved);
             }
-            None if Path::new(KEPT).exists() => return Ok(Settled::Unsure),
+            // `keep` writes this link last, and only then is the server held, which has the disk take all of it. So without
+            // the link it lost its power before that, and nobody can have taken its place.
+            None if fs::symlink_metadata(WANTED).is_ok() => return Ok(Settled::Unsure),
             None => {}
         }
     }
