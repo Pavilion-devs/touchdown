@@ -520,6 +520,12 @@ fn network(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
     // Virtax gives one card, and firewalls and programs know the old one by its name.
     let link = format!("[Match]\nType=ether\nDriver=virtio_net\n\n[Link]\nName={name}\n");
     write("/etc/systemd/network/00-00-touchdown.link", link, 0o644)?;
+    // The card gets that name in the middle of the start, as the old start-up image calls it by another. If that is just when
+    // networkd has found the card and begins to set it up, networkd 252 does so twice, trips over itself ("Device or
+    // resource busy") and gives the card up: a server without a network, once in a hundred starts. So it starts after that.
+    let named = format!("until [ -e /sys/class/net/{name} ]; do sleep 0.01; done");
+    let wait = format!("[Service]\nExecStartPre=-/usr/bin/timeout 10 /bin/sh -c '{named}'\n");
+    write("/etc/systemd/system/systemd-networkd.service.d/touchdown.conf", wait, 0o644)?;
     changes.push(format!("the network card is called {name}, as before"));
 
     if asks(card)? {
