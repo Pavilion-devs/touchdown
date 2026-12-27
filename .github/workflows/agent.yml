@@ -5,7 +5,7 @@ on:
     paths: ["agent/**", "receiver/**", "wire/**", "Cargo.*", ".github/workflows/agent.yml"]
   workflow_dispatch:
     inputs:
-      only: { description: "way-on for that part of live-server only, kills for the random kills only", default: "" }
+      only: { description: "way-on for that part of live-server only, kills for the random kills only, or both words", default: "" }
       rounds: { description: "how many kills in each of the parts that run side by side", default: "5" }
 permissions:
   contents: read
@@ -102,7 +102,7 @@ jobs:
 
   live-server:
     needs: build
-    if: ${{ inputs.only != 'kills' }}
+    if: ${{ !inputs.only || contains(inputs.only, 'way-on') }}
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +120,7 @@ jobs:
           # The mirror sometimes stands still, and then the job would too.
           get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
           for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools && break; done
-          agent/test/live-server.sh bin out ${{ matrix.server }} ${{ inputs.only }}
+          agent/test/live-server.sh bin out ${{ matrix.server }} ${{ inputs.only && 'way-on' }}
       - name: Summary
         if: always()
         run: (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
@@ -131,7 +131,7 @@ jobs:
   # Not by itself with each change, as many of them take long. Three old servers on each machine, so that all of it ends sooner.
   kills:
     needs: build
-    if: ${{ inputs.only == 'kills' }}
+    if: ${{ contains(inputs.only, 'kills') }}
     strategy:
       fail-fast: false
       matrix:
