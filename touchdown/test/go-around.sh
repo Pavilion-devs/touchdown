@@ -34,7 +34,7 @@ echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E
 echo land >&3; E=$(event landed 200) || fail "the landing"; U=$(event unheard 1) || fail "the line did not break"; steps "$E"; wait $T || fail "touchdown did not end well"
 flows 200 || fail "nobody is served"; ok "nobody heard the old server's answer ($(of "$U" why)), it was asked again, and the new one serves"; judge
 [ "$(old '[ -e /etc/touchdown-fence/committed ] && echo fenced')" = fenced ] || fail "the old server is not fenced for good"
-S=$(tm settle root@203.0.113.2 --name store) && [ "$(of "$S" server)" = new ] && [ "$(left store)" = 0 ] && flows && ok "settle after that changes nothing" || fail "settle: $S"
+S=$(tm settle root@203.0.113.2 --name store | grep settled) && [ "$(of "$S" server)" = new ] && [ "$(left store)" = 0 ] && flows && ok "settle after that changes nothing" || fail "settle: $S"
 tm settle root@203.0.113.2 --name store --take-back > "$O/take-back.txt" 2>&1 && fail "the old server was taken back while the new one serves"; judge
 
 say "== the new server is lost for good, and the old one takes over again"

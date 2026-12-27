@@ -1,7 +1,10 @@
-"""Takes orders on port 80, and answers each with its number once PostgreSQL has it on the disk."""
+"""Takes orders on port 80, and answers each with its number once PostgreSQL has it on the disk. It also says which server
+this is, by a word that differs between two starts, and who asked."""
 import http.server
 
 import psycopg2
+
+START = open("/proc/sys/kernel/random/boot_id").read().strip()
 
 
 class Orders(http.server.BaseHTTPRequestHandler):
@@ -11,6 +14,8 @@ class Orders(http.server.BaseHTTPRequestHandler):
             number = b"%d" % cursor.fetchone()[0]
         self.send_response(200)
         self.send_header("Content-Length", str(len(number)))
+        self.send_header("X-Start", START)
+        self.send_header("X-From", self.client_address[0])
         self.end_headers()
         self.wfile.write(number)
 

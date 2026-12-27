@@ -61,7 +61,7 @@ jobs:
           case ${ONLY:+only}$GITHUB_REF_NAME in
             only*) tests=$ONLY;;
             measure/*) tests='["pause plain plain", "pause busy busy", "pause busy+before busy+before"]';;
-            *) tests='["rehearse", "go-around", "into-virtax"]';;
+            *) tests='["rehearse", "go-around", "into-virtax", "old-address debian-12"]';;
           esac
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
   # Each has a server and a Virtax of its own, so they run side by side.

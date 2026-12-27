@@ -10,7 +10,8 @@ end(){ [ -z "$BAD" ] || fail "not all of it went well"; say "PASSED"; }
 trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"; sweep' EXIT
 sweep(){ for m in $(vx machine list --json | jq -r ".. | .id? // empty"); do vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; done > /dev/null 2>&1; } # a server that landed stays, and the next test wants its name
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
-old(){ ssh $KEY -p 2222 root@203.0.113.2 "$@"; }
+OLD_AT=203.0.113.2 OLD_PORT=2222 FROM=203.0.113.2 FOLK=world # where the old server is and calls from, and where the clients live
+old(){ ssh $KEY -p $OLD_PORT "root@$OLD_AT" "$@"; }
 new(){ sudo ip netns exec world ssh $KEY -p "$PORT" root@203.0.113.1 "$@"; }
 now(){ date +%s.%N; }; since(){ echo "$(now) - $1" | bc | xargs printf '%.1f'; }; id(){ jq -er .id; }
 event(){ # name seconds [count]: the last such event, once there are that many
@@ -26,32 +27,34 @@ old_server(){ # url, how qemu calls its disk, and its network: starts an old ser
   qemu-img convert -O raw "$W/image" "$W/old.raw"; rm "$W/image"; truncate -s 5G "$W/old.raw"
   printf 'instance-id: old\nlocal-hostname: old-server\n' > "$W/meta-data"
   printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user-data"
-  mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::
-  sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1024 -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
-    -drive if=none,id=d,file="$W/old.raw",format=raw,cache=none,discard=unmap -device "$2,drive=d,bootindex=1" \
-    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "$3" || fail "qemu"
-  for _ in $(seq 90); do old true 2>/dev/null && break; sleep 1; done
+  mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::; [ -z "${NETWORK:-}" ] || mcopy -i "$W/seed.img" - ::network-config <<< "$NETWORK"
+  start_old "$2" "$3"
   old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
+start_old(){ # how qemu calls its disk, and its network
+  sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1024 -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
+    -drive if=none,id=d,file="$W/old.raw",format=raw,cache=none,discard=unmap -device "$1,drive=d,bootindex=1" \
+    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "$2" || fail "qemu"
+  for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
   old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$(dirname "$0")/orders.py" || fail "the order service"; }
 clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
-  : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec world python3 "$(dirname "$0")/client.py" http://203.0.113.2/ "$W/new-url" >> "$O/clients.txt" 2>> "$O/clients.err" & done
+  : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec $FOLK python3 "$(dirname "$0")/client.py" "http://$OLD_AT/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
   for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
-served(){ wc -l < "$O/clients.txt"; }
+served(){ grep -vc "^#" "$O/clients.txt"; }
 flows(){ local a; a=$(served); for _ in $(seq "${1:-60}"); do sleep .05; [ "$(served)" -gt $((a + 8)) ] && return 0; done; return 1; }
 orders(){ # orders come in from now on, and never wait
-  ssh $KEY -p 2222 root@203.0.113.2 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
+  ssh $KEY -p $OLD_PORT "root@$OLD_AT" 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
   sleep 2; moving || fail "no orders come in"; }
 approach(){ # name, more words: starts a move, with its orders on file 3, and waits for the first round
   exec 3>&-; rm -f "$W/orders"; mkfifo "$W/orders"; [ -s "$O/events.txt" ] && mv "$O/events.txt" "$O/events-$(date +%s).txt"; : > "$O/events.txt"
-  "$BIN/touchdown" approach root@203.0.113.2 --name "$1" --ssh "${LINE:-ssh} $KEY -p 2222" --from 203.0.113.2/32 --parts "$BIN" --json "${@:2}" < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
+  "$BIN/touchdown" approach "root@$OLD_AT" --name "$1" --ssh "${LINE:-ssh} $KEY -p $OLD_PORT" --from "$FROM/32" --parts "$BIN" --json "${@:2}" < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
   exec 3> "$W/orders"; E=$(event ready 150) || fail "$1: the receiver's machine"; at(){ of "$(jq -c ".open[]? | select(.port == $1)" <<< "$READY")" at; }; READY=$E
   E=$(event copied 400) || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
-traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
+traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service /sys/class/net/touchdown /etc/systemd/system/*touchdown-way-on.service /etc/systemd/system/*/touchdown-way-on.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
 judge(){ # what the clients were told, held against what the new server has
   new "cd /; su postgres -c \"psql -qAtc 'select id from orders'\"" > "$O/there.txt" || fail "asking the new server for its orders"
   python3 "$(dirname "$0")/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || bad "$(cat "$O/judged.txt")"; }
 steps(){ # tells of a landing
   say "      nobody was served for $(jq -r '.pause_ms/100|round/10' <<< "$1") s: $(jq -r '.steps|to_entries|map("\(.key|rtrimstr("_ms")|gsub("_";" ")) \(.value/10|round/100)")|join(", ")' <<< "$1") s"; }
 left(){ for what in machine port network disk; do vx $what list --label "touchdown=$1" --json | jq '.. | .id? // empty'; done | wc -l; }
-tm(){ local c=$1; shift; "$BIN/touchdown" "$c" "$@" --ssh "ssh $KEY -p 2222" --parts "$BIN" --json; } # touchdown, but for approach
+tm(){ local c=$1; shift; "$BIN/touchdown" "$c" "$@" --ssh "ssh $KEY -p $OLD_PORT" --parts "$BIN" --json; } # touchdown, but for approach

@@ -5,7 +5,8 @@ on:
     paths: ["agent/**", "receiver/**", "wire/**", "Cargo.*", ".github/workflows/agent.yml"]
   workflow_dispatch:
     inputs:
-      only: { description: "way-on for that part of live-server only", default: "" }
+      only: { description: "way-on for that part of live-server only, kills for the random kills only", default: "" }
+      rounds: { description: "how many kills in each of the parts that run side by side", default: "5" }
 permissions:
   contents: read
 concurrency:
@@ -101,6 +102,7 @@ jobs:
 
   live-server:
     needs: build
+    if: ${{ inputs.only != 'kills' }}
     strategy:
       fail-fast: false
       matrix:
@@ -125,3 +127,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "live-server-${{ matrix.server }}", path: out/ }
+
+  # Not by itself with each change, as many of them take long. Three old servers on each machine, so that all of it ends sooner.
+  kills:
+    needs: build
+    if: ${{ inputs.only == 'kills' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: binaries, path: bin }
+      - name: Copy, and kill
+        env: { ROUNDS: "${{ inputs.rounds }}", PART: "${{ matrix.part }}" }
+        run: |
+          chmod +x bin/*; sudo chmod 666 /dev/kvm
+          get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
+          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools && break; done; sudo chmod 666 /dev/kvm
+          for place in 0 1 2; do agent/test/kills.sh bin "out/$place" "$ROUNDS" $((GITHUB_RUN_NUMBER * 100 + PART * 10 + place)) $place > "$place.txt" 2>&1 & all="$all $!"; done
+          bad=0; for one in $all; do wait "$one" || bad=1; done; tail -n 40 ?.txt; exit $bad
+      - name: Summary
+        if: always()
+        run: (echo '```'; cat out/*/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "kills-${{ matrix.part }}", path: out/ }
