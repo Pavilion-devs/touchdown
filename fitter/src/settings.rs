@@ -316,6 +316,11 @@ mod tests {
         assert!(netplan("network: {version: 2}", "ens3", "").unwrap().is_none());
         assert!(netplan("", "ens3", "").unwrap().is_none());
         assert!(netplan("a: [", "ens3", "").is_err());
+        // A server with two ways out: its second way is not here, and this one has to be the way out.
+        let second = "network:\n  version: 2\n  ethernets:\n    ens3:\n      dhcp4: true\n      dhcp4-overrides: {use-routes: false}\n      \
+                      routing-policy: [{from: 192.0.2.10, table: 7}]\n";
+        let new = netplan(second, "ens3", "").unwrap().unwrap();
+        assert!(!new.contains("use-routes") && !new.contains("table"), "{new}");
         let already = "network: {version: 2, ethernets: {ens3: {dhcp4: true}}} # mine\n";
         assert_eq!(netplan(already, "ens3", "").unwrap().as_deref(), Some(already));
     }
