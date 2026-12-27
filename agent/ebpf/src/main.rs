@@ -182,11 +182,12 @@ fn lost() {
     }
 }
 
-/// Adds one, and answers what was there before, which needs BPF v3 (Linux 5.12).
+/// Adds one, and answers what was there before, which needs BPF v3 (Linux 5.12). Not `Relaxed`: for that the compiler
+/// picks the instruction that does not answer, and what comes back is the one that was added.
 #[inline(always)]
 unsafe fn add(to: *mut u64) -> u64 {
     // SAFETY: the caller gives a place inside a map, aligned as a u64.
-    unsafe { atomic_xadd::<u64, u64, { AtomicOrdering::Relaxed }>(to, 1) }
+    unsafe { atomic_xadd::<u64, u64, { AtomicOrdering::AcqRel }>(to, 1) }
 }
 
 #[panic_handler]

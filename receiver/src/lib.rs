@@ -6,7 +6,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::{FileExt, FileTypeExt};
+use std::os::unix::fs::FileExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -194,17 +196,24 @@ fn find(name: &str) -> Result<PathBuf> {
 /// Makes `length` bytes from `at` on read as blank, without writing them one by one where the disk can do that.
 fn blank(file: &File, at: u64, length: u64) -> Result<()> {
     #[cfg(target_os = "linux")]
-    if file.metadata()?.file_type().is_block_device() {
+    {
         use std::os::fd::AsRawFd;
         const BLKZEROOUT: libc::c_ulong = 0x127f;
         let range = [at, length];
-        // SAFETY: this call reads two numbers, which live across it.
-        if unsafe { libc::ioctl(file.as_raw_fd(), BLKZEROOUT as _, range.as_ptr()) } != 0 {
-            return Err(io::Error::last_os_error()).context("blanking the disk");
+        if file.metadata()?.file_type().is_block_device() {
+            // SAFETY: this call reads two numbers, which live across it.
+            if unsafe { libc::ioctl(file.as_raw_fd(), BLKZEROOUT as _, range.as_ptr()) } != 0 {
+                return Err(io::Error::last_os_error()).context("blanking the disk");
+            }
+            return Ok(());
         }
-        return Ok(());
+        // A file, for trying things out.
+        let hole = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+        // SAFETY: no memory of ours is involved.
+        if unsafe { libc::fallocate(file.as_raw_fd(), hole, at as i64, length as i64) } == 0 {
+            return Ok(());
+        }
     }
-    let _ = file.metadata()?.file_type().is_block_device();
     let mut pages = Pages::new(MOST_DATA);
     let mut done = 0;
     while done < length {

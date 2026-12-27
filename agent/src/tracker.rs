@@ -99,7 +99,7 @@ impl Tracker {
             let chunk = server::place_on_disk(&file, mount)? / CHUNK as u64;
             ensure!(chunk < self.chunks, "{} is not where its partition says", mount.at.display());
             // From a clean start, so that this write and no other sets the mark.
-            for byte in [b'D', b'N'] {
+            for byte in *b"DN" {
                 self.marks[chunk as usize].store(0, Ordering::SeqCst);
                 server::write_page(&file, byte)?;
                 ensure!(
@@ -111,13 +111,10 @@ impl Tracker {
             checked += 1;
         }
         ensure!(checked > 0, "nothing on {} can be written to, so the tracker cannot be checked", server.name);
-        ensure!(self.counts[0].lost.load(Ordering::SeqCst) == 0, "the tracker lost sight of a write");
+        let counts = &self.counts[0];
+        ensure!(counts.marked.load(Ordering::SeqCst) > 0, "the tracker saw no write at all");
+        ensure!(counts.lost.load(Ordering::SeqCst) == 0, "the tracker lost sight of a write");
         Ok(())
-    }
-
-    /// Requests marked since the start.
-    pub fn marked(&self) -> u64 {
-        self.counts[0].marked.load(Ordering::Relaxed)
     }
 
     fn take_ranges(&mut self, into: &mut Chunks) -> Result<()> {
