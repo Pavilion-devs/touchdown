@@ -39,7 +39,9 @@ for i in 1 2 3; do
   [ $i = 3 ] && { rm -rf "$W/one/include"; fstrim "$W/one"; fallocate -l 300M "$W/one/large"; }
   sleep 1; before1=$((10#$(cat "$W/ack1"))); before2=$((10#$(cat "$W/ack2"))); echo cut >&3; C=$(event cut 60 $i) || fail "cut $i"
   cp --sparse=always "$W/dst.img" "$W/cut.img"; echo go >&3
-  L=$(losetup -fP --show "$W/cut.img"); for p in 1 2; do e2fsck -fn "${L}p$p" > "$O/fsck.txt" 2>&1 || { cat "$O/fsck.txt"; fail "cut $i: partition $p has errors"; }; done
+  L=$(losetup -fP --show "$W/cut.img"); for _ in $(seq 100); do [ -b "${L}p1" ] && [ -b "${L}p2" ] && break; sleep .05; done
+  [ -b "${L}p2" ] || fail "the test itself: no device for the partitions of cut $i"
+  for p in 1 2; do e2fsck -fn "${L}p$p" > "$O/fsck.txt" 2>&1 || { cat "$O/fsck.txt"; fail "cut $i: partition $p has errors"; }; done
   mkdir -p "$W/m1" "$W/m2"; mount -o ro "${L}p1" "$W/m1"; mount -o ro "${L}p2" "$W/m2"
   got1=$((10#$(tail -1 "$W/m1/log" | cut -c1-12))); got2=$((10#$(tail -1 "$W/m2/log" | cut -c1-12))); umount "$W/m1" "$W/m2"; losetup -d "$L"
   [ $got1 -ge $before1 ] && [ $got2 -ge $before2 ] || fail "cut $i lacks confirmed writes: $got1 of $before1, $got2 of $before2"
