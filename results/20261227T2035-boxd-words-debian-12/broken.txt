@@ -1,0 +1,59 @@
+0.05 $ touchdown approach old-server --name shop --open 80
+1.91 | vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+12.80 | the receiver runs on Virtax, at 203.0.113.1:30999. The new server will be at 203.0.113.1:30342 for port 80
+14.11 | the agent sees every write from now on
+15.20 |     5% copied
+16.21 |     7% copied
+17.21 |     8% copied
+18.31 |    10% copied
+19.32 |    11% copied
+20.33 |    13% copied
+21.36 |    14% copied
+22.38 |    14% copied
+23.44 |    17% copied
+24.44 |    18% copied
+25.47 |    19% copied
+26.48 |    20% copied
+27.50 |    21% copied
+28.55 |    22% copied
+29.51 |    23% copied
+30.54 |    24% copied
+31.53 |    25% copied
+32.54 |    28% copied
+33.55 |    29% copied
+34.56 |    31% copied
+35.59 |    41% copied
+36.59 |    42% copied
+37.59 |    46% copied
+38.60 |    48% copied
+39.62 |    49% copied
+40.68 |    51% copied
+41.65 |    52% copied
+42.65 |    53% copied
+43.65 |    55% copied
+44.65 |    69% copied
+45.65 |    89% copied
+46.37 | first round done: 1.5 GiB in 32 s
+46.46 > fix systemctl enable reports.service
+46.47 > rehearse
+52.50 | rehearsing: the copy is fitted and started, which takes a minute or so
+157.92 |   changed: the network card is called ens3, as before
+157.97 |   changed: ens3 asks for its address, as Virtax gives one
+158.00 |   changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+158.02 |   changed: cloud-init is off, as it would set the server up again as a new one
+158.04 |   changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+158.06 |   changed: ran `systemctl enable reports.service`
+158.09 | rehearsal passed: 6.3 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@15-main.service 1.2 s
+158.22 > land
+158.25 | landing: a machine starts on Virtax, and waits for the server's last state
+219.75 | it waits. Now a fence is put in place around the old server, still open
+221.35 | the old server is held, and nobody is served from now on
+221.77 > around
+222.40 | went around, and the old server goes on: told to go around
+228.64 > land
+228.65 | landing: a machine starts on Virtax, and waits for the server's last state
+286.62 | it waits. Now a fence is put in place around the old server, still open
+287.61 | the old server is held, and nobody is served from now on
+288.00 ! touchdown is killed
+293.38 $ touchdown settle old-server --name shop
+296.66 | the landing was called off: the old server serves

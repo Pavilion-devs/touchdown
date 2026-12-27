@@ -1,0 +1,19 @@
+# Puts the site online, at usetouchdown.xyz. Only when told to.
+name: site
+on:
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: site, cancel-in-progress: false }
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: { name: github-pages, url: "${{ steps.online.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I site/build.py && echo usetouchdown.xyz > site/out/CNAME
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site/out }
+      - id: online
+        uses: actions/deploy-pages@v4

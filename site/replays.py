@@ -10,7 +10,8 @@ import sys
 BEFORE, LONG, EACH = 6, 16, 0.25
 folder = pathlib.Path(sys.argv[1])
 began = {name: float(at) for name, at in (line.split() for line in (folder / "began.txt").read_text().splitlines())}
-orders = sorted((float(at), who) for at, who, _ in (line.split() for line in (folder / "clients.txt").read_text().splitlines() if not line.startswith("#")))
+# The clients are ended in the middle of a line, and what went wrong begins with `#`.
+orders = sorted((float(at), who) for at, who in re.findall(r"^([\d.]+) (old|new) \d+$", (folder / "clients.txt").read_text(), re.M))
 
 
 def said(name):

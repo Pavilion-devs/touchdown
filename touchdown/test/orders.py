@@ -27,4 +27,9 @@ class Orders(http.server.BaseHTTPRequestHandler):
         pass
 
 
-http.server.ThreadingHTTPServer(("0.0.0.0", 80), Orders).serve_forever()
+class Shop(http.server.ThreadingHTTPServer):
+    # With the usual 5, some of eight clients have to knock twice, and wait a second for that.
+    request_queue_size = 128
+
+
+Shop(("0.0.0.0", 80), Orders).serve_forever()
