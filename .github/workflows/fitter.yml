@@ -1,6 +1,7 @@
 name: fitter
 on:
   push:
+    branches-ignore: ["measure/**"]
     paths: ["fitter/**", ".github/workflows/fitter.yml"]
   workflow_dispatch:
 permissions:

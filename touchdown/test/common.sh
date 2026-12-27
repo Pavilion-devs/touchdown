@@ -54,3 +54,4 @@ judge(){ # what the clients were told, held against what the new server has
 steps(){ # tells of a landing
   say "      nobody was served for $(jq -r '.pause_ms/100|round/10' <<< "$1") s: $(jq -r '.steps|to_entries|map("\(.key|rtrimstr("_ms")|gsub("_";" ")) \(.value/10|round/100)")|join(", ")' <<< "$1") s"; }
 left(){ for what in machine port network disk; do vx $what list --label "touchdown=$1" --json | jq '.. | .id? // empty'; done | wc -l; }
+tm(){ local c=$1; shift; "$BIN/touchdown" "$c" "$@" --ssh "ssh $KEY -p 2222" --parts "$BIN" --json; } # touchdown, but for approach

@@ -1,6 +1,7 @@
 name: agent
 on:
   push:
+    branches-ignore: ["measure/**"]
     paths: ["agent/**", "receiver/**", "wire/**", "Cargo.*", ".github/workflows/agent.yml"]
   workflow_dispatch:
 permissions:

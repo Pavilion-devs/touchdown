@@ -10,7 +10,6 @@ went(){ # seconds words: it goes around, for this reason
   W0=$((W0 + 1)); E=$(event went_around "$1" $W0) || fail "it should go around: $2"; grep -q "$2" <<< "$E" || fail "it went around for another reason: $E"; }
 unharmed(){ flows 100 || fail "$1: the old server serves nobody"; [ -z "$(traces)" ] || fail "$1: something is left on the old server: $(traces)"
   [ "$(vx machine list --label touchdown-landing=shop --json | jq '[.. | .id? // empty] | length')" = 0 ] || fail "$1: the new machine is still there"; }
-tm(){ local c=$1; shift; "$BIN/touchdown" "$c" "$@" --ssh "ssh $KEY -p 2222" --parts "$BIN" --json; }
 
 approach shop --open 80 --open 22 --pause 40 --check '[ ! -e /root/broken ]'; echo "http://$(at 80)/" > "$W/new-url"
 echo land >&3; went 20 'needs a rehearsal that passed'; ok "it does not land without a rehearsal"
