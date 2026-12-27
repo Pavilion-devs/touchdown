@@ -32,6 +32,8 @@ $S bash -s "$D" "$OLD" "$MAC" > "$O/prepare.txt" 2>&1 < "$H/stubborn.sh" || { ta
 # Runs for a while before it opens its port, as a big program does that comes from a disk that was never read.
 $S 'printf "[Service]\nExecStart=/bin/sh -c \"sleep 7; exec python3 -m http.server 3002\"\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/late.service; systemctl daemon-reload
   systemctl enable -q --now late.service; for _ in $(seq 40); do ss -ltn | grep -q :3002 && exit; sleep .5; done; exit 1' || fail "the late service"
+# Cards get their names late, which is a matter of chance otherwise. Debian's own scripts wait for that anyway.
+[ "$D" = debian-12 ] || $S 'mkdir -p /etc/systemd/system/systemd-udev-trigger.service.d; printf "[Service]\nExecStartPre=/bin/sleep 3\n" > /etc/systemd/system/systemd-udev-trigger.service.d/late.conf' || fail "late names"
 grep -E '^card|virtio_blk' "$O/prepare.txt" | sed "s/^/$D:       /"
 $S 'cat > /dev/shm/fitter; chmod 700 /dev/shm/fitter; /dev/shm/fitter look; rm /dev/shm/fitter' < "$BIN/touchdown-fitter" > "$O/seen.txt" || fail "looking at the server"
 jq -e .facts "$O/seen.txt" > "$O/old.json" || fail "no facts"
@@ -85,5 +87,8 @@ for _ in $(seq 60); do $S '[ -e /etc/touchdown/fitter ]' 2>/dev/null || break; s
 [ "$($S 'cat /srv/shop/fixed; ls -d /etc/touchdown/fitted; ls /etc/touchdown/fitter /etc/systemd/system/touchdown-report.service 2>/dev/null' | tr '\n' ' ')" = "fixed /etc/touchdown/fitted " ] && ok "the user's fix is made, and the fitter is gone from it" || fail "what is left there: $($S 'ls -la /etc/touchdown')"
 $S 'systemctl reboot' 2>/dev/null; sleep 5; for _ in $(seq 90); do $S true 2>/dev/null && break; sleep 1; done
 [[ $($S 'cat /proc/cmdline') != *rdinit* ]] && [ "$(curl -s -m 5 "http://127.0.0.1:$((P + 1))/")" = "the shop is open" ] && ok "started again, it comes up by its own boot menu, and the shop is open" || fail "after a restart: $($S 'cat /proc/cmdline; systemctl --failed' 2>&1)"
+if [ "$D" = ubuntu-24.04 ]; then # to see that the test would find it
+  $S 'rm -r /etc/systemd/system/systemd-networkd.service.d; sync; systemctl reboot' 2>/dev/null; sleep 5; for _ in $(seq 40); do $S true 2>/dev/null && break; sleep 1; done
+  $S true 2>/dev/null && say "note  networkd finds a card here even if it gets its name late" || ok "without the wait for the card's name there is no network 45 s after a start"; fi
 [ "$(sha256sum < "$W/old.raw")" = "$sum" ] && ok "the old disk was not touched" || fail "the old disk was changed"
 say "PASSED"
