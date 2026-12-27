@@ -47,7 +47,8 @@ fly(){ # name, more words for qemu: starts a machine from boot.raw
     -netdev "user,id=n,net=10.64.0.0/16,restrict=on,hostfwd=tcp:127.0.0.1:$P-:22,hostfwd=tcp:127.0.0.1:$((P + 1))-:8080" -device virtio-net-pci,netdev=n,mac=52:54:00:99:99:99,addr=9 "${@:2}"; }
 heard(){ # name, seconds: waits until the copy has said what it is
   for _ in $(seq "$2"); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-$1.txt" > "$O/found-$1.json" 2>/dev/null; grep -q '"compared"' "$O/found-$1.json" && return; sleep 1; done; }
-plug(){ python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(999); s.sendall(b"device_add virtio-blk-pci,drive=r,serial=root,bus=hot\n"); import time; time.sleep(.3); print(s.recv(999).decode())' "$W/monitor" > "$O/monitor.txt" 2>&1; }
+# With a place in the order to start from, as QEMU's firmware sees no other disks when the machine starts again.
+plug(){ python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(999); s.sendall(b"device_add virtio-blk-pci,drive=r,serial=root,bus=hot,bootindex=1\n"); import time; time.sleep(.3); print(s.recv(999).decode())' "$W/monitor" > "$O/monitor.txt" 2>&1; }
 
 copy; L=$(loop "$W/copy.raw"); order true; fitter fit "$L" > "$O/fitted-bare.json" || fail "bare: $(cat "$O/fitted-bare.json")"; sudo losetup -d "$L"
 cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 512M "$W/boot.raw"
