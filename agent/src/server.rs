@@ -85,23 +85,21 @@ impl Server {
             })
             .map(str::to_owned)
             .collect();
-        Ok(Self {
-            size: read_number(&disk.join("size"))? * 512,
-            name,
-            number,
-            mounts,
-            swaps,
-        })
+        Ok(Self { size: read_number(&disk.join("size"))? * 512, name, number, mounts, swaps })
     }
 
     /// Fails when something came to use the disk since it was found, which the agent would neither freeze nor write out.
     pub fn is_as_it_was(&self) -> Result<()> {
         let now = Self::find(&self.device())?;
-        let new = |mount: &&Mount| self.mounts.iter().all(|old| (old.starts, old.freezes) != (mount.starts, mount.freezes));
+        let new =
+            |mount: &&Mount| self.mounts.iter().all(|old| (old.starts, old.freezes) != (mount.starts, mount.freezes));
         if let Some(mount) = now.mounts.iter().find(new) {
             bail!("{} was mounted while the disk was copied; start again", mount.at.display());
         }
-        ensure!(now.swaps.is_empty() && now.size == self.size, "swap was turned on, or the disk resized, while it was copied; start again");
+        ensure!(
+            now.swaps.is_empty() && now.size == self.size,
+            "swap was turned on, or the disk resized, while it was copied; start again"
+        );
         Ok(())
     }
 
@@ -255,11 +253,7 @@ impl Device {
             .custom_flags(libc::O_DIRECT)
             .open(&path)
             .with_context(|| format!("opening {}; is this run as root?", path.display()))?;
-        Ok(Self {
-            file,
-            size: server.size,
-            pages: Pages::new(MOST_DATA),
-        })
+        Ok(Self { file, size: server.size, pages: Pages::new(MOST_DATA) })
     }
 }
 
@@ -307,8 +301,7 @@ pub fn place_on_disk(file: &File, mount: &Mount) -> Result<u64> {
         extents: 1,
         ..Map::default()
     };
-    ioctl(file.as_raw_fd(), FS_IOC_FIEMAP, (&raw mut map).cast())
-        .context("asking the filesystem where a file is")?;
+    ioctl(file.as_raw_fd(), FS_IOC_FIEMAP, (&raw mut map).cast()).context("asking the filesystem where a file is")?;
     ensure!(
         map.mapped == 1 && map.extent.flags & NOT_PLAIN == 0 && map.extent.logical == 0,
         "the filesystem at {} does not say where a file is",

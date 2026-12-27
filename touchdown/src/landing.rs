@@ -74,6 +74,8 @@ struct Clock {
     steps: serde_json::Map<String, Value>,
     /// What the new machine spent the step `fit` on.
     fitting: Value,
+    /// How much of the memory was used before the pause, and how long it took to get it back.
+    memory: Value,
 }
 
 impl Clock {
@@ -164,6 +166,7 @@ impl Landing<'_> {
             last: now,
             steps: serde_json::Map::from_iter([("last_blocks_ms".to_owned(), json!(frozen))]),
             fitting: Value::Null,
+            memory: Value::Null,
         };
         let until = tokio::time::Instant::from_std(clock.held + self.longest);
         tokio::select! {
@@ -195,6 +198,7 @@ impl Landing<'_> {
         let mut fitted = new.ear.wait_for(&["fitted"], until).await?;
         clock.step("fit");
         clock.fitting = fitted["took"].take();
+        clock.memory = fitted["memory"].take();
         let said = new.ear.wait_for(&["ready", "seen"], until).await?;
         clock.step("start");
         let address = if said["event"] == "ready" {
@@ -299,6 +303,7 @@ impl Landing<'_> {
         Ok(json!({
             "event": "landed", "name": self.name, "machine": new.id.to_string(), "open": open,
             "pause_ms": pause.as_secs_f64() * 1e3, "steps": clock.steps, "fitting": clock.fitting,
+            "memory": clock.memory,
         }))
     }
 }

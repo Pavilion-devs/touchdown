@@ -1,0 +1,22 @@
+== ubuntu-22.04, Linux 5.15.0-208-generic
+      shop: first round: 2188 MiB in 60.1 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      nobody was served for 23 s: copy 0.02, fence 0.03, fit 1.13, last blocks 0.12, open 0.04, plug 0, reach 0.04, start 21.62 s
+ok    visitors who know only the old address are served by the new server. 8 of their requests failed, and the longest wait was 1.2 s
+            8 TimeoutError('timed out')
+ok    the new server sees who they are
+ok    all 37770 orders that the old server confirmed are on the new one, which confirmed 218 more. No number was given twice, and the clients went 30.3 s without an order
+ok    we still reach the old server by SSH
+ok    others who come by SSH get to the new server, though that port was not asked for by name
+ok    it counted 492 of them, the last one 0 s ago
+== the old server is started again, and after that the new one
+ok    the old server lost its power and started again, and passes people on 42.7 s later
+ok    so does the new one, and people get there again after 53.4 s
+ok    and after its network was set up again in the middle of it all, 2.2 s later
+== the new server is lost for good, and the old one takes over again
+ok    it serves by itself, and nothing is left on it
+PASSED

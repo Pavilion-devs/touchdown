@@ -211,10 +211,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         if let Err(why) = self.sync() {
             self.redial(why)?;
         }
-        Ok(Round {
-            marked,
-            sent: self.sent - before,
-        })
+        Ok(Round { marked, sent: self.sent - before })
     }
 
     /// Makes the copy the disk as it is at one moment. With `hold` the server's writes stay held after it, and else
@@ -247,13 +244,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             };
             match tried {
                 Ok(Ok((left, frozen, hash))) => {
-                    return Ok(Cut {
-                        frozen: frozen.unwrap_or_else(|| began.elapsed()),
-                        left,
-                        hash,
-                        tries,
-                        why,
-                    });
+                    return Ok(Cut { frozen: frozen.unwrap_or_else(|| began.elapsed()), left, hash, tries, why });
                 }
                 Ok(Err(reason)) => why = reason,
                 Err(error) => {
@@ -263,10 +254,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             }
             freezer.thaw()?;
         }
-        bail!(
-            "no clean cut in {} tries; the last time, {why}",
-            self.rules.tries
-        )
+        bail!("no clean cut in {} tries; the last time, {why}", self.rules.tries)
     }
 
     /// Gets the copy as close to the disk as it will get while the server writes. Answers nothing if the link broke.
@@ -442,10 +430,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     }
 
     fn read_and_send(&mut self, first: u64, count: u64) -> Result<io::Result<()>> {
-        let bytes = self
-            .disk
-            .read(first, count)
-            .with_context(|| format!("reading the disk at chunk {first}"))?;
+        let bytes = self.disk.read(first, count).with_context(|| format!("reading the disk at chunk {first}"))?;
         // Not `self.send`, which would borrow the disk too.
         Ok(send(
             &mut self.link,
@@ -488,10 +473,8 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         if why.kind() == io::ErrorKind::InvalidData {
             return Err(why).context("the receiver");
         }
-        let (link, still_there) = self
-            .dial
-            .dial()
-            .with_context(|| format!("the link broke ({why}) and did not come back"))?;
+        let (link, still_there) =
+            self.dial.dial().with_context(|| format!("the link broke ({why}) and did not come back"))?;
         self.link = link;
         if still_there {
             self.dirty.add_all(&self.unsynced);

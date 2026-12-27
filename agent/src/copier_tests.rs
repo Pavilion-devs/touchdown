@@ -205,7 +205,9 @@ impl FakeLink {
     fn message(&mut self) -> io::Result<()> {
         let mut world = self.0.borrow_mut();
         world.live();
-        if world.frozen && let Some(left) = &mut world.patience {
+        if world.frozen
+            && let Some(left) = &mut world.patience
+        {
             *left = left.saturating_sub(1);
             if *left == 0 {
                 world.frozen = false;
@@ -313,13 +315,7 @@ fn copier(world: &Shared) -> FakeCopier {
         slowest_write: Duration::from_secs(5),
         ..Rules::default()
     };
-    Copier::new(
-        FakeDisk(world.clone(), Vec::new()),
-        FakeMarks(world.clone()),
-        FakeDial(world.clone()),
-        rules,
-    )
-    .unwrap()
+    Copier::new(FakeDisk(world.clone(), Vec::new()), FakeMarks(world.clone()), FakeDial(world.clone()), rules).unwrap()
 }
 
 /// Several cuts of a busy server and then one that holds it, each of which has to be the disk at that moment.
@@ -384,9 +380,7 @@ fn a_write_that_is_never_marked_is_found() {
             world.borrow_mut().unmarked = 1;
             copier.rules.slowest_write = Duration::from_millis(5);
             // Goes over the whole disk a few times, as the write may land behind it.
-            (0..12).any(|_| {
-                copier.audit().is_err_and(|why| why.to_string().contains("no write to it was seen"))
-            })
+            (0..12).any(|_| copier.audit().is_err_and(|why| why.to_string().contains("no write to it was seen")))
         })
         .count();
     assert!(found > 50, "found {found} of 60");

@@ -13,10 +13,7 @@ fn main() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let target = out.join("ebpf");
     let mut cargo = Command::new("cargo");
-    cargo
-        .current_dir("ebpf")
-        .args(["build", "--release", "--locked", "--target-dir"])
-        .arg(&target);
+    cargo.current_dir("ebpf").args(["build", "--release", "--locked", "--target-dir"]).arg(&target);
     // Those of this build are for another processor and another toolchain.
     for inherited in [
         "CARGO_ENCODED_RUSTFLAGS",

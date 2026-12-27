@@ -185,7 +185,12 @@ impl Fence {
     /// Puts it up or opens it, for as long as nothing is decided.
     pub fn raise(&mut self, up: bool) -> Result<()> {
         ensure!(!up || self.undecided(), "the landing was called off, as the server had been held for too long");
-        Ok(self.raised.set(0, &u32::from(up), 0)?)
+        self.raised.set(0, &u32::from(up), 0)?;
+        if !up && self.undecided() && way::there() {
+            // This server goes on, so whoever knocked meanwhile gets in here when they do so again.
+            way::forget()?;
+        }
+        Ok(())
     }
 
     fn undecided(&self) -> bool {

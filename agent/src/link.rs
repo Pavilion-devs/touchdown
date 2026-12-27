@@ -41,10 +41,7 @@ impl Tcp {
         // The receiver may be reading back a large disk and say nothing for minutes, so silence is judged by whether
         // its machine still answers, and not by whether it does.
         socket.set_tcp_keepalive(
-            &TcpKeepalive::new()
-                .with_time(SILENCE / 4)
-                .with_interval(SILENCE / 4)
-                .with_retries(3),
+            &TcpKeepalive::new().with_time(SILENCE / 4).with_interval(SILENCE / 4).with_retries(3),
         )?;
         #[cfg(target_os = "linux")]
         socket.set_tcp_user_timeout(Some(SILENCE))?;
@@ -114,9 +111,7 @@ impl Link for Tcp {
         self.ask(Kind::Sync, Kind::Synced).map(drop)
     }
     fn cut(&mut self) -> io::Result<Hash> {
-        self.ask(Kind::Cut, Kind::CutDone)?
-            .try_into()
-            .map_err(|_| wire::bad("a hash of the wrong length"))
+        self.ask(Kind::Cut, Kind::CutDone)?.try_into().map_err(|_| wire::bad("a hash of the wrong length"))
     }
 }
 
@@ -244,10 +239,7 @@ mod tests {
         };
         let chunks = wire::chunks(size as u64);
         let mut memory = Memory(Rc::new(RefCell::new((disk, Chunks::none(chunks)))), Vec::new());
-        let rules = Rules {
-            sync_every: 1 << 20,
-            ..Rules::default()
-        };
+        let rules = Rules { sync_every: 1 << 20, ..Rules::default() };
         let mut copier = Copier::new(memory.clone(), memory.clone(), receiver, rules).unwrap();
         copier.round(&mut |_, _| Ok(())).unwrap();
         for step in 1..20_usize {

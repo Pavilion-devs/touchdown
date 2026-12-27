@@ -672,7 +672,8 @@ fn way_in(end: &tunnel::End, changes: &mut Vec<String>) -> Result<()> {
     );
     enable(unit, &text)?;
     let addresses: Vec<String> = end.addresses.iter().map(ToString::to_string).collect();
-    changes.push(format!("those who still come to {} are let in by a tunnel from the old server", addresses.join(", ")));
+    changes
+        .push(format!("those who still come to {} are let in by a tunnel from the old server", addresses.join(", ")));
     Ok(())
 }
 

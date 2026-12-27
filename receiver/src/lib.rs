@@ -85,8 +85,7 @@ impl Copy {
         blank(&self.file, first * CHUNK as u64, length)?;
         let zeros = [0; CHUNK];
         for chunk in first..first + count {
-            self.hashes[chunk as usize] =
-                wire::hash(&zeros[..wire::length(self.size, chunk, 1) as usize]);
+            self.hashes[chunk as usize] = wire::hash(&zeros[..wire::length(self.size, chunk, 1) as usize]);
             self.unread[chunk as usize] = true;
         }
         Ok(())
@@ -390,7 +389,9 @@ mod tests {
     #[test]
     fn what_does_not_fit_is_refused() {
         let name = file("fits");
-        for (first, length) in [(4, CHUNK), (3, 2 * CHUNK), (0, 512), (u64::MAX, CHUNK), (u64::MAX / CHUNK as u64 + 1, CHUNK)] {
+        for (first, length) in
+            [(4, CHUNK), (3, 2 * CHUNK), (0, 512), (u64::MAX, CHUNK), (u64::MAX / CHUNK as u64 + 1, CHUNK)]
+        {
             let heard = tell(&mut None, &name, &[(Kind::Data, first, 0, vec![1; length])]);
             assert!(matches!(heard[..], [(Kind::Failed, _)]), "{length} bytes at {first}: {heard:?}");
         }

@@ -285,10 +285,7 @@ impl Orders {
                 }
             }
         });
-        Self {
-            from,
-            early: VecDeque::new(),
-        }
+        Self { from, early: VecDeque::new() }
     }
 
     /// Whether there was an order to stop, or the input has ended. Other orders are kept for later.
@@ -491,7 +488,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             say(json!({"event": "fence"}));
             fence.prove()?;
             if let Some(end) = end {
-                way::build(end, &ssh).context("this server cannot pass people on, and --no-way-on lands without that")?;
+                way::build(end, &ssh)
+                    .context("this server cannot pass people on, and --no-way-on lands without that")?;
             }
             // Written before the server is held, so the copy has it too, where the fitter takes it away.
             fence::keep(&ssh, end)?;

@@ -10,11 +10,7 @@ pub struct Chunks {
 
 impl Chunks {
     pub fn none(chunks: u64) -> Self {
-        Self {
-            words: vec![0; chunks.div_ceil(64) as usize],
-            chunks,
-            count: 0,
-        }
+        Self { words: vec![0; chunks.div_ceil(64) as usize], chunks, count: 0 }
     }
 
     pub fn all(chunks: u64) -> Self {

@@ -82,7 +82,8 @@ fn hear(hands: &mut HandshakeState, from: &mut impl Read) -> io::Result<()> {
 
 fn halves<R, W>(hands: HandshakeState, from: R, to: W) -> io::Result<(Open<R>, Seal<W>)> {
     let keys = Arc::new(hands.into_stateless_transport_mode().map_err(broken)?);
-    let open = Open { from, keys: keys.clone(), number: 0, sealed: vec![0; FRAME], plain: vec![0; FRAME], at: 0, end: 0 };
+    let open =
+        Open { from, keys: keys.clone(), number: 0, sealed: vec![0; FRAME], plain: vec![0; FRAME], at: 0, end: 0 };
     let seal = Seal { to, keys, number: 0, plain: Vec::with_capacity(FRAME - TAG), sealed: vec![0; 2 + FRAME] };
     Ok((open, seal))
 }

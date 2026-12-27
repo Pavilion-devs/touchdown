@@ -52,7 +52,11 @@ fn make(end: &End, ssh: &str) -> Result<()> {
     let about = |what: &str| fs::read_to_string(format!("/sys/class/net/{card}/{what}"));
     let kind = about("type").with_context(|| format!("there is no network card {card}"))?;
     ensure!(kind.trim() == "1", "{card} is not an Ethernet card");
-    ensure!((1..=MOST).contains(&end.addresses.len()), "{} addresses, and from 1 to {MOST} will do", end.addresses.len());
+    ensure!(
+        (1..=MOST).contains(&end.addresses.len()),
+        "{} addresses, and from 1 to {MOST} will do",
+        end.addresses.len()
+    );
     let mut own = [0u32; MOST];
     for (to, address) in own.iter_mut().zip(&end.addresses) {
         *to = u32::from_ne_bytes(address.octets());
@@ -127,10 +131,23 @@ pub fn open(end: &End) -> Result<bool> {
     Ok(false)
 }
 
-/// Sends the first packets that arrived while nobody got in to the new server.
+/// The first packets that arrived while nobody got in.
+fn knocks() -> Result<aya::maps::HashMap<MapData, [u32; 3], [u32; 1 + WORDS]>> {
+    Ok(Map::HashMap(MapData::from_pin(Path::new(PINS).join("KNOCKS"))?).try_into()?)
+}
+
+/// Forgets those.
+pub fn forget() -> Result<()> {
+    let mut knocks = knocks()?;
+    for who in knocks.keys().flatten().collect::<Vec<_>>() {
+        let _ = knocks.remove(&who);
+    }
+    Ok(())
+}
+
+/// Sends them to the new server, once.
 fn knock() -> Result<()> {
-    let map = MapData::from_pin(Path::new(PINS).join("KNOCKS"))?;
-    let knocks: aya::maps::HashMap<_, [u32; 3], [u32; 1 + WORDS]> = Map::HashMap(map).try_into()?;
+    let knocks = knocks()?;
     // Straight to the card of the tunnel. By the server's own routes they would come back to itself.
     // SAFETY: a plain call.
     let socket = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
@@ -148,7 +165,7 @@ fn knock() -> Result<()> {
         // SAFETY: the packet and the address live across the call, and the sizes are theirs.
         unsafe { libc::sendto(socket.as_raw_fd(), packet.as_ptr().cast(), packet.len(), 0, at, size) };
     }
-    Ok(())
+    forget()
 }
 
 /// The first packet of a connection as it has to be on the wire, from what the kernel kept of it. It may have come with

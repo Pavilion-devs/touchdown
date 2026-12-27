@@ -63,16 +63,15 @@ pub fn warm() -> Result<()> {
     Ok(())
 }
 
-/// Has another program do so, and gives what holds the memory until it is ended.
-fn warmed() -> Result<Child> {
+/// Has another program do so. Gives what holds the memory until it is ended, and what it said.
+fn warmed() -> Result<(Child, Value)> {
     let mut held = Command::new("/proc/self/exe").arg("warm").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut said = String::new();
     BufReader::new(held.stdout.take().context("its output")?).read_line(&mut said)?;
     // Nothing is said when it was too much, and it was ended for that.
-    if let Ok(warmed) = serde_json::from_str::<Value>(&said) {
-        serial::say(&warmed)?;
-    }
-    Ok(held)
+    let warmed = serde_json::from_str(&said).unwrap_or_else(|_| json!({"event": "warmed", "mib": 0}));
+    let _ = serial::say(&warmed);
+    Ok((held, warmed))
 }
 
 /// Does not come back.
@@ -104,10 +103,13 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
         thread::sleep(Duration::from_millis(5));
     }
     let began = Instant::now();
-    if let Ok(mut held) = held {
+    let mut memory = Value::Null;
+    if let Ok((mut held, warmed)) = held {
+        // The fitting needs memory itself, and may not find enough before this one is gone.
         let _ = held.kill();
-        // Giving it back takes a moment, for which nobody has to wait.
-        thread::spawn(move || held.wait());
+        let _ = held.wait();
+        memory = json!({"mib": warmed["mib"], "of": warmed["of"], "seconds": warmed["seconds"],
+            "given_back": began.elapsed().as_secs_f32()});
     }
     let order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
@@ -115,7 +117,8 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
         let fitted = fit::fit(DISK, order)?;
         let seconds = began.elapsed().as_secs_f32();
         // Briefly, as everyone waits for this, and a serial port is slow.
-        let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "seconds": seconds});
+        let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "memory": memory,
+            "seconds": seconds});
         serial::say(&said)?;
     }
     for (_, at) in OF_THE_KERNEL.iter().rev() {

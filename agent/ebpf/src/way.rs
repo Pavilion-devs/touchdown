@@ -51,6 +51,7 @@ static OWN: Global<[u32; 8]> = Global::new([0; 8]);
 /// The fence's own map.
 #[btf_map]
 static DECISION: HashMap<u32, u32, 1> = HashMap::new();
+const UNDECIDED: u32 = 0;
 const COMMITTED: u32 = 1;
 /// The fence's own, too: anything but nought while nobody gets in.
 #[btf_map]
@@ -79,9 +80,10 @@ const UDP: u8 = 17;
 pub fn way_on(ctx: TcContext) -> i32 {
     // SAFETY: the maps gave the places, which others may write to meanwhile.
     let set = |map: &Array<u32, 1>| map.get_ptr(0).is_some_and(|it| unsafe { core::ptr::read_volatile(it) } != 0);
-    let open = committed() && set(&OPEN);
-    // What is not passed on goes its way, up to the fence.
-    if !open && !set(&RAISED) {
+    let decision = decision();
+    let open = decision == COMMITTED && set(&OPEN);
+    // As the fence has it. What is not passed on goes its way, up to there.
+    if decision != COMMITTED && (decision != UNDECIDED || !set(&RAISED)) {
         return TC_ACT_UNSPEC;
     }
     let Some((true, first)) = goes_on(&ctx) else { return TC_ACT_UNSPEC };
@@ -134,7 +136,7 @@ fn knock(ctx: &TcContext) -> Option<()> {
 pub fn way_back(ctx: TcContext) -> i32 {
     // The tunnel's packets have no Ethernet header.
     let from: Option<u32> = ctx.load(12).ok();
-    if !committed() || !from.is_some_and(own) || ctx.change_head(ETHERNET as u32, 0).is_err() {
+    if decision() != COMMITTED || !from.is_some_and(own) || ctx.change_head(ETHERNET as u32, 0).is_err() {
         return TC_ACT_SHOT as i32;
     }
     if ctx.store(12, &IPV4.to_be(), 0).is_err() {
@@ -145,12 +147,12 @@ pub fn way_back(ctx: TcContext) -> i32 {
 }
 
 #[inline(always)]
-fn committed() -> bool {
+fn decision() -> u32 {
     // Not `&0`. The compiler kept that nought in the same place as `TUNNEL`, which is nought until the agent changes it, and
     // then nobody was ever passed on.
     let only = 0;
     // SAFETY: the map gave the place, which others may write to meanwhile.
-    DECISION.get_ptr(&only).is_some_and(|decision| unsafe { core::ptr::read_volatile(decision) } == COMMITTED)
+    DECISION.get_ptr(&only).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) })
 }
 
 #[inline(always)]
@@ -176,7 +178,8 @@ fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
     let ports_at = ETHERNET + usize::from(first & 15) * 4;
     let protocol: u8 = ctx.load(ETHERNET + 9).ok()?;
     let from: [u8; 4] = ctx.load(ETHERNET + 12).ok()?;
-    let is = |who: &Friend| who.version == 4 && from == [who.address[0], who.address[1], who.address[2], who.address[3]];
+    let is =
+        |who: &Friend| who.version == 4 && from == [who.address[0], who.address[1], who.address[2], who.address[3]];
     let (friend, far) = (FRIEND.load(), FAR.load());
     // The later parts of a packet that was cut do not say which port they are for.
     if u16::from_be(ctx.load(ETHERNET + 6).ok()?) & 0x1fff != 0 {

@@ -91,11 +91,11 @@ impl Tracker {
         let mut asked = Vec::new();
         // The end of a request before its start, so that none is seen to start and not to end.
         let events = [("completed", "block_rq_complete"), ("issued", "block_rq_issue")];
-        for (program, event) in events.iter().flat_map(|(program, event)| (1..=3).map(move |copy| (format!("{program}_{copy}"), *event))) {
-            let program: &mut RawTracePoint = programs
-                .program_mut(&program)
-                .context("a program is missing")?
-                .try_into()?;
+        for (program, event) in
+            events.iter().flat_map(|(program, event)| (1..=3).map(move |copy| (format!("{program}_{copy}"), *event)))
+        {
+            let program: &mut RawTracePoint =
+                programs.program_mut(&program).context("a program is missing")?.try_into()?;
             program.load().with_context(|| format!("the kernel refused the tracker's program for {event}"))?;
             program.attach(event).with_context(|| format!("attaching the tracker to {event}"))?;
             asked.push(program.fd()?.as_fd().try_clone_to_owned()?);
@@ -185,12 +185,8 @@ impl Marks for Tracker {
     fn take(&mut self, into: &mut Chunks) -> Result<()> {
         self.take_ranges(into)?;
         // SAFETY: the marks start at a page, and there are whole pages of them.
-        let words = unsafe {
-            std::slice::from_raw_parts(
-                self.marks.at.as_ptr().cast::<AtomicU64>(),
-                self.marks.mapped / 8,
-            )
-        };
+        let words =
+            unsafe { std::slice::from_raw_parts(self.marks.at.as_ptr().cast::<AtomicU64>(), self.marks.mapped / 8) };
         for (at, word) in words.iter().enumerate() {
             if word.load(Ordering::Relaxed) == 0 {
                 continue;
@@ -242,7 +238,8 @@ fn left_out(program: &OwnedFd) -> Result<u64> {
     };
     // SAFETY: the kernel writes no more than `length` bytes to `answer`. All of it is nought before, so that the kernel
     // takes none of it for the address of a list to fill.
-    let asked = unsafe { libc::syscall(libc::SYS_bpf, BPF_OBJ_GET_INFO_BY_FD, &raw mut question, size_of::<Question>()) };
+    let asked =
+        unsafe { libc::syscall(libc::SYS_bpf, BPF_OBJ_GET_INFO_BY_FD, &raw mut question, size_of::<Question>()) };
     if asked != 0 {
         return Err(std::io::Error::last_os_error()).context("asking the kernel about the tracker");
     }
@@ -281,11 +278,7 @@ impl<T> Shared<T> {
         if at == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error()).with_context(|| format!("mapping {name}"));
         }
-        Ok(Self {
-            at: NonNull::new(at.cast()).context("a mapping at nought")?,
-            entries,
-            mapped,
-        })
+        Ok(Self { at: NonNull::new(at.cast()).context("a mapping at nought")?, entries, mapped })
     }
 
     /// Also answers for entries past the last, up to the end of its page: these are there, and are never marked.

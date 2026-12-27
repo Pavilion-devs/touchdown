@@ -141,7 +141,10 @@ impl Options {
         let [command, of, rest @ ..] = words else {
             bail!("what to do, and with which server?");
         };
-        ensure!(["check", "approach", "settle", "visitors", "abort"].contains(&command.as_str()), "there is no command {command}");
+        ensure!(
+            ["check", "approach", "settle", "visitors", "abort"].contains(&command.as_str()),
+            "there is no command {command}"
+        );
         ensure!(!of.starts_with('-'), "{command} needs to know with what first, and then come the options");
         let mut options = Self {
             command: command.clone(),
@@ -252,9 +255,8 @@ fn in_words(event: &Value) -> Option<String> {
             )
         }
         "ready" => {
-            let open = list(&event["open"], ", ", |open| {
-                Some(format!("{} for port {}", open["at"].as_str()?, open["port"]))
-            });
+            let open =
+                list(&event["open"], ", ", |open| Some(format!("{} for port {}", open["at"].as_str()?, open["port"])));
             let open = if open.is_empty() { open } else { format!(". The new server will be at {open}") };
             format!("the receiver runs on Virtax, at {}{open}", text("receiver"))
         }
@@ -275,7 +277,11 @@ fn in_words(event: &Value) -> Option<String> {
         "landed" => {
             let steps = event["steps"].as_object().into_iter().flatten();
             let steps = steps.map(|(step, ms)| {
-                format!("{} {:.1}", step.trim_end_matches("_ms").replace('_', " "), ms.as_f64().unwrap_or_default() / 1e3)
+                format!(
+                    "{} {:.1}",
+                    step.trim_end_matches("_ms").replace('_', " "),
+                    ms.as_f64().unwrap_or_default() / 1e3
+                )
             });
             let open = list(&event["open"], "", |open| {
                 Some(format!("\n  port {} is at {}", open["port"], open["at"].as_str()?))
@@ -307,7 +313,10 @@ fn in_words(event: &Value) -> Option<String> {
             let ago = event["seconds_ago"].as_u64();
             let last = ago.map_or_else(String::new, |ago| format!(", the last one {}", since(ago)));
             let tunnel = if event["met"] == true { "" } else { ". The new server does not answer the old one" };
-            format!("{} connections came by the old address since the old server last started{last}{tunnel}", event["number"])
+            format!(
+                "{} connections came by the old address since the old server last started{last}{tunnel}",
+                event["number"]
+            )
         }
         "went_around" => format!("went around, and the old server goes on: {}", text("why")),
         "unsettled" => format!(
@@ -362,7 +371,9 @@ fn rehearsed_in_words(event: &Value) -> String {
         });
         let slow = if slow.is_empty() { slow } else { format!(". What it waited for longest: {slow}") };
         let hint = if waits_for_postgresql(event) { format!("\n  {CHECKPOINT}") } else { String::new() };
-        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}{hint}")
+        format!(
+            "rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}{hint}"
+        )
     } else {
         "rehearsal failed: put this right, on the old server or with `fix`, and rehearse again".into()
     });
@@ -375,7 +386,8 @@ const CHECKPOINT: &str = "PostgreSQL starts faster when it writes out what it ha
 
 fn waits_for_postgresql(event: &Value) -> bool {
     let slow = |step: &Value| {
-        step["name"].as_str().is_some_and(|name| name.starts_with("postgresql@")) && step["seconds"].as_f64() > Some(2.0)
+        step["name"].as_str().is_some_and(|name| name.starts_with("postgresql@"))
+            && step["seconds"].as_f64() > Some(2.0)
     };
     event["waits_for"].as_array().is_some_and(|steps| steps.iter().any(slow))
 }
@@ -567,9 +579,7 @@ impl Rehearsals {
             let (old, open) = tokio::join!(looked, async {
                 match hangar.take() {
                     Some(hangar) => Ok(hangar),
-                    None => {
-                        Hangar::open(&client, &name, number, &image, parts.0.clone(), parts.1.clone(), stop).await
-                    }
+                    None => Hangar::open(&client, &name, number, &image, parts.0.clone(), parts.1.clone(), stop).await,
                 }
             });
             // The hangar is kept first, for the next rehearsal, also if this one cannot be done.
@@ -865,7 +875,9 @@ mod tests {
         let landed = json!({"event": "landed", "name": "shop", "pause_ms": 4210.0, "open": open,
             "steps": {"last_blocks_ms": 160.0, "start_ms": 3300.0}});
         let words = in_words(&landed).unwrap();
-        assert!(words.contains("shop serves") && words.contains("4.2 s") && words.contains("port 80 is at 192.0.2.1:30080"));
+        assert!(
+            words.contains("shop serves") && words.contains("4.2 s") && words.contains("port 80 is at 192.0.2.1:30080")
+        );
         assert!(words.contains("last blocks 0.2") && words.contains("start 3.3"), "{words}");
         let ready = in_words(&json!({"event": "ready", "receiver": "192.0.2.1:30001", "open": open})).unwrap();
         assert!(ready.ends_with("The new server will be at 192.0.2.1:30080 for port 80"), "{ready}");
@@ -876,7 +888,8 @@ mod tests {
         let said = |event: Value| in_words(&event).unwrap();
         let on = json!({"event": "way_on", "wanted": true, "met": true, "to": "192.0.2.1:30001", "ended": 3});
         assert!(said(on).contains("passed on to the new server. 3 connections"));
-        let not_yet = said(json!({"event": "way_on", "wanted": true, "met": false, "to": "192.0.2.1:30001", "ended": 0}));
+        let not_yet =
+            said(json!({"event": "way_on", "wanted": true, "met": false, "to": "192.0.2.1:30001", "ended": 0}));
         assert!(not_yet.contains("UDP to 192.0.2.1:30001") && !not_yet.contains("connections"), "{not_yet}");
         let came = said(json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true}));
         assert!(came.starts_with("12 connections") && came.ends_with("5 minutes ago"), "{came}");

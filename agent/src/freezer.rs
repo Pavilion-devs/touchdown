@@ -46,12 +46,7 @@ pub struct Filesystems {
 impl Filesystems {
     pub fn new(server: &Server) -> Result<Self> {
         let open = |at: &PathBuf| File::open(at).with_context(|| at.display().to_string());
-        let frozen: Vec<&PathBuf> = server
-            .mounts
-            .iter()
-            .filter(|mount| mount.freezes)
-            .map(|mount| &mount.at)
-            .collect();
+        let frozen: Vec<&PathBuf> = server.mounts.iter().filter(|mount| mount.freezes).map(|mount| &mount.at).collect();
         ensure!(!frozen.is_empty(), "nothing on {} can be frozen", server.name);
         let mut watchdog = Command::new("/proc/self/exe");
         watchdog
@@ -185,14 +180,14 @@ fn lock_memory() -> Result<()> {
 
 /// What the watchdog runs. It ends with the agent.
 pub fn watchdog(mounts: &[String]) -> Result<()> {
-    let filesystems: Vec<File> = mounts
-        .iter()
-        .map(|at| File::open(at).with_context(|| at.clone()))
-        .collect::<Result<_>>()?;
+    let filesystems: Vec<File> =
+        mounts.iter().map(|at| File::open(at).with_context(|| at.clone())).collect::<Result<_>>()?;
     // The last to be ended when memory runs out, and never waiting for memory that was written to disk.
     fs::write("/proc/self/oom_score_adj", "-1000").context("/proc/self/oom_score_adj")?;
     lock_memory()?;
-    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT, libc::SIGTSTP, libc::SIGUSR1, libc::SIGUSR2] {
+    for signal in
+        [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT, libc::SIGTSTP, libc::SIGUSR1, libc::SIGUSR2]
+    {
         // SAFETY: ignoring a signal runs no code of ours.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
@@ -215,11 +210,7 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
             Some(until) => until.saturating_duration_since(Instant::now()).as_millis() as libc::c_int + 1,
             None => -1,
         };
-        let mut from = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
+        let mut from = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
         // SAFETY: one entry, which lives across the call.
         let ready = unsafe { libc::poll(&raw mut from, 1, wait) };
         if ready < 0 {

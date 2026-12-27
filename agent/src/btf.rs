@@ -29,18 +29,15 @@ pub struct Btf {
 impl Btf {
     pub fn of_this_kernel() -> Result<Self> {
         let path = Path::new("/sys/kernel/btf/vmlinux");
-        let bytes = fs::read(path)
-            .with_context(|| format!("{}: this kernel does not describe itself, so writes cannot be tracked", path.display()))?;
+        let bytes = fs::read(path).with_context(|| {
+            format!("{}: this kernel does not describe itself, so writes cannot be tracked", path.display())
+        })?;
         Self::parse(bytes)
     }
 
     fn parse(bytes: Vec<u8>) -> Result<Self> {
         ensure!(bytes.starts_with(&[0x9f, 0xeb, 1]), "the kernel describes itself in a way this agent does not know");
-        let mut btf = Self {
-            bytes,
-            names: 0,
-            types: vec![0],
-        };
+        let mut btf = Self { bytes, names: 0, types: vec![0] };
         let head = btf.number(4)? as usize;
         let mut at = head + btf.number(8)? as usize;
         let end = at + btf.number(12)? as usize;
@@ -48,14 +45,15 @@ impl Btf {
         while at < end {
             btf.types.push(at);
             let (kind, count) = btf.kind(at)?;
-            at += 12 + match kind {
-                INT | 14 | 17 => 4,
-                POINTER | 7..=12 | 16 | TYPE_TAG => 0,
-                3 => 12,
-                STRUCT | 5 | 15 | 19 => 12 * count,
-                ENUM | FUNCTION => 8 * count,
-                other => bail!("the kernel describes itself with a kind of type this agent does not know: {other}"),
-            };
+            at += 12
+                + match kind {
+                    INT | 14 | 17 => 4,
+                    POINTER | 7..=12 | 16 | TYPE_TAG => 0,
+                    3 => 12,
+                    STRUCT | 5 | 15 | 19 => 12 * count,
+                    ENUM | FUNCTION => 8 * count,
+                    other => bail!("the kernel describes itself with a kind of type this agent does not know: {other}"),
+                };
         }
         Ok(btf)
     }
@@ -107,7 +105,10 @@ impl Btf {
             // The kernel hands over something of its own before them.
             ensure!(kind == FUNCTION && arguments == count + 1, "this kernel's {event} is another than expected");
             let first_is = self.points_to(self.number(function + 12 + 8 + 4)?)?;
-            ensure!(self.kind(first_is)?.0 == STRUCT && self.is_called(first_is, first)?, "this kernel's {event} does not start with a {first}");
+            ensure!(
+                self.kind(first_is)?.0 == STRUCT && self.is_called(first_is, first)?,
+                "this kernel's {event} does not start with a {first}"
+            );
             return Ok(());
         }
         bail!("this kernel has no {event}")

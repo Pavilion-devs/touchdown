@@ -164,7 +164,8 @@ fn mark(request: *const u8, length: Option<u32>) -> Option<*mut Counts> {
     if disk.is_null() {
         return None;
     }
-    let (Some(major), Some(minor)) = (field::<u32>(disk, places[DISK_MAJOR]), field::<u32>(disk, places[DISK_MINOR])) else {
+    let (Some(major), Some(minor)) = (field::<u32>(disk, places[DISK_MAJOR]), field::<u32>(disk, places[DISK_MINOR]))
+    else {
         return lost();
     };
     if major << 20 | minor != DEVICE.load() {
@@ -243,7 +244,8 @@ fn keep_discard(counts: *mut Counts, request: *const u8, places: &[u32; 11]) -> 
             return Some(counts);
         }
         let place = (field::<u64>(bio, places[BIO_SECTOR]), field::<u32>(bio, places[BIO_SIZE]));
-        let (Some(sector), Some(size), Some(next)) = (place.0, place.1, field::<*const u8>(bio, places[BIO_NEXT])) else {
+        let (Some(sector), Some(size), Some(next)) = (place.0, place.1, field::<*const u8>(bio, places[BIO_NEXT]))
+        else {
             return lost();
         };
         if size >> 9 != 0 {
