@@ -1,0 +1,23 @@
+== debian-12, Linux 6.1.0-59-cloud-amd64
+      mails that wait: 25
+      ada: 0572c5104a29 ada sudo
+      her file: 2 names, blue user:www-data:r-- my-ping cap_net_raw=ep 3221225472 bytes in 0 blocks
+      containers: keeper running watcher running web running 
+      privileged: true default  false host host 
+      firewall: 40a2e6284051
+      services: active active active active active active active active active 
+      shop: first round: 2269 MiB in 64.8 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      nobody was served for 8.8 s: copy 0.03, fence 0.02, fit 0.31, last blocks 0.11, open 0.02, plug 0, reach 0.03, start 8.3 s
+ok    all 21090 orders that the old server confirmed are on the new one, which confirmed 189 more. No number was given twice, and the clients went 9.1 s without an order
+ok    the mails that wait, the users, the links, attributes and rights of files, the firewall, 9 services and 3 containers are as they were
+ok    MariaDB has all 55597 rows that it confirmed on the old server
+ok    Redis counts on from 34334, and confirmed 34328 on the old server
+ok    the web server and the container with a volume answer at the old address, though nobody named their ports
+ok    the container on the server's own network answers there, and the firewall still keeps others out
+ok    the timer goes on
+PASSED

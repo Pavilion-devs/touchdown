@@ -52,6 +52,8 @@ about: How Touchdown moves a live server: which parts there are, what each one d
       <div><p>The same decision that closes the old server also opens the way on. From then on, small programs in its kernel put every packet for it into a tunnel to the new server, which answers through the same tunnel. The new server keeps the old address for this, so it sees who really came.</p></div>
       <h3>People who come during the pause would wait much longer than the pause</h3>
       <div><p>Their computers try again after 1, 3, 7 and then 15 seconds, so someone who just missed the opening stands there for a long time. The old server’s kernel keeps the first packet of each of them, and sends it on as soon as the way is open.</p></div>
+      <h3>People in the middle of a request would wait for an answer that never comes</h3>
+      <div><p>The old server may well answer while it is held. Nobody may hear that answer, as the order behind it could be missing on the new server. So each of these people has to be told that the connection is over, and then asks again. The kernel can do that, but Linux 5.15 leaves out the connections that their program has closed already, and reports them as done. In one landing of Ubuntu 22.04 eight visitors waited 30 seconds because of that. Now the fence notes how far each connection had come, and Touchdown ends every one of them itself, at exactly that place.</p></div>
     </div>
   </section>
 </div>
