@@ -1,0 +1,6 @@
+1 connection 1888 ms, after 'holding': old
+2 receiver 1340 ms, after 'holding': new
+3 touchdown 5281 ms, after 'holding': old
+4 receiver 2160 ms, after 'holding': new
+5 touchdown 3293 ms, after 'holding': old
+6 machine 764 ms, after 'holding': old
