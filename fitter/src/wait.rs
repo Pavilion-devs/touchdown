@@ -9,17 +9,54 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{fit, serial};
 
 /// The serial number of the server's disk.
 const DISK: &str = "root";
 const OF_THE_KERNEL: [(&str, &str); 3] = [("proc", "/proc"), ("sysfs", "/sys"), ("devtmpfs", "/dev")];
+
+/// How much memory is taken at once.
+const PIECE: u64 = 16 << 20;
+/// People are still served meanwhile, but whoever asked for the landing waits.
+const LONGEST: Duration = Duration::from_secs(20);
+
+/// Writes to all memory that is free, and gives it back. A machine gets its memory from its host page by page, each at the
+/// moment when it is first used, and that takes far longer than the use itself. So a server that starts, and above all
+/// a database that reads its pages again, would wait for that once more for each of them.
+pub fn warm() -> Result<Value> {
+    let began = Instant::now();
+    // Should it be too much after all, only this program is ended, and not the first one, without which nothing goes on.
+    fs::write("/proc/self/oom_score_adj", "1000")?;
+    let all = fs::read_to_string("/proc/meminfo")?;
+    let free = all.lines().find_map(|line| line.strip_prefix("MemAvailable:")).context("how much memory is free")?;
+    let free: u64 = free.trim().trim_end_matches(" kB").parse::<u64>()? << 10;
+    let left = AtomicU64::new(free.saturating_sub((free / 8).max(64 << 20)) / PIECE);
+    let some = || {
+        let mut held = Vec::new();
+        while began.elapsed() < LONGEST
+            && left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_ok()
+        {
+            held.push(std::hint::black_box(vec![1u8; PIECE as usize]));
+        }
+        held
+    };
+    let pieces: usize = thread::scope(|scope| {
+        let each = thread::available_parallelism().map_or(1, usize::from);
+        let each: Vec<_> = (0..each).map(|_| scope.spawn(some)).collect();
+        // Nothing is given back before all is taken, or the same memory would come again.
+        let held: Vec<_> = each.into_iter().filter_map(|one| one.join().ok()).collect();
+        held.iter().map(Vec::len).sum()
+    });
+    let seconds = began.elapsed().as_secs_f32();
+    Ok(json!({"event": "warmed", "mib": pieces as u64 * (PIECE >> 20), "of": free >> 20, "seconds": seconds}))
+}
 
 /// Does not come back.
 pub fn first_program(words: &[String]) -> ! {
@@ -39,6 +76,11 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
     let modprobe = ["/sbin/modprobe", "/usr/sbin/modprobe"].into_iter().find(|path| Path::new(path).exists());
     for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4"] {
         let _ = modprobe.map(|path| Command::new(path).args(["-q", module]).stderr(Stdio::null()).status());
+    }
+    if let Ok(ran) = Command::new("/proc/self/exe").arg("warm").stdin(Stdio::null()).output()
+        && let Ok(warmed) = serde_json::from_slice::<Value>(&ran.stdout)
+    {
+        serial::say(&warmed)?;
     }
     let mut said = None;
     while fit::came(DISK)?.is_none() {
