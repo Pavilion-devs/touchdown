@@ -25,6 +25,8 @@ use touchdown_fitter::compare::OF_THE_OLD_HOST;
 use touchdown_fitter::cpio;
 use touchdown_fitter::facts::{Card, Facts, State, Step};
 use touchdown_fitter::settings::{self, Place, Start};
+
+use crate::wait;
 use touchdown_wire as wire;
 use touchdown_wire::tunnel;
 
@@ -82,6 +84,8 @@ pub struct Known {
     pub start: Start,
     /// The start-up images by their hashes, and whether there is another to take its place.
     pub images: BTreeMap<String, bool>,
+    /// The settings that name one of the server's old addresses.
+    pub named: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -140,6 +144,9 @@ fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
     for (image, _) in known.images.iter().filter(|(_, another)| **another) {
         let path = format!("{IMAGES}/{image}");
         files.push((path.trim_start_matches('/').to_owned(), 0o600, fs::read(&path).context(path)?));
+    }
+    if let Ok(balloon) = fs::read(format!("{ROOT}/lib/modules/{kernel}/kernel/drivers/virtio/virtio_balloon.ko")) {
+        files.push((wait::BALLOON.trim_start_matches('/').to_owned(), 0o600, balloon));
     }
     fs::write(format!("{ours}/fitter"), cpio::archive(&files))?;
     for (from, to) in [("vmlinuz", "vmlinuz"), ("initrd.img", "initrd")] {
@@ -437,7 +444,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     }
     fs::create_dir_all(format!("{OURS}/before"))?;
     let mut clock = Clock::start();
-    let mut changes = Vec::new();
+    let (mut changes, mut named) = (Vec::new(), BTreeMap::new());
     let place = |what: &str| placed(order, what);
     let table = read("/etc/fstab");
     let words = table.lines().filter(|line| !line.trim_start().starts_with('#')).map(str::split_whitespace);
@@ -462,7 +469,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         }
         network(&order.facts, &mut changes)?;
         clock.step("network");
-        old_address(&order.facts, &mut changes)?;
+        named = old_address(order, &mut changes)?;
         if let Some(end) = &order.tunnel {
             way_in(end, &mut changes)?;
         }
@@ -477,7 +484,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes, &mut clock)? };
     let start = boot(place, &order.facts.kernel, &mut changes)?;
     clock.step("boot menu");
-    let known = Known { start, images: made };
+    let known = Known { start, images: made, named };
     if let Some(before) = &order.known {
         ensure!(
             known.start == before.start,
@@ -600,14 +607,21 @@ fn asks(card: &Card) -> Result<bool> {
     Ok(true)
 }
 
-/// Programs may be told to use the old address. It stays as one that the server has for itself.
-fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
+/// Programs may be told to use the old address. It stays as one that the server has for itself. Answers where each is named.
+fn old_address(order: &Order, changes: &mut Vec<String>) -> Result<BTreeMap<String, Vec<String>>> {
+    let (facts, mut all) = (&order.facts, BTreeMap::new());
     let Some(card) = &facts.card else {
-        return Ok(());
+        return Ok(all);
     };
     for (at, address) in card.addresses.iter().enumerate() {
-        let mut named = Vec::new();
-        mentions(Path::new("/etc"), address, &mut named);
+        // Reading all settings takes a while, for which nobody is served in a landing.
+        let before = order.known.as_ref().and_then(|known| known.named.get(address).cloned());
+        let named = before.unwrap_or_else(|| {
+            let mut named = Vec::new();
+            mentions(Path::new("/etc"), address, &mut named);
+            named
+        });
+        all.insert(address.clone(), named.clone());
         // Those that wait on this address and on no other.
         let own: BTreeSet<u16> = facts
             .ports
@@ -655,7 +669,7 @@ fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
             list.join(", ")
         ));
     }
-    Ok(())
+    Ok(all)
 }
 
 /// Has the copy let those in who are passed on by the old server.

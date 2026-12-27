@@ -5,11 +5,11 @@
 //! is held. When the disk comes, it is fitted, and the image's own first program goes on with it as with any start.
 
 use std::convert::Infallible;
-use std::fs;
-use std::io::{BufRead, BufReader};
+use std::fs::{self, File};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,12 +28,13 @@ const PIECE: u64 = 16 << 20;
 /// People are still served meanwhile, but whoever asked for the landing waits.
 const LONGEST: Duration = Duration::from_secs(40);
 
-/// Writes to all memory that is free, says so, and keeps it until its input ends. A machine gets its memory from its host page by page, each at the
-/// moment when it is first used, and that takes far longer than the use itself. So a server that starts, and above all
-/// a database that reads its pages again, would wait for that once more for each of them.
-///
-/// The machine tells its host which memory it no longer uses, from 2 seconds after that, and the host takes it away again.
-/// So it has to be given back at the last moment, when the server is about to use it.
+/// The driver by which a machine hands memory back to its host, if the server's kernel has it as a module.
+pub const BALLOON: &str = "/touchdown/virtio_balloon.ko";
+const ITS_KIND: &str = "virtio:d00000005v";
+
+/// Writes to all memory that is free. A machine gets its memory from its host page by page, each at the moment when it
+/// is first used, and that takes far longer than the use itself. So a server that starts, and above all a database that
+/// reads its pages again, would wait for that once more for each of them.
 pub fn warm() -> Result<()> {
     let began = Instant::now();
     // Should it be too much after all, only this program is ended, and not the first one, without which nothing goes on.
@@ -57,21 +58,39 @@ pub fn warm() -> Result<()> {
         each.into_iter().filter_map(|one| one.join().ok()).collect()
     });
     let mib = held.iter().map(Vec::len).sum::<usize>() as u64 * (PIECE >> 20);
-    println!("{}", json!({"event": "warmed", "mib": mib, "of": free >> 20, "seconds": began.elapsed().as_secs_f32()}));
-    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-    drop(std::hint::black_box(held));
+    println!("{}", json!({"mib": mib, "of": free >> 20, "seconds": began.elapsed().as_secs_f32()}));
     Ok(())
 }
 
-/// Has another program do so. Gives what holds the memory until it is ended, and what it said.
-fn warmed() -> Result<(Child, Value)> {
-    let mut held = Command::new("/proc/self/exe").arg("warm").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-    let mut said = String::new();
-    BufReader::new(held.stdout.take().context("its output")?).read_line(&mut said)?;
-    // Nothing is said when it was too much, and it was ended for that.
-    let warmed = serde_json::from_str(&said).unwrap_or_else(|_| json!({"event": "warmed", "mib": 0}));
-    let _ = serial::say(&warmed);
-    Ok((held, warmed))
+/// Has another program do so, and answers how it went. Nothing is said when it was too much, and it was ended for that.
+fn warmed() -> Value {
+    let ran = Command::new("/proc/self/exe").arg("warm").output();
+    ran.ok().and_then(|ran| serde_json::from_slice(&ran.stdout).ok()).unwrap_or(Value::Null)
+}
+
+/// Whether the machine hands memory back to its host that it no longer uses. It does so 2 seconds later, and the host
+/// takes it away. A server that starts uses and frees memory all the time, and would wait for the same pages again.
+pub fn hand_back(on: bool) -> Result<()> {
+    for device in fs::read_dir("/sys/bus/virtio/devices")?.flatten() {
+        let kind = fs::read_to_string(device.path().join("modalias"))?;
+        if kind.starts_with(ITS_KIND) && device.path().join("driver").exists() != on {
+            let how = if on { "bind" } else { "unbind" };
+            let driver = format!("/sys/bus/virtio/drivers/virtio_balloon/{how}");
+            fs::write(driver, device.file_name().as_encoded_bytes()).context("the driver for its memory")?;
+        }
+    }
+    Ok(())
+}
+
+/// What the kernel calls the kinds of devices that the machine has, by which it finds their drivers.
+fn of_devices(folder: &Path, kinds: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name() == "modalias" {
+            kinds.extend(fs::read_to_string(entry.path()).ok().map(|kind| kind.trim().to_owned()));
+        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            of_devices(&entry.path(), kinds);
+        }
+    }
 }
 
 /// Does not come back.
@@ -93,7 +112,21 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
     for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4"] {
         let _ = modprobe.map(|path| Command::new(path).args(["-q", module]).stderr(Stdio::null()).status());
     }
-    let held = warmed();
+    // The image's own first program brings these a little later, and with some images `btrfs`, which tries out for half a
+    // second what this processor does best. Nobody waits for that yet.
+    let mut kinds = vec!["btrfs".to_owned()];
+    of_devices(Path::new("/sys/devices"), &mut kinds);
+    let _ = modprobe.map(|path| Command::new(path).arg("-abq").args(kinds).stderr(Stdio::null()).status());
+    // Here already, so that the server's own start does not bring it.
+    if let Ok(balloon) = File::open(BALLOON) {
+        // SAFETY: a system call about a file that is open, with words that end.
+        unsafe { libc::syscall(libc::SYS_finit_module, balloon.as_raw_fd(), c"".as_ptr(), 0) };
+    }
+    let kept = hand_back(false);
+    let mut memory = warmed();
+    if let Err(why) = kept {
+        memory = json!({"handed_back": format!("{why:#}"), "warmed": memory});
+    }
     let mut said = None;
     while fit::came(DISK)?.is_none() {
         if said.is_none_or(|said: Instant| said.elapsed() > Duration::from_secs(2)) {
@@ -103,14 +136,6 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
         thread::sleep(Duration::from_millis(5));
     }
     let began = Instant::now();
-    let mut memory = Value::Null;
-    if let Ok((mut held, warmed)) = held {
-        // The fitting needs memory itself, and may not find enough before this one is gone.
-        let _ = held.kill();
-        let _ = held.wait();
-        memory = json!({"mib": warmed["mib"], "of": warmed["of"], "seconds": warmed["seconds"],
-            "given_back": began.elapsed().as_secs_f32()});
-    }
     let order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
     if !fit::is_fitted(DISK, &order)? {

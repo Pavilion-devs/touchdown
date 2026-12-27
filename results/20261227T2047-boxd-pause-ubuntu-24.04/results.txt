@@ -1,0 +1,9 @@
+      shop: first round: 2282 MiB in 42.3 s
+{"up_seconds":21.373201370239258,"waits_for":[{"name":"postgresql@16-main.service","seconds":6.6341471672058105},{"name":"snapd.apparmor.service","seconds":2.5359609127044678},{"name":"multipathd.service","seconds":1.9143739938735962},{"name":"apparmor.service","seconds":1.4103480577468872},{"name":"systemd-fsck-root.service","seconds":0.522150993347168}]}
+      nobody was served for 19.3 s: copy 0.03, fence 0.02, fit 1.42, last blocks 0.1, open 0.01, plug 0.01, reach 0.03, start 17.69 s
+{"given_back":0.054400909692049026,"mib":624,"of":726,"seconds":21.977128982543945}
+               total        used        free      shared  buff/cache   available
+Mem:             956         329         579          17         204         626
+Swap:              0           0           0
+300 MB 16.062427532 s
+300 MB .585167208 s

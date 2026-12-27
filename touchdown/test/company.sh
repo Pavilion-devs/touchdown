@@ -18,7 +18,7 @@ old 'cat > /usr/local/bin/ledger.py; export DEBIAN_FRONTEND=noninteractive; set 
   docker run -d --name web --restart always -p 8081:80 -v pages:/usr/share/nginx/html nginx:alpine > /dev/null; docker exec web sh -c "echo from the volume > /usr/share/nginx/html/index.html"
   docker run -d --name keeper --restart always --privileged alpine:3 sh -c "while :; do sleep 1; done" > /dev/null
   docker run -d --name watcher --restart always --network host --pid host alpine:3 sh -c "while :; do echo watching | nc -l -p 9100; done" > /dev/null
-  for port in 22 80 8080 8081; do ufw allow $port/tcp > /dev/null; done; ufw --force enable > /dev/null; sync' > "$O/setup.txt" 2>&1 <<'P' || fail "setting it up: $(tail -5 "$O/setup.txt")"
+  for port in 22 80 8080 8081; do ufw allow $port/tcp > /dev/null; done; ufw --force enable > /dev/null; systemctl start ufw; sync' > "$O/setup.txt" 2>&1 <<'P' || fail "setting it up: $(tail -5 "$O/setup.txt")"
 """Writes to MariaDB and to Redis without a pause, and says each number once it is confirmed."""
 import threading
 

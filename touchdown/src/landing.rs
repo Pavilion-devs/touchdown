@@ -74,7 +74,7 @@ struct Clock {
     steps: serde_json::Map<String, Value>,
     /// What the new machine spent the step `fit` on.
     fitting: Value,
-    /// How much of the memory was used before the pause, and how long it took to get it back.
+    /// How much of its memory the new machine had used before the pause, and how long that took.
     memory: Value,
 }
 

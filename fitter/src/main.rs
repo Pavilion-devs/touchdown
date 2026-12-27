@@ -187,6 +187,9 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             thread::sleep(Duration::from_secs(2));
         }
         fit::no_more_reports();
+        // The start is over, and its host may have use for what is free from now on. If this fails, that comes with the
+        // server's next start.
+        let _ = wait::hand_back(true);
         Ok(json!({"event": "said"}))
     }
 }
