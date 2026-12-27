@@ -1,0 +1,3 @@
+"its people waited for 0.0 s at most meanwhile" in results.txt is wrong. The test looked while they were still waiting, and so could not see it.
+By the times of their orders they went 11.1 s without one from about the moment of the capture on, and 7.7, 5.4 and 11.8 s while the ten copies
+started on the same machine. The landing before that is not touched by it: 3.8 s. Since then the test looks only once people are served again.

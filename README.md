@@ -28,7 +28,7 @@ The clients of this move went 5.0 s without an order, and all 88,757 orders that
 
 ## Try it
 
-You need a Virtax cluster and its key, and a way to the old server over SSH as root, or as somebody who may use `sudo` without a password. Swap has to be off there (`swapoff -a`), as nothing can hold it back. `check` says whether a server can be moved, and why not.
+You need a Linux computer (x86-64) to run it on, a Virtax cluster and its key, and a way to the old server over SSH as root, or as somebody who may use `sudo` without a password. Swap has to be off there (`swapoff -a`), as nothing can hold it back. `check` says whether a server can be moved, and why not.
 
 ```bash
 curl -fsSL https://github.com/Pavilion-devs/touchdown/releases/latest/download/touchdown.tar.gz | tar xz && cd touchdown

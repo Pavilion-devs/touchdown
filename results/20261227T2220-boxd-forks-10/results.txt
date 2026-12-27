@@ -1,0 +1,9 @@
+      shop: first round: 1557 MiB in 54.9 s
+      nobody was served for 3.7 s: copy 0.03, fence 0.02, fit 0.36, last blocks 0.12, open 0.01, plug 0.01, reach 0.03, start 3.09 s
+ok    all 34927 orders that the old server confirmed are on the new one, which confirmed 185 more. No number was given twice, and the clients went 3.8 s without an order
+      the server was captured in 6.1 s
+      its people waited for 0.0 s at most meanwhile
+      the last of them ran after 2.6 s, and took its first order after 40.4 s
+ok    10 servers were made of that one moment in 51.7 s. Each goes on where it was, without a start, has all 35242 orders up to then, and takes orders of its own
+ok    the server itself goes on serving
+PASSED

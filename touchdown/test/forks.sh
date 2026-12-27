@@ -11,7 +11,12 @@ echo land >&3; E=$(event landed 200) || fail "the landing"; steps "$E"; wait $T 
 S=$(vx machine list --label touchdown-server=shop --json | jq -r '[.. | .id? // empty][0]'); WAS=$(new 'cat /proc/sys/kernel/random/boot_id')
 
 began=$(now); P=$(vx machine capture "$S" --name shop-now --json 2>> "$O/vx.err" | id) || fail "capturing the server"; vx point wait "$P" > /dev/null 2>&1; say "      the server was captured in $(since "$began") s"
-held=$(python3 - "$O/clients.txt" "$began" <<< 'import sys; t=[float(l.split()[0]) for l in open(sys.argv[1]) if l.count(" ")==2 and l[0]!="#"]; t=sorted(x for x in t if x>float(sys.argv[2])-1); print("%.1f" % max(b-a for a,b in zip(t,t[1:])))'); say "      its people waited for $held s at most meanwhile"
+# since when, by our clock: the longest time without an order from then on, and how long after that moment it began. Only once people are
+# served again, as a time without orders that is not over yet cannot be seen.
+gap(){ flows 1200 || { echo "no end of the time"; return; }; python3 -c 'import re, sys
+since = float(sys.argv[2]); t = sorted(float(at) for at in re.findall(r"^([\d.]+) (?:old|new) \d+$", open(sys.argv[1]).read(), re.M))
+longest, began = max((b - a, a) for a, b in zip(t, t[1:]) if b > since); print("%.1f s, from %.1f s after that began" % (longest, began - since))' "$O/clients.txt" "$1"; }
+say "      the longest that its people went without an order meanwhile: $(gap "$began")"
 part(){ vx point get "$P" --json | jq -r ".disks[] | select(.name == \"$1\") | .disk"; }; BOOT=$(part boot) ROOT=$(part root)
 one(){ # number: starts one, and writes down when it ran, when it took its first order, and who it is
   local a b r n m p q x; a=$(now); b=$(vx disk copy "$BOOT" --name "fork-$1" --json | id); r=$(vx disk copy "$ROOT" --name "fork-$1" --json | id); n=$(vx network create --name "fork-$1" --json | id)
@@ -23,6 +28,7 @@ one(){ # number: starts one, and writes down when it ran, when it took its first
   for _ in 1 2 3 4 5; do who=$(in_world ssh $KEY -p "$q" root@203.0.113.1 "cat /proc/sys/kernel/random/boot_id; cd /; su postgres -c \"psql -qAtc 'select count(*) from orders where id <= $AT'\"" | tr '\n' ' ') && [ "$(wc -w <<< "$who")" = 2 ] && break; done; echo "$x $first $FIRST $who" > "$O/fork-$1.txt"; }
 AT=$(tail -400 "$O/clients.txt" | awk -v t="$began" '$1 < t && $2 == "new" { print $3 }' | sort -n | tail -1); THERE=$(new "cd /; su postgres -c \"psql -qAtc 'select count(*) from orders where id <= $AT'\""); began=$(now)
 all=; for n in $(seq "$MANY"); do one "$n" 2>> "$O/vx.err" & all="$all $!"; done; wait $all; took=$(since "$began")
+say "      the longest that the people of the first one went without an order while the $MANY started: $(gap "$began")"
 cat "$O"/fork-*.txt | awk -v was="$WAS" -v there="$THERE" -v many="$MANY" '$4 == was && $5 == there { good++; if ($1 > ran) ran = $1; if ($2 > first) first = $2 } END { print "      the last of them ran after " ran " s, and took its first order after " first " s"; exit good != many }' | tee -a "$R"
 [ "${PIPESTATUS[1]}" = 0 ] && ok "$MANY servers were made of that one moment in $took s. Each goes on where it was, without a start, has all $THERE orders up to then, and takes orders of its own" || bad "not all $MANY are as the server was ($WAS, $THERE orders): $(cat "$O"/fork-*.txt; tail -3 "$O/vx.err")"
 flows && [ "$(new 'cat /proc/sys/kernel/random/boot_id')" = "$WAS" ] && ok "the server itself goes on serving" || bad "the server itself does not serve any more"
