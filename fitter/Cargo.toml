@@ -8,7 +8,10 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-libc.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 yaml-rust2 = { version = "0.13", default-features = false }
+
+# Looking works anywhere, fitting only on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
