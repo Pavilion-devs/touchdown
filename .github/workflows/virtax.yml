@@ -32,7 +32,8 @@ jobs:
           for try in 1 2 3; do get update && get install -y musl-tools openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools fdisk grub-efi-amd64-bin grub-common && break; done
           wait $a
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' agent/ebpf/rust-toolchain.toml)" --profile minimal --component rust-src --no-self-update
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -42,6 +43,14 @@ jobs:
         run: |
           cargo +$RUST build --release --locked --target $TARGET
           mkdir -p bin; cp target/$TARGET/release/touchdown{,-agent,-receiver,-fitter} bin/; bash fitter/boot/make.sh bin/touchdown-boot.img; ls -l bin
+      # Now, and not at the end, as then only a run that passes would leave it to the next one.
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Install Virtax, with an outside world next to it
         run: |
           sudo bash touchdown/test/world.sh 10
