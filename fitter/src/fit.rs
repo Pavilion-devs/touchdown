@@ -142,10 +142,11 @@ fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
         fs::copy(&from, format!("{ours}/{to}")).with_context(|| format!("the copy has no {from}"))?;
     }
     // Without `quiet` the server waits for each line that it says as it starts, as a serial port takes a while for every
-    // letter. That is most of a second, and this is the only start for which somebody waits. What goes wrong is said still.
+    // letter. That is most of a second, and this is the only start for which somebody waits. With `auto` systemd says all
+    // that it does again as soon as something fails or takes long.
     let menu = format!(
         "echo \"Touchdown: starting the server's own kernel, which waits for the server's disk\"\n\
-         linux ($root)/touchdown/vmlinuz {words} quiet rdinit=/touchdown/fitter\n\
+         linux ($root)/touchdown/vmlinuz {words} quiet systemd.show_status=auto rdinit=/touchdown/fitter\n\
          initrd ($root)/touchdown/initrd ($root)/touchdown/fitter\nboot\n"
     );
     fs::write(format!("{ours}/start.cfg"), menu)?;
