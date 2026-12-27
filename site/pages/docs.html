@@ -48,7 +48,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
     <div class="sheet" id="docs">
       <section id="start">
         <h2>Start</h2>
-        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on any x86-64 Linux machine that reaches both. Nothing gets installed on the old server.</p>
+        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on any x86-64 Linux machine that reaches both. Nothing gets installed on the old server. Swap has to be off there while it is copied: <code>swapoff -a</code>.</p>
         <copy>curl -fsSL https://github.com/Pavilion-devs/touchdown/releases/latest/download/touchdown.tar.gz | tar xz && cd touchdown</copy>
         <p>Say where your cluster is, and give its key:</p>
         <copy>export VIRTAX_API=192.0.2.1 VIRTAX_API_KEY=…</copy>
@@ -124,6 +124,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
           <li><strong>Move every kind of server.</strong> It is tested with Debian 12, Ubuntu 22.04 and Ubuntu 24.04 on x86-64, with ext4 on one disk. LVM, RAID and encrypted disks are refused at the start, and it says why.</li>
           <li><strong>Close what the old server only forwards for others</strong>, such as virtual machines that run on it. That does not go through the fence.</li>
           <li><strong>Outlive the old server at the old address.</strong> That address belongs to the old server’s provider. When you turn that server off, the address is gone.</li>
+          <li><strong>Lead people on by IPv6.</strong> The old address goes on working for IPv4 only.</li>
         </ul>
       </section>
     </div>

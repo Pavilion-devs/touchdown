@@ -15,9 +15,9 @@ old 'cat > /usr/local/bin/ledger.py; export DEBIAN_FRONTEND=noninteractive; set 
   postconf -e "defer_transports = smtp"; systemctl restart postfix; for n in $(seq 25); do echo "mail $n" | sendmail someone$n@example.com; done
   printf "[Service]\nType=oneshot\nExecStart=/bin/sh -c \"date +%%s >> /var/log/ticks\"\n" > /etc/systemd/system/tick.service; printf "[Timer]\nOnCalendar=*:*:0/5\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n" > /etc/systemd/system/tick.timer; systemctl daemon-reload; systemctl enable -q --now tick.timer
   useradd -m -s /bin/bash -G sudo ada; echo "ada:not-a-secret-1815" | chpasswd; cd /home/ada; echo hers > notes; ln notes also-notes; setfattr -n user.colour -v blue notes; setfacl -m u:www-data:r notes; cp /bin/ping my-ping; setcap cap_net_raw=ep my-ping; truncate -s 3G sparse; cd /
-  docker run -q -d --name web --restart always -p 8081:80 -v pages:/usr/share/nginx/html nginx:alpine > /dev/null; docker exec web sh -c "echo from the volume > /usr/share/nginx/html/index.html"
-  docker run -q -d --name keeper --restart always --privileged alpine:3 sh -c "while :; do sleep 1; done" > /dev/null
-  docker run -q -d --name watcher --restart always --network host --pid host alpine:3 sh -c "while :; do echo watching | nc -l -p 9100; done" > /dev/null
+  docker run -d --name web --restart always -p 8081:80 -v pages:/usr/share/nginx/html nginx:alpine > /dev/null; docker exec web sh -c "echo from the volume > /usr/share/nginx/html/index.html"
+  docker run -d --name keeper --restart always --privileged alpine:3 sh -c "while :; do sleep 1; done" > /dev/null
+  docker run -d --name watcher --restart always --network host --pid host alpine:3 sh -c "while :; do echo watching | nc -l -p 9100; done" > /dev/null
   for port in 22 80 8080 8081; do ufw allow $port/tcp > /dev/null; done; ufw --force enable > /dev/null; sync' > "$O/setup.txt" 2>&1 <<'P' || fail "setting it up: $(tail -5 "$O/setup.txt")"
 """Writes to MariaDB and to Redis without a pause, and says each number once it is confirmed."""
 import threading

@@ -55,9 +55,9 @@ docker_shop(){ # the same in two containers, one for the orders and one for the 
   old 'cat > /root/orders.py; export DEBIAN_FRONTEND=noninteractive; systemctl disable -q --now postgresql; apt-get install -y -qq docker.io > /dev/null 2>&1; set -e; mkdir -p /root/shop; mv /root/orders.py /root/shop/
     sed -i "s/\"dbname=postgres\"/\"host=db dbname=postgres user=postgres password=shop\"/" /root/shop/orders.py
     printf "FROM python:3.13-alpine\nRUN pip install -q psycopg2-binary\nCOPY orders.py /\nCMD [\"python3\", \"/orders.py\"]\n" > /root/shop/Dockerfile
-    docker network create shop; docker run -q -d --name db --network shop --restart always -e POSTGRES_PASSWORD=shop -v orders:/var/lib/postgresql/data postgres:17-alpine
+    docker network create shop; docker run -d --name db --network shop --restart always -e POSTGRES_PASSWORD=shop -v orders:/var/lib/postgresql/data postgres:17-alpine
     docker build -q -t shop /root/shop; until docker exec db pg_isready -q -h 127.0.0.1 -U postgres; do sleep .5; done; docker exec db psql -U postgres -qc "create table orders (id bigserial primary key, note text)"
-    docker run -q -d --name shop --network shop --restart always -p 80:80 shop; sync' < "$(dirname "$0")/orders.py" > "$O/docker.txt" 2>&1 || fail "the containers: $(tail -3 "$O/docker.txt")"
+    docker run -d --name shop --network shop --restart always -p 80:80 shop; sync' < "$(dirname "$0")/orders.py" > "$O/docker.txt" 2>&1 || fail "the containers: $(tail -3 "$O/docker.txt")"
   ASK='docker exec db psql -U postgres -qAtc "select id from orders"'; }
 clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
   # The service was only just told to start.
