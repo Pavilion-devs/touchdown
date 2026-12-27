@@ -24,11 +24,12 @@ use crate::{fit, serial};
 const DISK: &str = "root";
 /// Where the images of Debian and Ubuntu say how a server's disk is mounted. This is read right before it is.
 const MOUNTS: &str = "/scripts/local";
-/// It counts from `starttime` how long a disk may take to come, and this one took as long as the landing did.
+/// The image would go on with a disk that is not fitted if this program was ended by force, so then it stops for good, and
+/// the old server goes on. It counts from `starttime` how long a disk may take, and this one took as long as the landing.
 const HOOK: &str = "
 mount_top()
 {
-	/touchdown/fitter wait
+	/touchdown/fitter wait || while :; do sleep 9; done
 	read -r starttime _ < /proc/uptime
 	starttime=${starttime%%.*}
 	local_top
@@ -130,19 +131,21 @@ fn failed(why: &anyhow::Error) -> ! {
 }
 
 fn start(words: &[String]) -> Result<Infallible> {
-    // Other images do all of their work once the disk is there.
+    for (kind, at) in OF_THE_KERNEL {
+        fs::create_dir_all(at)?;
+        fit::mount(None, at, Some(kind), 0)?;
+    }
+    // Other images, and those that are told to mount in another way, do all of their work once the disk is there.
     let how = fs::read_to_string(MOUNTS).unwrap_or_default();
-    if how.contains("mount_top()") && how.contains("local_top()") {
+    let told = fs::read_to_string("/proc/cmdline")?;
+    let another = told.split_whitespace().filter_map(|word| word.strip_prefix("boot=")).any(|way| way != "local");
+    if how.contains("mount_top()") && how.contains("local_top()") && !another {
         fs::write(MOUNTS, how + HOOK)?;
     } else {
-        for (kind, at) in OF_THE_KERNEL {
-            fs::create_dir_all(at)?;
-            fit::mount(None, at, Some(kind), 0)?;
-        }
         take_on()?;
-        for (_, at) in OF_THE_KERNEL.iter().rev() {
-            fit::unmount(at)?;
-        }
+    }
+    for (_, at) in OF_THE_KERNEL.iter().rev() {
+        fit::unmount(at)?;
     }
     Err(Command::new("/init").args(words).exec()).context("going on with the server's own start")
 }
