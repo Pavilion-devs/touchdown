@@ -77,7 +77,7 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 | What | How often | How it ended |
 | - | - | - |
 | A server lands on real Virtax while eight clients order without a pause | 60 landings | 1,297,195 confirmed orders, none lost, no number given twice |
-| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1000 kills | Each time exactly one server had the say, with every confirmed order. After a loss of power that is told by a person |
+| Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1180 kills | Each time exactly one server had the say, with every confirmed order. After a loss of power that is told by a person |
 | The same with a whole landing on real Virtax, and the new machine too | 6 kills | The same |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |

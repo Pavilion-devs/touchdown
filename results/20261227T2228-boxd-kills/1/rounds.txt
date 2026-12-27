@@ -1,0 +1,30 @@
+1 agent 353 ms: held, fenced, moved
+2 agent 101 ms: nothing heard, stays
+3 agent 326 ms: held, fenced, moved
+4 power 185 ms: nothing heard, unsure
+5 receiver 88 ms: nothing heard, stays
+6 watchdog 257 ms: stays, stays
+7 power 153 ms: nothing heard, unsure
+8 agent 74 ms: held, nothing heard, stays
+9 receiver 79 ms: nothing heard, stays
+10 agent 18 ms: nothing heard, stays
+11 receiver 29 ms: nothing heard, stays
+12 watchdog 236 ms: stays, stays
+13 connection 336 ms: held, fenced, moved
+14 connection 251 ms: nothing heard, stays
+15 agent 98 ms: nothing heard, stays
+16 connection 297 ms: held, nothing heard, stays
+17 agent 149 ms: nothing heard, stays
+18 power 273 ms: held, fenced, moved
+19 late 344 ms: held, stays, stays
+20 watchdog 108 ms: stays, stays
+21 watchdog 47 ms: stays, stays
+22 connection 231 ms: nothing heard, stays
+23 late 298 ms: held, stays, stays
+24 watchdog 237 ms: stays, stays
+25 late 200 ms: held, stays, stays
+26 receiver 64 ms: nothing heard, stays
+27 power 76 ms: nothing heard, unsure
+28 watchdog 322 ms: stays, stays
+29 agent 150 ms: nothing heard, stays
+30 receiver 277 ms: held, fenced, moved
