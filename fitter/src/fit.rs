@@ -666,7 +666,8 @@ fn way_in(end: &tunnel::End, changes: &mut Vec<String>) -> Result<()> {
     let text = format!(
         "[Unit]\nDescription=Lets those in who still come to the address that this server had before it moved\n\
          After=network-pre.target systemd-modules-load.service nftables.service ufw.service netfilter-persistent.service \
-         firewalld.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={program} tunnel {settings}\n\n\
+         firewalld.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={program} tunnel {settings}\n\
+         Restart=on-failure\nRestartSec=1\n\n\
          [Install]\nWantedBy=multi-user.target\n"
     );
     enable(unit, &text)?;

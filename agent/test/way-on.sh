@@ -52,11 +52,16 @@ printf "[Unit]\nBefore=network.target\n[Service]\nType=oneshot\nRemainAfterExit=
 printf "[Service]\nExecStart=/usr/bin/python3 /root/serve.py old 0.0.0.0 80\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/shop.service; systemctl enable -q --now net2 shop; sync' < "$W/serve.py" || fail "the second card"
 C2=$(old 'basename $(dirname $(grep -l 52:54:00:aa:bb:cc /sys/class/net/*/address))'); is(){ [ "$(visit "${2:-80}")" = "$1 $VISITOR" ]; }
 soon is old || fail "people do not reach the old server: $(visit)"
+# What passes each stop on the way, for when it does not arrive.
+watch(){ "${@:2}" timeout 200 tcpdump -n -l -c 300 -i "$1" 'ip and not port 22' > "$O/seen-$1.txt" 2> /dev/null & }
+stops(){ sleep 1; for at in td0 new-0 touchdown; do echo "-- $at"; tail -n 14 "$O/seen-$at.txt" | cut -c1-170; done; echo "-- the old server"; old "ip -s link show touchdown; tc -s filter show dev $C2 ingress; tc -s filter show dev touchdown ingress; tc -s qdisc show dev touchdown; ip neigh; ip route; /root/touchdown-agent visitors; nstat -az 2> /dev/null | grep -i -E 'NoRoute|InDiscards|OutDiscards|RPFilter|CsumErrors' | grep -v ' 0 '"
+  echo "-- the new one"; on new sh -c 'ip rule; ip route show table 17462; ip -s link show touchdown; wg show; nft list ruleset; ss -ltn; conntrack -L 2> /dev/null; nstat -az | grep -i -E "NoRoute|InDiscards|OutDiscards|RPFilter|CsumErrors" | grep -v " 0 "'; }
 hex(){ base64 -d <<< "$1" | od -An -v -tx1 | tr -d ' \n'; }; A=$(wg genkey); B=$(wg genkey); PSK=$(hex "$(wg genkey)")
 end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","addresses":["%s"]}' "$(hex "$1")" "$(hex "$(wg pubkey <<< "$2")")" "$PSK" "$NEW:17462" "$3" $OLD; }
 end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
 for _ in 1 2; do on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"; done # twice, as at a second start of the unit
 is old || fail "the new server's end leads people away before the landing"
+watch td0 sudo; watch new-0 sudo; watch touchdown sudo ip netns exec new
 [ "$(on new ip rule | grep -c -E "lookup (local|main|17462)")" = 4 ] || fail "the new server's rules: $(on new ip rule)"
 say "      it has: $(old 'for p in nft iptables; do command -v $p; done; modinfo -F filename wireguard' | tr '\n' ' ')"
 remains(){ old "ls -d /sys/class/net/touchdown /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-* /etc/systemd/system/*/touchdown-* 2> /dev/null; tc filter show dev $C2 ingress 2> /dev/null"; }
@@ -72,7 +77,7 @@ on visitor python3 "$W/wait.py" $OLD 80 > "$O/wait.txt" & soon grep -q held "$O/
 echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; visit 80 30 > "$W/during" & DURING=$!; sleep 1
 echo commit >&3; event fenced 10 > /dev/null || fail "commit"; event left 20 > /dev/null || fail "leaving"; visit 80 1 && fail "somebody answers before the new server is open"
 echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
-is new || fail "people do not get to the new server, or it does not see who they are: $(visit)"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
+is new || fail "people do not get to the new server, or it does not see who they are: $(visit) $(stops 2>&1 | tee "$O/stops.txt")"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
 soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "$(of "$E" ended) connections from before were ended, so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
 is box 81 || fail "a container is not reached: $(visit 81)"; for port in 80 81; do [ "$(blob $port)" = "$SUM" ] || fail "20 MB from port $port"; [ "$(give $port)" = "$SUM" ] || fail "20 MB to port $port"; done; ok "a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways"

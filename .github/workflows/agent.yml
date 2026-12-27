@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only: { description: "way-on for that part of live-server only, kills for the random kills only, or both words", default: "" }
+      systems: { description: 'only these for live-server, such as ["debian-12"]', default: "" }
       rounds: { description: "how many kills in each of the parts that run side by side", default: "5" }
 permissions:
   contents: read
@@ -106,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [debian-12, ubuntu-22.04, ubuntu-24.04]
+        server: ${{ fromJSON(inputs.systems || '["debian-12", "ubuntu-22.04", "ubuntu-24.04"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -119,7 +120,7 @@ jobs:
           chmod +x bin/*; sudo chmod 666 /dev/kvm
           # The mirror sometimes stands still, and then the job would too.
           get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools && break; done
+          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools tcpdump conntrack && break; done
           agent/test/live-server.sh bin out ${{ matrix.server }} ${{ inputs.only && 'way-on' }}
       - name: Summary
         if: always()

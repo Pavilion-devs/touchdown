@@ -36,6 +36,7 @@ S=$(tm visitors root@$OLD_AT) && [ "$(of "$S" number)" -gt 20 ] && ok "it counte
 say "== the old server is started again, and after that the new one"
 sudo pkill -9 -F "$W/old.pid"; sleep 2; sudo rm -f "$W/old.pid"; t=$(now); start_old virtio-blk-pci "$CARD"; flows 400 || fail "after a loss of power of the old server nobody is passed on"; ok "the old server lost its power and started again, and passes people on $(since "$t") s later"; [ "$(asks 5 Start)" = "$IS" ] || fail "the old server serves again itself"
 new 'systemctl reboot' 2> /dev/null; sleep 5; t=$(now); for _ in $(seq 60); do N=$(asks 2 Start); [ -n "$N" ] && [ "$N" != "$IS" ] && break; sleep 1; done; [ -n "$N" ] && [ "$N" != "$IS" ] && [ "$N" != "$WAS" ] && ok "so does the new one, and people get there again after $(since "$t") s" || fail "after a restart of the new server nobody gets there: '$N' $(new 'systemctl status --no-pager touchdown-tunnel.service' | tail -5)"
+new 'systemctl try-restart systemd-networkd NetworkManager docker 2> /dev/null; true'; sleep 3; [ -n "$(asks 5 Start)" ] && [ "$(new 'ip rule | grep -c "lookup local"')" = 1 ] && ok "and after its network was set up again in the middle of it all" || bad "after a restart of its network nobody gets there: $(new 'ip rule; ip route show table 17462')"
 
 say "== the new server is lost for good, and the old one takes over again"
 M=$(of "$E" machine); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null
