@@ -76,7 +76,7 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 58 landings | 1,231,945 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 60 landings | 1,297,195 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1000 kills | Each time exactly one server had the say, with every confirmed order. After a loss of power that is told by a person |
 | The same with a whole landing on real Virtax, and the new machine too | 6 kills | The same |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
@@ -90,7 +90,7 @@ The longest that the clients went without an order, with a database that takes o
 | - | - | - |
 | Debian 12 | 2.8, 3.0 s |  |
 | Ubuntu 22.04 |  | 5.5 s |
-| Ubuntu 24.04 | 4.7 s | 6.3 s |
+| Ubuntu 24.04 | 4.7 s | 6.3, 7.4 s |
 | Debian 12, the shop in containers |  | 7.7 s |
 | The company's server |  | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
