@@ -63,7 +63,8 @@ moving || fail "the old server stands still after a cut"; fly first "$(of "$E" d
 
 say "== the way between them breaks for five seconds, and then the landing"
 sudo ip link set wan0 down; sleep 5; sudo ip link set wan0 up; moving || fail "orders do not go on after the break"; sleep 3
-before=$(confirmed); echo "land last" >&3; E=$(event landed 120) || fail "landing"
+before=$(confirmed); printf 'land last\nthaw\n' >&3; E=$(event landed 120) || fail "landing"
+grep -q '"event":"ignored","order":"thaw"' "$O/events.txt" && ok "a thaw that comes before the disk is copied is not listened to" || fail "an early thaw was not ignored"
 sum=$(sha256sum < "$W/old.raw" | cut -d' ' -f1); at=$(confirmed); sleep .3; [ "$(confirmed)" = "$at" ] || fail "orders came in during the landing"
 echo thaw >&3; T2=$(event thawed 10) || fail "thaw"; [ "$(of "$T2" held)" = true ] || fail "the old server was let go too early"
 say "      landing: writes held for $(ms "$E" frozen_ms) ms until all was there and checked, disk copied in $(ms "$E" copy_ms) ms more"
@@ -75,6 +76,14 @@ vx machine stop "$J" --force --wait > /dev/null; vx machine remove "$J" > /dev/n
 moving || fail "the old server did not go on after the landing"; fly last "$(of "$E" disk)" "$before"
 
 echo stop >&3; wait $T || fail "touchdown did not end well"
-left=$(for what in machine port network disk; do vx $what list --label touchdown=shop --json | jq '.. | .id? // empty'; done | wc -l)
-[ "$left" = 0 ] && ok "after the move nothing of it is left on Virtax" || fail "$left things of the move are left"
+left(){ for what in machine port network disk; do vx $what list --label "touchdown=$1" --json | jq '.. | .id? // empty'; done | wc -l; }
+[ "$(left shop)" = 0 ] && ok "after the move nothing of it is left on Virtax" || fail "$(left shop) things of the move are left"
+
+say "== touchdown is killed in the middle of a copy"
+mv "$O/events.txt" "$O/events-shop.txt"; exec 3>&-; sleep 1000 > "$W/orders" & sleep .2
+"$BIN/touchdown" approach root@203.0.113.2 --name wreck --ssh "ssh $KEY -p 2222" --from 203.0.113.2/32 --parts "$BIN" --json < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
+event progress 120 5 > /dev/null || fail "the second move"; kill -9 $T; sleep 3
+[ -z "$(old 'pgrep -f [/]proc/self/fd/9; ls /dev/shm | grep touchdown')" ] && moving && ok "on the old server nothing is left of it, and orders go on" || fail "the agent is still on the old server"
+n=$(left wreck); [ "$n" -ge 5 ] || fail "only $n things to clean up, so this shows nothing"
+"$BIN/touchdown" abort wreck && [ "$(left wreck)" = 0 ] && ok "touchdown abort finds and removes the $n things it left on Virtax" || fail "abort left $(left wreck) things"
 say "PASSED"
