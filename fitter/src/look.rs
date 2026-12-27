@@ -36,6 +36,7 @@ pub fn look(checks: &[String]) -> Facts {
         memory: memory.and_then(|kib| kib.trim().parse::<u64>().ok()).unwrap_or(0) << 10,
         state: output(&["systemctl", "is-system-running"]).trim().to_owned(),
         card: card(),
+        no_address: no_address(),
         units: units(&at_boot()),
         ports: ports(&owners()),
         mounts: mounts(&read("/proc/self/mounts")),
@@ -134,6 +135,21 @@ fn check(command: &str) -> Check {
 
 fn short(line: &str) -> String {
     line.trim().chars().take(240).collect()
+}
+
+/// Why there is no address, if there is none.
+fn no_address() -> String {
+    if card().is_some_and(|card| !card.addresses.is_empty()) {
+        return String::new();
+    }
+    let who =
+        ["systemd-networkd", "networking", "NetworkManager", "systemd-udevd"].map(|unit| format!("--unit={unit}"));
+    let words = ["journalctl", "--boot", "--no-pager", "--output=short-monotonic", "--no-hostname", "--lines=12"];
+    let said = output(&words.into_iter().chain(who.iter().map(String::as_str)).collect::<Vec<_>>());
+    let cards = output(&["ip", "-br", "address"]);
+    let state = output(&["networkctl", "--no-legend", "--no-pager", "list"]);
+    let lines = [&cards, &state, &said].into_iter().flat_map(|all| all.lines()).map(short);
+    lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" | ")
 }
 
 /// The card that the default route goes through.

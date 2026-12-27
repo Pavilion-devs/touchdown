@@ -18,6 +18,8 @@ pub struct Facts {
     pub state: String,
     /// The network card with the way out.
     pub card: Option<Card>,
+    /// What was said about the network last, when there is no address.
+    pub no_address: String,
     pub units: Vec<Unit>,
     pub ports: Vec<Port>,
     /// What is mounted, but for what only lives in memory.

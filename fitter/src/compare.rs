@@ -87,12 +87,12 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
         let how = if new.state == "maintenance" { "stops in emergency mode" } else { "does not finish" };
         say(true, format!("the start {how}: {why}"));
     }
+    let why = |why: &str| if why.is_empty() { String::new() } else { format!(": {why}") };
     match &new.card {
         Some(card) if !card.addresses.is_empty() => {}
-        _ => say(true, "it has no address on the network".into()),
+        _ => say(true, format!("it has no address on the network{}", why(&new.no_address))),
     }
 
-    let why = |why: &str| if why.is_empty() { String::new() } else { format!(": {why}") };
     let mut told: Vec<&str> = Vec::new();
     for unit in needed(old) {
         let there = new.units.iter().find(|there| there.name == unit.name);
