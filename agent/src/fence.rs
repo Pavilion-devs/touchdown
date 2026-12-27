@@ -404,6 +404,21 @@ pub fn settle(alone: bool) -> Result<Settled> {
 mod tests {
     use super::*;
 
+    /// Loaded, and attached to nothing. The kernel checks a program only then, and may find it too large, which no compiler says.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_kernel_takes_the_fence() {
+        // SAFETY: a plain call.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let mut programs = EbpfLoader::new().load(PROGRAMS).unwrap();
+        for name in ["fence_in", "fence_out"] {
+            let program: &mut CgroupSkb = programs.program_mut(name).unwrap().try_into().unwrap();
+            program.load().unwrap();
+        }
+    }
+
     #[test]
     fn who_came_over_ssh_is_the_friend() {
         let four = Friend::read("198.51.100.7 50122 192.0.2.10 22").unwrap();

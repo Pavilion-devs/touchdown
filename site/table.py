@@ -36,7 +36,7 @@ for row in rows:
     print("| " + " | ".join(row) + " |")
 
 KINDS = [("Debian 12", r"^(rehearse|words-debian-12|old-address-debian-12$|kills)"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
-         ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company")]
+         ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big")]
 print("\n| | At GitHub | At boxd, in a machine inside a machine inside a machine |\n| - | - | - |")
 for name, which in KINDS:
     found = {True: set(), False: set()}

@@ -7,8 +7,13 @@
 //! What still passes a raised fence is what has nobody to serve: the server's talk with itself, the messages that keep
 //! it on its network, the connection by which it is told what to do, the one that takes its last blocks away, and the
 //! tunnel to the new server.
+//!
+//! Whoever was answered after that never hears it, and must not. `UNSAID` has the place in each such connection, so that the
+//! agent can say that it is over once the server has moved.
 #![no_std]
 #![no_main]
+
+use core::ptr::NonNull;
 
 use aya_ebpf::{
     EbpfContext, Global,
@@ -83,18 +88,22 @@ fn verdict(ctx: &SkBuffContext, inward: bool) -> i32 {
     let decision = DECISION.get_ptr(&only).map_or(UNDECIDED, |decision| unsafe { core::ptr::read_volatile(decision) });
     let raised = RAISED.get_ptr(0).is_none_or(|raised| unsafe { core::ptr::read_volatile(raised) } != 0);
     let up = decision == COMMITTED || (decision == UNDECIDED && raised);
-    if !up || passes(ctx, inward, decision == COMMITTED).unwrap_or(false) {
+    // SAFETY: the kernel gave the packet.
+    let packet = unsafe { NonNull::new_unchecked(ctx.as_ptr().cast()) };
+    if !up || passes(packet, inward, decision == COMMITTED).unwrap_or(false) {
         return PASS;
     }
     if !inward {
-        let _ = note(ctx);
+        let _ = note(packet);
     }
     DROP
 }
 
 /// Keeps where in a connection something was said that does not get out. None if it is not part of one.
-#[inline(always)]
-fn note(ctx: &SkBuffContext) -> Option<()> {
+/// This and `passes` are called, as the kernel gives a program 512 bytes for all that it keeps in a call, and both need many.
+#[inline(never)]
+fn note(packet: NonNull<__sk_buff>) -> Option<()> {
+    let ctx = SkBuffContext::new(packet);
     const TCP: u8 = 6;
     const FIN: u8 = 1;
     const SYN: u8 = 2;
@@ -138,11 +147,12 @@ fn note(ctx: &SkBuffContext) -> Option<()> {
 }
 
 /// Whether a packet has nothing to do with what the server did for others. None when it is too short to tell.
-#[inline(always)]
-fn passes(ctx: &SkBuffContext, inward: bool, moved: bool) -> Option<bool> {
+#[inline(never)]
+fn passes(packet: NonNull<__sk_buff>, inward: bool, moved: bool) -> Option<bool> {
+    let ctx = SkBuffContext::new(packet);
     const LOOPBACK: u32 = 1;
     // SAFETY: the kernel gave the packet, and lets this be read.
-    if unsafe { (*ctx.as_ptr().cast::<__sk_buff>()).ifindex } == LOOPBACK {
+    if unsafe { (*packet.as_ptr()).ifindex } == LOOPBACK {
         return Some(true);
     }
     const TCP: u8 = 6;

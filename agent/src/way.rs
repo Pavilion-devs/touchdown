@@ -394,6 +394,20 @@ fn ends(family: u8, id: &[u8]) -> Option<(u16, IpAddr)> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_kernel_takes_the_way() {
+        // SAFETY: a plain call.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let mut programs = EbpfLoader::new().load(PROGRAMS).unwrap();
+        for name in ["way_back", ON] {
+            let program: &mut SchedClassifier = programs.program_mut(name).unwrap().try_into().unwrap();
+            program.load().unwrap();
+        }
+    }
+
     #[test]
     fn a_connection_is_known_by_the_port_here_and_the_address_there() {
         let mut id = [0; ID];
