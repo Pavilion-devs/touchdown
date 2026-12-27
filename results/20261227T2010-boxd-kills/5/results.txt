@@ -1,0 +1,4 @@
+      left in peace, a landing is committed after 412 ms
+ok    70 times something was killed in the middle of a landing (connection 10, power 9, late 12, receiver 8, watchdog 8, agent 23), in 2397 s
+ok    each time either the old server served and nothing was left on it (55), or it was fenced and the copy had all of the 827230 orders so far (7), or it did not know and served nobody (8)
+PASSED

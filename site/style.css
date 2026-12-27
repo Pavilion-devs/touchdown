@@ -9,7 +9,8 @@
   font: 17px/1.5 "Madefor", system-ui, sans-serif; color: var(--text);
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: linear-gradient(var(--sky-top), var(--sky-low) 560px, var(--calm) 900px); overflow-x: clip; }
+html { min-height: 100vh; }
+body { margin: 0; background: linear-gradient(var(--sky-top), var(--sky-low) 560px, var(--calm) 900px) no-repeat var(--calm); overflow-x: clip; }
 h1, h2, h3, p, ol { margin: 0; padding: 0; }
 ol { list-style: none; }
 svg { display: block; }
