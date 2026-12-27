@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use touchdown_wire::{self as wire, CHUNK, Hash, Kind, MOST_DATA, MoveId};
@@ -130,6 +130,11 @@ pub fn serve(link: &TcpStream, copy: &mut Option<Copy>) -> Result<()> {
         *copy = None;
         let why = format!("{why:#}");
         let _ = wire::write(&mut to, Kind::Failed, 0, 0, why.as_bytes()).and_then(|()| to.flush());
+        // The agent may still be sending. Ending the link before all that is read would take the reason back with it.
+        let until = Instant::now() + Duration::from_secs(10);
+        let _ = link.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut rest = vec![0; 256 << 10];
+        while Instant::now() < until && matches!(from.read(&mut rest), Ok(1..)) {}
     }
     served
 }
