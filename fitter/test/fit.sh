@@ -4,7 +4,7 @@
 # The server starts by BIOS from a SATA disk, has a fixed address and a mount whose disk is gone, a start-up image with no
 # drivers but its own, a program that uses the old address only, and one that somebody started by hand.
 set -uo pipefail
-BIN=$(realpath "$1"); D=$3; mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/fit.XXXX); R=$O/results.txt; : > "$R"
+BIN=$(realpath "$1"); H=$(cd "$(dirname "$0")" && pwd); D=$3; mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/fit.XXXX); R=$O/results.txt; : > "$R"
 case $D in
   debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2; P=2212;;
   ubuntu-22.04) URL=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img; P=2222;;
@@ -24,35 +24,10 @@ printf 'instance-id: old\nlocal-hostname: old-server\n' > "$W/meta-data"
 printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user-data"
 mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::
 vm -machine q35 -serial "file:$O/serial-old.txt" -drive if=none,id=d,file="$W/old.raw",format=raw,cache=unsafe -device ide-hd,drive=d,bus=ide.0,bootindex=1 \
-  -drive if=none,id=s,file="$W/seed.img",format=raw,readonly=on -device ide-hd,drive=s,bus=ide.1 \
+  -drive if=none,id=s,file="$W/seed.img",format=raw -device ide-hd,drive=s,bus=ide.1 \
   -netdev "user,id=n,net=192.0.2.0/24,host=192.0.2.2,dns=192.0.2.3,dhcpstart=$OLD,hostfwd=tcp:127.0.0.1:$P-$OLD:22" -device e1000e,netdev=n,mac=$MAC,bus=pcie.0,addr=7
 for _ in $(seq 120); do $S true 2>/dev/null && break; sleep 1; done
-$S bash -s "$D" "$OLD" "$MAC" > "$O/prepare.txt" 2>&1 <<'N' || { tail -20 "$O/prepare.txt"; fail "making the server stubborn"; }
-set -e; D=$1; OLD=$2; MAC=$3; export DEBIAN_FRONTEND=noninteractive
-cloud-init status --wait > /dev/null || true
-card=$(ip -o route get 192.0.2.2 | sed 's/.* dev \([^ ]*\).*/\1/'); echo "card $card"
-# A fixed address, the way each of them likes it.
-rm -f /etc/netplan/*
-if [ $D = debian-12 ]; then
-  apt-get update -qq; apt-get install -y -qq ifupdown isc-dhcp-client > /dev/null; apt-get purge -y -qq netplan.io > /dev/null
-  systemctl disable -q systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
-  printf 'source /etc/network/interfaces.d/*\nauto lo\niface lo inet loopback\n\nallow-hotplug %s\niface %s inet static\n  address %s/24\n  gateway 192.0.2.2\n  dns-nameservers 192.0.2.3\n' $card $card $OLD > /etc/network/interfaces
-  systemctl enable -q networking.service
-else
-  printf 'network:\n  version: 2\n  ethernets:\n    main:\n      match: {macaddress: "%s"}\n      set-name: %s\n      addresses: [%s/24]\n      routes: [{to: default, via: 192.0.2.2}]\n      nameservers: {addresses: [192.0.2.3], search: [corp.example]}\n' $MAC $card $OLD > /etc/netplan/60-fixed.yaml
-  chmod 600 /etc/netplan/60-fixed.yaml; netplan generate
-fi
-# A disk that is long gone, and a start-up image with nothing in it but what this server needs now.
-mkdir -p /data; echo 'UUID=0dead000-0000-4000-8000-000000000000 /data ext4 defaults 0 2' >> /etc/fstab
-echo MODULES=dep > /etc/initramfs-tools/conf.d/dep; update-initramfs -u; for i in /boot/initrd.img-*; do echo "$i: $(lsinitramfs $i | grep -c virtio_blk.ko) virtio_blk"; done
-# A shop that waits on this address only, one thing that somebody started, and one that they forgot to enable.
-mkdir -p /srv/shop /srv/hand; echo "the shop is open" > /srv/shop/index.html; echo "SHOP_ADDRESS=$OLD" > /etc/shop.conf
-printf '[Unit]\nAfter=network.target\n[Service]\nEnvironmentFile=/etc/shop.conf\nExecStart=/usr/bin/python3 -m http.server 8080 --bind ${SHOP_ADDRESS} --directory /srv/shop\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/shop.service
-printf '[Service]\nExecStart=/bin/sleep 1000000\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/worker.service
-systemctl daemon-reload; systemctl enable -q --now shop.service; systemctl start worker.service
-nohup python3 -m http.server 3000 --directory /srv/hand > /dev/null 2>&1 < /dev/null &
-sleep 1
-N
+$S bash -s "$D" "$OLD" "$MAC" > "$O/prepare.txt" 2>&1 < "$H/stubborn.sh" || { tail -20 "$O/prepare.txt"; fail "making the server stubborn"; }
 grep -E '^card|virtio_blk' "$O/prepare.txt" | sed "s/^/$D:       /"
 $S 'cat > /dev/shm/fitter; chmod 700 /dev/shm/fitter; /dev/shm/fitter look; rm /dev/shm/fitter' < "$BIN/touchdown-fitter" > "$O/seen.txt" || fail "looking at the server"
 jq -e .facts "$O/seen.txt" > "$O/old.json" || fail "no facts"
