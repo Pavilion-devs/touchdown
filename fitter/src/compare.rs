@@ -52,6 +52,12 @@ fn by_chance(port: &Port) -> bool {
         || port.program.starts_with("sshd") && port.unit.ends_with(".scope")
 }
 
+/// The ports, and whether they are UDP's, without which a copy lacks something.
+pub fn expected(old: &Facts) -> BTreeSet<(bool, u16)> {
+    let ports = old.ports.iter().filter(|port| !by_chance(port) && !passes_by(&port.unit));
+    ports.map(|port| (port.udp, port.port)).collect()
+}
+
 /// Bad things first, and the ones that explain others before those.
 pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
     let mut found = Vec::new();

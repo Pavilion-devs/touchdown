@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Lands on real Virtax while things go wrong.   go-around.sh BIN_DIR OUT_DIR
+# Clients order from the outside all the time. Whatever breaks, one of the two servers has to serve them in the end, never both,
+# and no order that was confirmed may be missing there.
+. "$(dirname "$0")/common.sh"
+H=$(cd "$(dirname "$0")" && pwd)
+old_server https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2 virtio-blk-pci "user,model=virtio-net-pci,hostfwd=tcp:203.0.113.2:2222-:22,hostfwd=tcp:203.0.113.2:80-:80"
+shop; clients; W0=0
+went(){ # seconds words: it goes around, for this reason
+  W0=$((W0 + 1)); E=$(event went_around "$1" $W0) || fail "it should go around: $2"; grep -q "$2" <<< "$E" || fail "it went around for another reason: $E"; }
+unharmed(){ flows 100 || fail "$1: the old server serves nobody"; [ -z "$(traces)" ] || fail "$1: something is left on the old server: $(traces)"
+  [ "$(vx machine list --label touchdown-landing=shop --json | jq '[.. | .id? // empty] | length')" = 0 ] || fail "$1: the new machine is still there"; }
+tm(){ local c=$1; shift; "$BIN/touchdown" "$c" "$@" --ssh "ssh $KEY -p 2222" --parts "$BIN" --json; }
+
+approach shop --open 80 --open 22 --pause 40 --check '[ ! -e /root/broken ]'; echo "http://$(at 80)/" > "$W/new-url"
+echo land >&3; went 20 'needs a rehearsal that passed'; ok "it does not land without a rehearsal"
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"; say "      rehearsed: up $(of "$E" up_seconds | xargs printf %.1f) s after the copy got its disk"
+old 'systemd-run -q --unit=extra python3 -m http.server 3001; sleep 1'; echo land >&3; went 60 'has changed since the rehearsal'; old 'systemctl stop extra'; unharmed "a changed server"; ok "nor when the old server has changed since: $(of "$E" why | cut -d: -f3-)"
+
+old 'touch /root/broken; sync'; echo land >&3; went 150 'lacks something that it had in the rehearsal'; unharmed "a new server that lacks something"; ok "the new server lacks something in the last moment, and the old one goes on: $(of "$E" why | cut -c1-150)"
+old 'rm /root/broken'; echo land >&3; event holding 150 2 > /dev/null || fail "the landing"; echo around >&3; t=$(now); went 60 'told to go around'; flows || fail "nobody is served"; ok "told to go around while the old server is held: people are served again after $(since "$t") s"; unharmed "told to go around"
+
+say "== touchdown is killed while the old server is held"
+echo land >&3; event holding 150 3 > /dev/null || fail "the landing"; kill -9 $T; t=$(now); flows 200 || fail "nobody is served"; ok "the old server goes on by itself, and people are served again after $(since "$t") s"
+[ "$(vx machine list --label touchdown-landing=shop --json | jq '[.. | .id? // empty] | length')" = 1 ] || fail "there should be a new machine left"
+"$BIN/touchdown" abort shop > "$O/abort.txt" 2>&1 && fail "abort should not throw away what may be the only server"; grep -q settle "$O/abort.txt" || fail "abort: $(cat "$O/abort.txt")"
+S=$(tm settle root@203.0.113.2 --name shop) || fail "settle: $S"; [ "$(of "$S" server)" = old ] && [ "$(left shop)" = 0 ] && unharmed "settled" && ok "settle finds out that nothing was committed, and removes $(of "$S" things) things from Virtax" || fail "settle: $S"
+
+say "== the line breaks just when the old server is told that it is over"
+LINE="python3 $H/cut.py $W/cut ssh"; approach store --open 80 --open 22; echo "http://$(at 80)/" > "$W/new-url"; PORT=$(at 22); PORT=${PORT##*:}
+sudo pkill -f test/client.py; mv "$O/clients.txt" "$O/clients-shop.txt"; clients; echo "http://$(at 80)/" > "$W/new-url"
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+echo land >&3; E=$(event landed 200) || fail "the landing"; U=$(event unheard 1) || fail "the line did not break"; steps "$E"; wait $T || fail "touchdown did not end well"
+flows 200 || fail "nobody is served"; ok "nobody heard the old server's answer ($(of "$U" why)), it was asked again, and the new one serves"; judge
+[ "$(old '[ -e /etc/touchdown-fence/committed ] && echo fenced')" = fenced ] || fail "the old server is not fenced for good"
+S=$(tm settle root@203.0.113.2 --name store) && [ "$(of "$S" server)" = new ] && [ "$(left store)" = 0 ] && flows && ok "settle after that changes nothing" || fail "settle: $S"
+tm settle root@203.0.113.2 --name store --take-back > "$O/take-back.txt" 2>&1 && fail "the old server was taken back while the new one serves"; judge
+
+say "== the new server is lost for good, and the old one takes over again"
+M=$(vx machine list --label touchdown-server=store --json | jq -r '.. | .id? // empty'); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null; rm "$W/new-url"
+tm settle root@203.0.113.2 --name store > "$O/settle.txt" 2>&1 && fail "the old server should not take over by itself"; grep -q take-back "$O/settle.txt" || fail "settle: $(cat "$O/settle.txt")"
+S=$(tm settle root@203.0.113.2 --name store --take-back) && [ "$(of "$S" server)" = old ] || fail "taking back: $S"; sudo pkill -f test/client.py; clients; unharmed "taken back"; ok "it does not do so unasked, and with --take-back it serves as before"
+
+say "== told to stop in the middle of a rehearsal"
+LINE=; approach third; echo rehearse >&3; event rehearsing 120 > /dev/null || fail "the rehearsal"; sleep 12; t=$(now); echo stop >&3; wait $T || fail "touchdown did not end well"
+[ "$(left third)" = 0 ] && ok "all is gone from Virtax $(since "$t") s later" || fail "$(left third) things are left: $(vx machine list; vx disk list; vx network list)"; unharmed "stopped"
+say "PASSED"

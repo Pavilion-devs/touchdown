@@ -3,6 +3,7 @@
 //! Each answers what it changed in words for the user, and the text as it was when there was nothing to change.
 
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
@@ -257,6 +258,41 @@ pub fn redirect(card: &str, old: &str, ports: &[u16], nft: bool) -> Result<Strin
     })
 }
 
+/// How a server starts unless someone at its screen chooses otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Start {
+    /// The version of the kernel, such as `6.1.0-28-amd64`.
+    pub kernel: String,
+    /// What the kernel is told.
+    pub words: String,
+}
+
+/// Reads this from the boot menu that GRUB's own tools make. `running` is the version that the server runs now.
+pub fn start(menu: &str, running: &str) -> Option<Start> {
+    let entries = menu.lines().skip_while(|line| !line.trim_start().starts_with("menuentry"));
+    let all: Vec<Start> = entries
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next().filter(|word| ["linux", "linux16", "linuxefi"].contains(word))?;
+            let kernel = words.next()?.rsplit('/').next()?.strip_prefix("vmlinuz-")?.to_owned();
+            let mut words: Vec<&str> = words.filter(|word| !word.starts_with('$')).collect();
+            // The disk may hold what a server wrote there when it was sent to sleep, and that is not to be woken.
+            words.push("noresume");
+            // The last one is where the system's own messages go, and there is no screen on Virtax.
+            if !words.iter().any(|word| word.starts_with("console=ttyS0")) {
+                words.push("console=ttyS0,115200");
+            }
+            Some(Start { kernel, words: words.join(" ") })
+        })
+        .collect();
+    // The first entry, unless someone chose another. That can be written in many ways, and is most likely what runs.
+    let chosen = menu.lines().filter_map(|line| line.trim().strip_prefix("set default=")).any(|entry| {
+        let entry = entry.trim_matches('"');
+        entry != "0" && entry != "${next_entry}"
+    });
+    all.iter().find(|start| !chosen || start.kernel == running).or(all.first()).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +385,30 @@ mod tests {
         let (new, changes) = menu(text, placed);
         assert_eq!(new, text.replace("/dev/sda2", "UUID=77aa"));
         assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn a_server_starts_the_kernel_that_its_menu_would() {
+        let menu = |default: &str| {
+            format!(
+                "if [ \"${{next_entry}}\" ] ; then\n  set default=\"${{next_entry}}\"\nelse\n  set default=\"{default}\"\nfi\n\
+                 menuentry 'Debian' {{\n\tlinux\t/boot/vmlinuz-6.1.0-28-amd64 root=UUID=x ro $vt_handoff quiet\n\
+                 \tinitrd\t/boot/initrd.img-6.1.0-28-amd64\n}}\n\
+                 menuentry 'older' {{\n\tlinux\t/vmlinuz-6.1.0-20-amd64 root=UUID=x ro console=ttyS0\n}}\n"
+            )
+        };
+        let first = start(&menu("0"), "6.1.0-20-amd64").unwrap();
+        assert_eq!(first.kernel, "6.1.0-28-amd64");
+        assert_eq!(first.words, "root=UUID=x ro quiet noresume console=ttyS0,115200");
+        for chosen in ["1>2", "${saved_entry}"] {
+            let running = start(&menu(chosen), "6.1.0-20-amd64").unwrap();
+            assert_eq!(
+                (running.kernel.as_str(), running.words.as_str()),
+                ("6.1.0-20-amd64", "root=UUID=x ro console=ttyS0 noresume")
+            );
+        }
+        assert_eq!(start(&menu("2"), "gone").unwrap(), first);
+        assert_eq!(start("set default=0\n", "6.1.0-20-amd64"), None);
     }
 
     #[test]

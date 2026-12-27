@@ -1,21 +1,31 @@
 //! What a move has on Virtax: a network of its own, the receiver's machine, the disk it writes, and a public port that
-//! leads to it.
+//! leads to it. And the public ports that are to lead to the new server.
 //!
 //! All of it carries the move's name as a label. So nothing has to be remembered to clean up after a move, not even
-//! after one whose `touchdown` was killed.
+//! after one whose `touchdown` was killed. For the same reason the labels also say how far a landing got: `LANDING` is on
+//! a machine that may become the server, and `SERVER` on one that is.
 
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
 use virtax::{
-    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, PortProtocol, PublicPort,
-    RangeUse, Size, Target, WhenItEnds,
+    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, PortProtocol, Ports,
+    PublicPort, RangeUse, Size, Target, WhenItEnds,
 };
 
 /// On what a move needs until it is over.
 pub const PART_OF: &str = "touchdown";
 /// On the disks it leaves behind.
 const COPY_OF: &str = "touchdown-copy";
+/// On a machine that waits for the last state of the old server, or has it, until it is known how the landing ended.
+pub const LANDING: &str = "touchdown-landing";
+/// On the new server and all that belongs to it.
+pub const SERVER: &str = "touchdown-server";
+/// On a public port, with the port of the server that it is for.
+const LEADS_TO: &str = "touchdown-port";
+/// The net's name in the new server's machine, as in all others.
+pub const NET: &str = "main";
 /// The disk's name in the receiver's machine.
 pub const REPLICA: &str = "replica";
 const PORT: u16 = 9000;
@@ -37,6 +47,31 @@ pub struct Plan {
     pub image: String,
     /// The key of the move, as a line, by which the agent and the receiver know each other.
     pub key: String,
+    /// What the new server is to be reached at.
+    pub open: Vec<Opening>,
+}
+
+/// A port of the server that everyone may reach once it has landed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opening {
+    pub port: u16,
+    pub udp: bool,
+    /// The public port, or any.
+    pub public: Option<u16>,
+}
+
+impl Opening {
+    /// Reads `PORT`, `PORT/udp`, `PORT=PUBLIC` or `PORT/udp=PUBLIC`.
+    pub fn read(text: &str) -> Result<Self> {
+        let (inside, public) = text.split_once('=').map_or((text, None), |(inside, public)| (inside, Some(public)));
+        let (port, udp) = match inside.split_once('/') {
+            None | Some((_, "tcp")) => (inside.trim_end_matches("/tcp"), false),
+            Some((port, "udp")) => (port, true),
+            Some((_, other)) => bail!("{other} is neither tcp nor udp"),
+        };
+        let number = |text: &str| text.parse().with_context(|| format!("{text} is not a port"));
+        Ok(Self { port: number(port)?, udp, public: public.map(number).transpose()? })
+    }
 }
 
 pub struct Site {
@@ -46,6 +81,8 @@ pub struct Site {
     machine: MachineId,
     /// Where the server finds the receiver.
     pub receiver: String,
+    /// Where the new server will be found.
+    pub open: Vec<Value>,
 }
 
 impl Site {
@@ -54,6 +91,11 @@ impl Site {
         ensure!(
             Things::of(client, &plan.name).await?.count() == 0,
             "a move called {0} is on this cluster already: `touchdown abort {0}` removes it",
+            plan.name
+        );
+        ensure!(
+            server(client, SERVER, &plan.name).await?.is_none(),
+            "a server called {} landed on this cluster before, so this move needs another name",
             plan.name
         );
         match Self::make(client, plan, receiver).await {
@@ -86,7 +128,8 @@ impl Site {
         let (boot, replica) = tokio::join!(boot, replica);
         let (boot, replica) = (boot?, replica?);
 
-        let wait_for_it = format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} < {KEY}");
+        let wait_for_it =
+            format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} < {KEY}");
         let machine = client
             .machines()
             // It keeps 17 bytes for each chunk of 64 KiB.
@@ -97,7 +140,7 @@ impl Site {
             .when_it_ends(WhenItEnds::RestartOnFailure)
             .block(Block::new(REPLICA, &replica.id))
             // It holds all of the server's data, and has nobody to tell.
-            .net(Net::new("main", &network.id).egress(Egress::Nothing))
+            .net(Net::new(NET, &network.id).egress(Egress::Nothing))
             .wait()
             .await?;
         let machine = arrived(machine, "the receiver's machine")?;
@@ -112,22 +155,35 @@ impl Site {
         let port = client
             .ports()
             .allocate(&range.name, PortProtocol::Tcp)
-            .to(Target::new(&machine, "main", PORT))
+            .to(Target::new(&machine, NET, PORT))
             .from(plan.from.iter().cloned())
             .name(format!("{name}-receiver"))
             .label(PART_OF, name)
             .await?;
+        // Now, so that people can be told where to go. What arrives there is dropped until the server has landed.
+        let mut open = Vec::new();
+        for opening in &plan.open {
+            let protocol = if opening.udp { PortProtocol::Udp } else { PortProtocol::Tcp };
+            let mut asked = client.ports().allocate(&range.name, protocol);
+            if let Some(public) = opening.public {
+                asked = asked.port(Ports::One(public));
+            }
+            let asked = asked.name(name).label(PART_OF, name).label(LEADS_TO, opening.port.to_string());
+            let port = asked.await.with_context(|| format!("a public port for the server's port {}", opening.port))?;
+            open.push(opened(&port));
+        }
         Ok(Self {
             client: client.clone(),
             name: name.clone(),
             replica: replica.id,
             machine,
             receiver: format!("{}:{}", plan.at.as_ref().unwrap_or(&port.address), port.port),
+            open,
         })
     }
 
     /// A disk with what the receiver's has at this moment. The receiver has to be told to write nothing until this
-    /// answers. One that is not `kept` goes when the move is over.
+    /// answers. One that is not `kept` goes when the move is over, unless a server has it.
     pub async fn copy(&self, name: &str, kept: bool) -> Result<DiskId> {
         let label = if kept { COPY_OF } else { PART_OF };
         let copy = self.client.disk(&self.replica).copy().name(name).label(label, &self.name).wait().await?;
@@ -156,6 +212,71 @@ pub fn arrived(machine: Arrival, what: &str) -> Result<MachineId> {
     }
 }
 
+fn opened(port: &PublicPort) -> Value {
+    let inside = port.labels.get(LEADS_TO).and_then(|inside| inside.parse::<u16>().ok());
+    json!({"port": inside, "udp": port.protocol == PortProtocol::Udp, "at": format!("{}:{}", port.address, port.port)})
+}
+
+/// The machine of a move that carries this label, `LANDING` or `SERVER`.
+pub async fn server(client: &Client, label: &str, name: &str) -> Result<Option<MachineId>> {
+    Ok(client.machines().list().label(label, name).await?.first().map(|machine| machine.id.clone()))
+}
+
+/// Has the new server serve, and answers where. The old one has to be fenced by then. This may be done again when it was
+/// not done to the end, and finds what is left to do by the labels.
+pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<Vec<Value>> {
+    let machine = client.machine(server);
+    // Before anything can reach it: from this label on it is the server, and there is no way back.
+    machine.update().label(SERVER, name).await.context("marking the machine as the server")?;
+    let ports = client.ports().list().label(PART_OF, name).await?;
+    let ports: Vec<(PublicPort, u16)> = ports
+        .into_iter()
+        .filter_map(|port| {
+            let inside = port.labels.get(LEADS_TO)?.parse().ok()?;
+            Some((port, inside))
+        })
+        .collect();
+    machine.egress(NET, Egress::Everything).await.context("letting the server reach others")?;
+    let pointed = ports.iter().map(|(port, inside)| {
+        let (port, target) = (client.port(&port.id), Target::new(server, NET, *inside));
+        tokio::spawn(async move { port.point(Some(target)).await })
+    });
+    for pointed in pointed.collect::<Vec<_>>() {
+        pointed.await?.context("leading a public port to the server")?;
+    }
+    Ok(ports.iter().map(|(port, _)| opened(port)).collect())
+}
+
+/// Marks what the server has as its own, so that it stays when the move is cleaned up.
+pub async fn hand_over(client: &Client, name: &str, server: &MachineId) -> Result<()> {
+    let machine = client.machine(server).get().await?;
+    for block in machine.shape.blocks() {
+        client.disk(&block.disk).update().label(SERVER, name).await.context("marking a disk as the server's")?;
+    }
+    for net in machine.shape.nets() {
+        client.network(&net.network).update().label(SERVER, name).await.context("marking the server's network")?;
+    }
+    for port in client.ports().list().label(PART_OF, name).await? {
+        if let Some(inside) = port.labels.get(LEADS_TO) {
+            let marked = client.port(&port.id).update().label(SERVER, name).label(LEADS_TO, inside);
+            marked.await.context("marking a public port as the server's")?;
+        }
+    }
+    Ok(())
+}
+
+/// Stops a machine and removes it, with these of its disks.
+pub async fn remove(client: &Client, machine: &MachineId, disks: &[DiskId]) -> Result<()> {
+    let handle = client.machine(machine);
+    // It may have stopped by itself, and then this is refused.
+    let _ = handle.stop().force().wait().await;
+    handle.remove().await.context("removing a machine")?;
+    for disk in disks {
+        client.disk(disk).remove().await.context("removing the disk of a machine")?;
+    }
+    Ok(())
+}
+
 /// All that carries a move's name.
 struct Things {
     ports: Vec<PublicPort>,
@@ -179,8 +300,13 @@ impl Things {
     }
 }
 
-/// Removes what a move has on Virtax, and answers how many things that were. The copies it made stay.
+/// Removes what a move has on Virtax, and answers how many things that were. The copies it made stay, and so does a
+/// server that has landed.
 pub async fn clear(client: &Client, name: &str) -> Result<usize> {
+    // Its own things may not all be marked as such yet.
+    if let Some(server) = server(client, SERVER, name).await? {
+        hand_over(client, name, &server).await?;
+    }
     let things = Things::of(client, name).await?;
     // One that cannot be removed does not keep the rest from it.
     let mut why = Vec::new();
@@ -202,4 +328,21 @@ pub async fn clear(client: &Client, name: &str) -> Result<usize> {
     }
     ensure!(why.is_empty(), "not all could be removed from Virtax: {}", why.join("; "));
     Ok(things.count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ports_to_open_are_read() {
+        let of = |text| Opening::read(text).unwrap();
+        assert_eq!(of("80"), Opening { port: 80, udp: false, public: None });
+        assert_eq!(of("80=30080"), Opening { port: 80, udp: false, public: Some(30080) });
+        assert_eq!(of("53/udp=30053"), Opening { port: 53, udp: true, public: Some(30053) });
+        assert_eq!(of("443/tcp"), Opening { port: 443, udp: false, public: None });
+        for wrong in ["", "http", "80=", "=80", "80/sctp", "70000", "80:30080"] {
+            assert!(Opening::read(wrong).is_err(), "{wrong}");
+        }
+    }
 }

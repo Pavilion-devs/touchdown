@@ -3,7 +3,7 @@
 //! A frozen filesystem holds back everyone who writes to it, for as long as it stays frozen, and it stays frozen when
 //! the program that froze it dies. So before the first freeze the agent starts itself once more as a watchdog, which
 //! lets go when the time is up, or as soon as the agent is gone. The watchdog opens all it needs before anything is
-//! frozen, is kept in memory, and touches no file after that: writing one line to a frozen disk would hang it too.
+//! frozen, is kept in memory, and touches no file while it lasts: writing one line to a frozen disk would hang it too.
 //! It ignores the signals that ask a program to end, as a shutdown sends them to the agent and to it alike.
 
 use std::fs::{self, File};
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::copier;
 use crate::server::{self, Server};
+use crate::{copier, fence};
 
 const FIFREEZE: libc::c_ulong = 0xC004_5877;
 const FITHAW: libc::c_ulong = 0xC004_5878;
@@ -91,6 +91,11 @@ impl Filesystems {
             server::sync_filesystem(filesystem)?;
         }
         Ok(())
+    }
+
+    /// Tells the watchdog to let go no more by itself, and answers whether it had not. It still does when the agent is gone.
+    pub fn stand_down(&mut self) -> Result<bool> {
+        self.tell(DISARM, Duration::ZERO)
     }
 
     /// Answers whether the watchdog has not let go since it was armed.
@@ -224,9 +229,9 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
         }
         let mut message = [0; 5];
         if io::stdin().read_exact(&mut message).is_err() {
-            // The agent is gone.
+            // The agent is gone. A landing that it was in the middle of is called off, unless it was committed.
             let_go();
-            return Ok(());
+            return fence::settle(false).map(drop);
         }
         let time = u32::from_le_bytes(message[1..].try_into().unwrap());
         match message[0] {

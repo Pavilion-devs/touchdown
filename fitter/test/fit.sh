@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fits the disk of a stubborn server, and starts it on other hardware, as Virtax has it: UEFI, virtio, another card.
+# Fits the disk of a stubborn server, and starts it on other hardware, as Virtax has it: UEFI, virtio, another card. It starts the
+# way it does there: the server's kernel is up and waits before there is a disk, fits that when it comes, and goes on with it.
 #   fit.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04      needs KVM, qemu, ovmf, mtools, dosfstools, and root by sudo
 # The server starts by BIOS from a SATA disk, has a fixed address and a mount whose disk is gone, a start-up image with no
 # drivers but its own, a program that uses the old address only, and one that somebody started by hand.
@@ -12,7 +13,7 @@ case $D in
 esac
 say(){ echo "$D: $*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; for f in "$O"/serial-*.txt; do echo "--- $f"; tail -c 1500 "$f" | tr -d '\r'; done; exit 1; }
-trap 'sudo pkill -F "$W/pid" 2>/dev/null; for l in $(sudo losetup -j "$W/copy.raw" -O NAME -n); do sudo losetup -d "$l"; done; sudo rm -rf "$W"' EXIT
+trap 'sudo pkill -F "$W/pid" 2>/dev/null; for l in $(sudo losetup -j "$W/copy.raw" -O NAME -n; sudo losetup -j "$W/boot.raw" -O NAME -n); do sudo losetup -d "$l"; done; sudo rm -rf "$W"' EXIT
 OLD=192.0.2.10; MAC=52:54:00:ab:cd:ef
 S="ssh -i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -p $P root@127.0.0.1"
 vm(){ qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -daemonize -pidfile "$W/pid" "$@" || fail "qemu"; }
@@ -35,26 +36,37 @@ say "the old server: $(jq -r '"\(.system), \(.kernel), UEFI \(.efi), \(.card.nam
 KEYS=$($S 'cat /etc/ssh/ssh_host_ed25519_key.pub'); $S 'sync; systemctl poweroff' ; for _ in $(seq 60); do kill -0 "$(cat "$W/pid" 2>/dev/null)" 2>/dev/null || break; sleep .5; done; off
 sum=$(sha256sum < "$W/old.raw")
 
-try(){ # name, true to change nothing but what makes it start: fits a copy, starts it and reads what it says
-  cp --sparse=always --reflink=auto "$W/old.raw" "$W/copy.raw"; L=$(sudo losetup -fP --show "$W/copy.raw")
-  jq -c --argjson bare "$2" '{facts: ., disk: "sda", bare: $bare, report: true, checks: ["test -s /srv/shop/index.html"], fixes: []}' "$O/old.json" > "$W/order.json"
-  # One at a time, as on Virtax, where each move has a machine for this.
-  sudo flock /var/lock/fit "$BIN/touchdown-fitter" fit "$L" < "$W/order.json" > "$O/fitted-$1.json" || fail "$1: $(cat "$O/fitted-$1.json")"
-  sudo losetup -d "$L"; cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 48M "$W/boot.raw"; cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"; : > "$O/serial-$1.txt"; t=$(date +%s%N)
-  vm -machine q35 -serial "file:$O/serial-$1.txt" -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device virtio-blk-pci,drive=r,serial=root,bootindex=1 \
-    -netdev "user,id=n,net=10.64.0.0/16,restrict=on,hostfwd=tcp:127.0.0.1:$P-:22,hostfwd=tcp:127.0.0.1:$((P + 1))-:8080" -device virtio-net-pci,netdev=n,mac=52:54:00:99:99:99,addr=9
-  for _ in $(seq "$3"); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-$1.txt" > "$O/found-$1.json" 2>/dev/null; grep -q '"compared"' "$O/found-$1.json" && break; sleep 1; done
-  T=$((($(date +%s%N) - t) / 1000000)); }
+order(){ jq -c --argjson bare "$1" '{facts: ., disk: "sda", bare: $bare, report: true, checks: ["test -s /srv/shop/index.html"], fixes: ["echo fixed > /srv/shop/fixed"]}' "$O/old.json" > "$W/order.json"; }
+loop(){ sudo losetup -fP --show "$1"; }
+fitter(){ sudo flock /var/lock/fit "$BIN/touchdown-fitter" "$@" < "$W/order.json"; } # one at a time, as on Virtax, where each move has a machine for this
+copy(){ rm -f "$W/copy.raw"; cp --sparse=always --reflink=auto "$W/old.raw" "$W/copy.raw"; }
+fly(){ # name, more words for qemu: starts a machine from boot.raw
+  cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"; : > "$O/serial-$1.txt"
+  vm -machine q35 -serial "file:$O/serial-$1.txt" -monitor "unix:$W/monitor,server,nowait" -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars.fd" \
+    -drive if=none,id=b,file="$W/boot.raw",format=raw -device virtio-blk-pci,drive=b,serial=boot,bootindex=0 -drive if=none,id=r,file="$W/copy.raw",format=raw,cache=unsafe -device pcie-root-port,id=slot,chassis=1,slot=1 \
+    -netdev "user,id=n,net=10.64.0.0/16,restrict=on,hostfwd=tcp:127.0.0.1:$P-:22,hostfwd=tcp:127.0.0.1:$((P + 1))-:8080" -device virtio-net-pci,netdev=n,mac=52:54:00:99:99:99,addr=9 "${@:2}"; }
+heard(){ # name, seconds: waits until the copy has said what it is
+  for _ in $(seq "$2"); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-$1.txt" > "$O/found-$1.json" 2>/dev/null; grep -q '"compared"' "$O/found-$1.json" && return; sleep 1; done; }
+plug(){ python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(999); s.sendall(b"device_add virtio-blk-pci,drive=r,serial=root,bus=slot\n"); import time; time.sleep(.3); print(s.recv(999).decode())' "$W/monitor" > "$O/monitor.txt" 2>&1; }
 
-try bare true 150
+copy; L=$(loop "$W/copy.raw"); order true; fitter fit "$L" > "$O/fitted-bare.json" || fail "bare: $(cat "$O/fitted-bare.json")"; sudo losetup -d "$L"
+cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 512M "$W/boot.raw"
+fly bare -device virtio-blk-pci,drive=r,serial=root,bootindex=1; heard bare 150
 why=$(jq -r '.found[0].what // empty' "$O/found-bare.json"); [ -n "$why" ] || why=$(tr -d '\r' < "$O/serial-bare.txt" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE 'Dropping to a shell' | tail -1)
 [[ $why == *"emergency mode: /data wants the disk"* || $why == *"does not exist"* ]] && ok "without the fitter it does not start: $why" || fail "without the fitter it does something else: $why $(cat "$O/found-bare.json")"; off
 
-try fitted false 150
-say "      fitted in $(jq -r '.seconds*10|round/10' "$O/fitted-fitted.json") s:"; jq -r '.changes[]' "$O/fitted-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
+order false
+for i in 1 2; do # the second time as for a second rehearsal, with the images that the first one made
+  copy; L=$(loop "$W/copy.raw"); cp "$BIN/touchdown-boot.img" "$W/boot.raw"; truncate -s 512M "$W/boot.raw"; B=$(loop "$W/boot.raw")
+  fitter prepare "$L" "$B" > "$O/prepared-$i.json" || fail "preparing: $(cat "$O/prepared-$i.json")"; sudo losetup -d "$L" "$B"; done
+say "      prepared in $(jq -r '.seconds*10|round/10' "$O/prepared-1.json") s, and again in $(jq -r '.seconds*10|round/10' "$O/prepared-2.json") s:"; jq -r '.changes[]' "$O/prepared-2.json" | sed "s/^/$D:         /" | tee -a "$R"
+[ "$(jq -c .changes "$O/prepared-1.json")" = "$(jq -c .changes "$O/prepared-2.json")" ] || fail "the second time it changed other things"
+copy; fly fitted; t=$(date +%s%N)
+for _ in $(seq 600); do "$BIN/touchdown-fitter" compare "$O/old.json" "$O/serial-fitted.txt" 2>&1 | grep -q '"heard":\["waiting"' && break; sleep .1; done; W1=$((($(date +%s%N) - t) / 1000000))
+say "      the server's kernel waits for its disk $((W1 / 100))/10 s after the machine was asked for"; plug; t=$(date +%s%N); heard fitted 150; T=$((($(date +%s%N) - t) / 1000000))
 grep -q '"compared"' "$O/found-fitted.json" || fail "the fitted copy says nothing"
-say "      it spoke $((T / 1000)) s after its start: $(jq -r '.facts|"UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state)"' "$O/found-fitted.json"), and found:"
+[ "$(jq -r '[.before[]|select(.event=="fitted")|.changes]|.[0]|length' "$O/found-fitted.json")" = "$(jq '.changes|length' "$O/prepared-2.json")" ] && ok "with the disk plugged in it was fitted in $(jq -r '[.before[]|select(.event=="fitted")|.seconds*100|round/100]|.[0]' "$O/found-fitted.json") s, with the same changes" || fail "fitting on arrival: $(jq -c .before "$O/found-fitted.json")"
+say "      it spoke $((T / 1000)) s after it got its disk: $(jq -r '.facts|"UEFI \(.efi), \(.card.name) \(.card.addresses[0]), state \(.state)"' "$O/found-fitted.json"), and found:"
 jq -r '.found[]|(if .bad then "bad   " else "note  " end)+.what' "$O/found-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
 bad=$(jq -r '[.found[]|select(.bad)|.what]|sort|join("|")' "$O/found-fitted.json")
 [[ $(jq '[.found[]|select(.bad)]|length' "$O/found-fitted.json") = 2 && $bad == *"port 3000: python3 was started by hand"* && $bad == *"worker.service was started by hand"* ]] || fail "it should lack just the two things that were started by hand"
@@ -62,5 +74,8 @@ ok "all is there but the two things that somebody started by hand, and it says s
 [ "$(jq -r .facts.card.name "$O/found-fitted.json")" = "$(jq -r .card.name "$O/old.json")" ] && ok "the card kept its name" || fail "the card has another name"
 [ "$(curl -s -m 5 "http://127.0.0.1:$((P + 1))/")" = "the shop is open" ] && ok "the shop, which waits on the old address only, answers on the new one" || fail "the shop does not answer: $($S 'ip a; nft list ruleset; iptables -t nat -S; systemctl status touchdown-redirect-0' 2>&1 | tail -40)"
 [ "$($S 'cat /etc/ssh/ssh_host_ed25519_key.pub')" = "$KEYS" ] && ok "it is still the same server to those who know its keys" || fail "it has other keys: $($S 'cat /etc/ssh/ssh_host_ed25519_key.pub' 2>&1)"
+[ "$($S 'cat /srv/shop/fixed; ls -d /etc/touchdown/fitted; ls /etc/touchdown/fitter /etc/systemd/system/touchdown-report.service 2>/dev/null' | tr '\n' ' ')" = "fixed /etc/touchdown/fitted " ] && ok "the user's fix is made, and the fitter is gone from it" || fail "what is left there: $($S 'ls -la /etc/touchdown')"
+$S 'systemctl reboot' 2>/dev/null; sleep 5; for _ in $(seq 90); do $S true 2>/dev/null && break; sleep 1; done
+[[ $($S 'cat /proc/cmdline') != *rdinit* ]] && [ "$(curl -s -m 5 "http://127.0.0.1:$((P + 1))/")" = "the shop is open" ] && ok "started again, it comes up by its own boot menu, and the shop is open" || fail "after a restart: $($S 'cat /proc/cmdline; systemctl --failed' 2>&1)"
 [ "$(sha256sum < "$W/old.raw")" = "$sum" ] && ok "the old disk was not touched" || fail "the old disk was changed"
 say "PASSED"

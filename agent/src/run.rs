@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use touchdown_wire::{MOST_DATA, seal};
 
 use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, Rules};
+use crate::fence::{self, Decision, Fence, Settled};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
 use crate::server::{Device, Server};
@@ -27,7 +28,16 @@ const USAGE: &str = "usage:
         go     goes on after a cut
         land   as `cut`, and holds the server's writes until `thaw`, or for --hold seconds
         thaw   lets the server go on, and goes on copying
-        stop   ends, as the end of the input does";
+        leave SECONDS
+               as `land`, for so long at the most, and with a fence in place around the server
+        commit after `leave`: raises the fence for good, so that another can take the server's place, and ends. If the
+               server had been let go before, it stays as it is, as after `thaw`
+        stop   ends, as the end of the input does
+  touchdown-agent settle [alone]
+      finds out whether a landing was committed, and calls it off if it was not. A server that stopped in the middle of
+      one may not know, and stays fenced. With `alone` nobody serves in its place, and the fence goes in any case
+  touchdown-agent fence SSH_CONNECTION
+      raises the fence when a server starts that had moved, or was about to when it stopped";
 
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +45,9 @@ pub fn main() -> ExitCode {
     let ran = match words.as_slice() {
         ["watchdog", ..] => freezer::watchdog(&args[1..]),
         ["check", path] => check(path.into()),
+        ["settle"] => settle(false),
+        ["settle", "alone"] => settle(true),
+        ["fence", ssh] => fence::at_start(ssh),
         ["copy", path, options @ ..] => Options::read(options).and_then(|options| copy(path.into(), &options)),
         _ => {
             eprintln!("{USAGE}");
@@ -89,7 +102,26 @@ fn say(event: Value) {
     let _ = writeln!(to, "{event}").and_then(|()| to.flush());
 }
 
+fn settle(alone: bool) -> Result<()> {
+    let how = match fence::settle(alone)? {
+        Settled::Moved => "moved",
+        Settled::Stays => "stays",
+        Settled::Unsure => "unsure",
+    };
+    say(json!({"event": "settled", "how": how}));
+    Ok(())
+}
+
+fn not_fenced() -> Result<()> {
+    ensure!(
+        Fence::there()?.is_none(),
+        "this server is fenced, as it moved or was about to: `touchdown settle` finds out which"
+    );
+    Ok(())
+}
+
 fn check(path: PathBuf) -> Result<()> {
+    not_fenced()?;
     let server = Server::find(&path)?;
     let mut tracker = Tracker::start(&server)?;
     tracker.check(&server)?;
@@ -111,6 +143,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let mut key = String::new();
     io::stdin().lock().read_line(&mut key)?;
     let key = seal::key(&key).context("the first line of the input")?;
+    not_fenced()?;
     let server = Server::find(&path)?;
     say(about(&server));
     ensure!(
@@ -235,6 +268,17 @@ impl Orders {
     }
 }
 
+/// How a landing ended.
+enum Left {
+    /// Another takes the server's place.
+    Moved,
+    Stays,
+    /// It stays too, and nothing more is to be done.
+    Stopped,
+    /// It had been let go before.
+    TooLate,
+}
+
 struct State<'a, D, M, T: Dial> {
     copier: Copier<D, M, T>,
     freezer: &'a mut Filesystems,
@@ -267,6 +311,12 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                     }
                 }
                 Some("stop") => return Ok(()),
+                Some(order) if order.starts_with("leave ") => {
+                    let longest = order["leave ".len()..].trim().parse().context("how long to leave for")?;
+                    if !self.leave(Duration::from_secs(longest))? {
+                        return Ok(());
+                    }
+                }
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {
                     if self.audit > 0 && self.copier.audit()? {
@@ -294,12 +344,82 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         }
     }
 
-    /// Answers whether to go on afterwards.
-    fn land(&mut self) -> Result<bool> {
-        self.copier.rules.longest_freeze = self.hold;
+    /// Makes the last cut, and holds the server from then on.
+    fn hold(&mut self, longest: Duration) -> Result<()> {
+        self.copier.rules.longest_freeze = longest;
         let cut = self.copier.cut(self.freezer, true);
         self.copier.rules.longest_freeze = Rules::default().longest_freeze;
         self.report("landed", &cut?);
+        Ok(())
+    }
+
+    /// Lands with a fence in place, so that another can take the server's place. Answers whether to go on afterwards,
+    /// which is not so once that is done.
+    fn leave(&mut self, longest: Duration) -> Result<bool> {
+        let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
+        let built = Fence::build(&ssh).and_then(|fence| {
+            // This goes through it too.
+            say(json!({"event": "fence"}));
+            fence.prove()?;
+            // Written before the server is held, so the copy has it too, where the fitter takes it away.
+            fence::keep(&ssh)?;
+            Ok(fence)
+        });
+        let ended = match built {
+            Ok(mut fence) => self.hold(longest).and_then(|()| self.leave_or_stay(&mut fence)),
+            Err(why) => {
+                fence::settle(false)?;
+                say(json!({"event": "thawed", "held": false, "why": format!("{why:#}")}));
+                return Ok(true);
+            }
+        };
+        if matches!(ended, Ok(Left::Moved)) {
+            self.freezer.thaw()?;
+            // For the next start of the server, as the kernel forgets.
+            fence::remember()?;
+            say(json!({"event": "left"}));
+            return Ok(false);
+        }
+        // In this order, as what is written to a server that is held waits until it is not.
+        let held = self.freezer.thaw()?;
+        fence::settle(false)?;
+        let ended = ended?;
+        say(json!({"event": "thawed", "held": held && !matches!(ended, Left::TooLate)}));
+        Ok(!matches!(ended, Left::Stopped))
+    }
+
+    /// Waits for word of how the landing went.
+    fn leave_or_stay(&mut self, fence: &mut Fence) -> Result<Left> {
+        loop {
+            match self.orders.next(Duration::from_secs(3600)).as_deref() {
+                Some("commit") => return Ok(if self.commit(fence)? { Left::Moved } else { Left::TooLate }),
+                Some("thaw") => return Ok(Left::Stays),
+                Some("stop") => return Ok(Left::Stopped),
+                Some(other) => say(json!({"event": "ignored", "order": other, "waiting_for": "commit"})),
+                None => {}
+            }
+        }
+    }
+
+    /// Fences the server for good, if it was held until now. Nothing that it did since the last cut may have been heard
+    /// by anyone: until the watchdog is told, because the server is held, and from before that on because of the fence.
+    fn commit(&mut self, fence: &mut Fence) -> Result<bool> {
+        let began = Instant::now();
+        if !self.freezer.held()? {
+            return Ok(false);
+        }
+        fence.raise(true)?;
+        if !self.freezer.stand_down()? || fence.decide(Decision::Committed)? != Decision::Committed {
+            fence.raise(false)?;
+            return Ok(false);
+        }
+        say(json!({"event": "fenced", "fence_ms": began.elapsed().as_secs_f64() * 1e3}));
+        Ok(true)
+    }
+
+    /// Answers whether to go on afterwards.
+    fn land(&mut self) -> Result<bool> {
+        self.hold(self.hold)?;
         let go_on = self.orders.wait_for("thaw");
         let held = self.freezer.thaw()?;
         say(json!({"event": "thawed", "held": held}));

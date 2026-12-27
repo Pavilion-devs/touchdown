@@ -2,7 +2,8 @@
 //!
 //! It is started over SSH by `touchdown`, which tells it what to do in words on its standard input, a line each, and
 //! reads what happened from its standard output, a JSON object a line. When that input ends, so does the agent, and
-//! the server goes on as if it had never been there.
+//! the server goes on as if it had never been there. Only after a landing was committed it does not: then it stays behind
+//! a fence, as another serves in its place.
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod btf;
@@ -10,6 +11,8 @@ mod btf;
 mod chunks;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod copier;
+#[cfg(target_os = "linux")]
+mod fence;
 #[cfg(target_os = "linux")]
 mod freezer;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

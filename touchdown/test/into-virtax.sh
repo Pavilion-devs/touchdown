@@ -34,19 +34,19 @@ sleep 1; before=$(confirmed); echo "cut first" >&3; E=$(event cut 120 1) || fail
 say "      cut: writes held for $(ms "$E" frozen_ms) ms, $(of "$E" left) chunks left, try $(of "$E" tries), disk copied in $(ms "$E" copy_ms) ms"
 moving || fail "the old server stands still after a cut"; fly first "$(of "$E" disk)" "$before"
 
-say "== the way between them breaks for five seconds, and then the landing"
+say "== the way between them breaks for five seconds, and then the server is held"
 sudo ip link set wan0 down; sleep 5; sudo ip link set wan0 up; moving || fail "orders do not go on after the break"; sleep 3
-before=$(confirmed); printf 'land last\nthaw\n' >&3; E=$(event landed 120) || fail "landing"
+before=$(confirmed); printf 'hold last\nthaw\n' >&3; E=$(event held 120) || fail "holding"
 grep -q '"event":"ignored","order":"thaw"' "$O/events.txt" && ok "a thaw that comes before the disk is copied is not listened to" || fail "an early thaw was not ignored"
-sum=$(sha256sum < "$W/old.raw" | cut -d' ' -f1); at=$(confirmed); sleep .3; [ "$(confirmed)" = "$at" ] || fail "orders came in during the landing"
+sum=$(sha256sum < "$W/old.raw" | cut -d' ' -f1); at=$(confirmed); sleep .3; [ "$(confirmed)" = "$at" ] || fail "orders came in while it was held"
 echo thaw >&3; T2=$(event thawed 10) || fail "thaw"; [ "$(of "$T2" held)" = true ] || fail "the old server was let go too early"
-say "      landing: writes held for $(ms "$E" frozen_ms) ms until all was there and checked, disk copied in $(ms "$E" copy_ms) ms more"
+say "      hold: writes held for $(ms "$E" frozen_ms) ms until all was there and checked, disk copied in $(ms "$E" copy_ms) ms more"
 IMG=$(vx disk from-image docker.io/library/busybox:1.37 --name judge --json | id); vx disk wait "$IMG" > /dev/null
 J=$(vx machine create "$IMG" --name judge --cpus 2 --memory 512M --block "last=$(of "$E" disk)" --json -- sleep 600 | id) || fail "judge"; vx machine wait "$J" running
 there=$(vx machine exec "$J" -- sh -c 'for d in /sys/block/*; do [ "$(cat $d/serial 2>/dev/null)" = last ] && sha256sum < /dev/${d##*/}; done' | cut -d' ' -f1)
 vx machine stop "$J" --force --wait > /dev/null; vx machine remove "$J" > /dev/null
 [ "$there" = "$sum" ] && ok "last: another machine in Virtax reads all 5 GiB of it, and they are the old server's: ${sum:0:32}" || fail "last differs: $there, and $sum on the old server"
-moving || fail "the old server did not go on after the landing"; fly last "$(of "$E" disk)" "$before"
+moving || fail "the old server did not go on after it was held"; fly last "$(of "$E" disk)" "$before"
 
 echo stop >&3; wait $T || fail "touchdown did not end well"
 [ "$(left shop)" = 0 ] && ok "after the move nothing of it is left on Virtax" || fail "$(left shop) things of the move are left"

@@ -1,6 +1,9 @@
 //! `touchdown` runs on your computer. It makes what a move needs on Virtax, starts the agent on the old server, and
-//! turns each moment at which the copy is whole into a disk of its own.
+//! turns each moment at which the copy is whole into a disk of its own. And it lands: it has a machine on Virtax take the
+//! old server's place.
 
+mod hangar;
+mod landing;
 mod rehearsal;
 mod site;
 mod source;
@@ -8,19 +11,21 @@ mod source;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines, Stdin};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use touchdown_fitter::compare;
 use touchdown_fitter::facts::Facts;
 use virtax::{Client, DiskId};
 
-use rehearsal::{Hangar, Rehearsed, Wishes};
-use site::{Plan, REPLICA, Site};
+use hangar::{Hangar, Wishes};
+use landing::{Ended, Landing};
+use rehearsal::{Passed, Rehearsed};
+use site::{Opening, Plan, REPLICA, Site};
 use source::{Agent, Way};
 
 const USAGE: &str = "usage:
@@ -30,10 +35,15 @@ const USAGE: &str = "usage:
       copies the disk of SERVER into Virtax and keeps the copy up to date. Then, for each line on standard input:
         rehearse   lands on a throwaway copy, on a network with no way out, and says what it lacks of the server
         fix WORDS  has WORDS run by a shell in every copy from now on, before it starts, to put right what it lacks
+        land       has a machine called NAME take the place of SERVER, which is fenced and serves nobody from then on.
+                   This needs a rehearsal that passed. If anything is not as it was then, SERVER goes on as before
+        around     calls a landing off, up to the moment at which SERVER is fenced
         cut DISK   makes a disk called DISK that holds what the server's disk holds at one moment
-        land DISK  the same, and holds the server's writes from then on, until `thaw` or for 60 seconds
+        hold DISK  the same, and holds the server's writes from then on, until `thaw` or for 60 seconds
         thaw       lets the server go on
         stop       ends the move, as the end of the input and Ctrl-C do. The disks that were made stay
+  touchdown settle SERVER --name NAME
+      after a landing that was cut off: finds out from SERVER how it ended, and brings it to that end
   touchdown abort NAME
       removes what a move left on Virtax
 
@@ -44,6 +54,10 @@ options:
   --ssh COMMAND     the ssh command, with its options (ssh)
   --path PATH       a path on the disk to move (/)
   --range RANGE     the cluster's range that the receiver's public port comes from (any)
+  --open PORT       a port of SERVER, such as 443 or 53/udp, that everyone may reach once it has landed; more than once
+                    if need be. With PORT=PUBLIC the cluster's public port is PUBLIC, and else any that is free
+  --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
+  --take-back       for `settle`, when the new server is gone for good: has SERVER take over again, as it was then
   --from BLOCK      who may reach the receiver, such as 192.0.2.7/32 (everyone); may be given more than once
   --at ADDRESS      where SERVER reaches the cluster, if not at the address the cluster knows
   --image IMAGE     what the receiver's machine starts from: any image with a shell (docker.io/library/busybox:1.37)
@@ -66,6 +80,7 @@ async fn main() -> ExitCode {
     let ran = match options.command.as_str() {
         "check" => check(&options).await,
         "approach" => approach(&options).await,
+        "settle" => settle(&options).await,
         _ => abort(&options).await,
     };
     if let Err(why) = ran {
@@ -90,6 +105,9 @@ struct Options {
     parts: Option<PathBuf>,
     json: bool,
     wishes: Wishes,
+    open: Vec<Opening>,
+    pause: Duration,
+    take_back: bool,
 }
 
 impl Options {
@@ -97,7 +115,7 @@ impl Options {
         let [command, of, rest @ ..] = words else {
             bail!("what to do, and with which server?");
         };
-        ensure!(["check", "approach", "abort"].contains(&command.as_str()), "there is no command {command}");
+        ensure!(["check", "approach", "settle", "abort"].contains(&command.as_str()), "there is no command {command}");
         ensure!(!of.starts_with('-'), "{command} needs to know with what first, and then come the options");
         let mut options = Self {
             command: command.clone(),
@@ -113,11 +131,18 @@ impl Options {
             parts: None,
             json: false,
             wishes: Wishes::default(),
+            open: vec![],
+            pause: Duration::from_secs(60),
+            take_back: false,
         };
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
-            if word == "--json" {
-                options.json = true;
+            match word.as_str() {
+                "--json" => options.json = true,
+                "--take-back" => options.take_back = true,
+                _ => {}
+            }
+            if ["--json", "--take-back"].contains(&word.as_str()) {
                 continue;
             }
             let value = rest.next().cloned().with_context(|| format!("{word} needs a value, or does not exist"))?;
@@ -131,12 +156,19 @@ impl Options {
                 "--image" => options.image = value,
                 "--parts" => options.parts = Some(value.into()),
                 "--check" => options.wishes.checks.push(value),
+                "--open" => options.open.push(Opening::read(&value).context("--open")?),
+                "--pause" => {
+                    options.pause = Duration::from_secs(value.parse().context("--pause")?);
+                    // As long as the agent holds a server at the most.
+                    ensure!((1..=600).contains(&options.pause.as_secs()), "--pause is from 1 to 600 seconds");
+                }
                 "--cpus" => options.wishes.cpus = Some(value.parse().context("--cpus")?),
                 "--memory" => options.wishes.memory = Some(value.parse().context("--memory")?),
                 _ => bail!("there is no option {word}"),
             }
         }
-        ensure!(command != "approach" || !options.name.is_empty(), "approach needs a --name for the move");
+        let named = !["approach", "settle"].contains(&command.as_str()) || !options.name.is_empty();
+        ensure!(named, "{command} needs the --name of the move");
         Ok(options)
     }
 
@@ -179,7 +211,13 @@ fn in_words(event: &Value) -> Option<String> {
                 of("starts_by")
             )
         }
-        "ready" => format!("the receiver runs on Virtax, at {}", text("receiver")),
+        "ready" => {
+            let open = list(&event["open"], ", ", |open| {
+                Some(format!("{} for port {}", open["at"].as_str()?, open["port"]))
+            });
+            let open = if open.is_empty() { open } else { format!(". The new server will be at {open}") };
+            format!("the receiver runs on Virtax, at {}{open}", text("receiver"))
+        }
         "tracking" => "the agent sees every write from now on".into(),
         "progress" => format!("  {:3.0}% copied", 100.0 * number("done") / number("of").max(1.0)),
         "copied" => format!("first round done: {:.1} GiB in {:.0} s", gib(number("sent")), number("seconds")),
@@ -189,7 +227,34 @@ fn in_words(event: &Value) -> Option<String> {
             text("disk"),
             number("frozen_ms")
         ),
-        "landed" => format!("{}: a whole copy, checked, as disk {}. Writes are held", text("name"), text("disk")),
+        "held" => format!("{}: a whole copy, checked, as disk {}. Writes are held", text("name"), text("disk")),
+        "landing" => "landing: a machine starts on Virtax, and waits for the server's last state".into(),
+        "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
+        "holding" => "the old server is held, and nobody is served from now on".into(),
+        "unheard" => format!("the old server did not answer ({}), and is asked again", text("why")),
+        "landed" => {
+            let steps = event["steps"].as_object().into_iter().flatten();
+            let steps = steps.map(|(step, ms)| {
+                format!("{} {:.1}", step.trim_end_matches("_ms").replace('_', " "), ms.as_f64().unwrap_or_default() / 1e3)
+            });
+            let open = list(&event["open"], "", |open| {
+                Some(format!("\n  port {} is at {}", open["port"], open["at"].as_str()?))
+            });
+            format!(
+                "landed: {} serves on Virtax, and the old server is fenced. Nobody was served for {:.1} s\n  in seconds: {}{open}",
+                text("name"),
+                number("pause_ms") / 1e3,
+                steps.collect::<Vec<_>>().join(", ")
+            )
+        }
+        "went_around" => format!("went around, and the old server goes on: {}", text("why")),
+        "unsettled" => format!(
+            "nobody serves now. It is not known whether the landing was done: {}\n  nothing was thrown away. `touchdown \
+             settle` finds out from the old server, and ends it either way",
+            text("why")
+        ),
+        "settled" if text("server") == "new" => "the landing was done: the new server serves".into(),
+        "settled" => "the landing was called off: the old server serves".into(),
         "thawed" if event["held"] == true => "the old server goes on".into(),
         "thawed" => "the old server had been let go before, so what landed is not its last state".into(),
         "rehearsing" => "rehearsing: the copy is fitted and started, which takes a minute or so".into(),
@@ -198,6 +263,10 @@ fn in_words(event: &Value) -> Option<String> {
         "failed" => format!("failed: {}", text("why")),
         _ => return None,
     })
+}
+
+fn list(all: &Value, between: &str, words: impl Fn(&Value) -> Option<String>) -> String {
+    all.as_array().into_iter().flatten().filter_map(words).collect::<Vec<_>>().join(between)
 }
 
 fn rehearsed_in_words(event: &Value) -> String {
@@ -213,7 +282,8 @@ fn rehearsed_in_words(event: &Value) -> String {
         lines.push(format!("{sign} {}", finding["what"].as_str().unwrap_or_default()));
     }
     lines.push(if event["passed"] == true {
-        "rehearsal passed: the copy has all that the old server has".into()
+        let up = event["up_seconds"].as_f64().unwrap_or_default();
+        format!("rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has")
     } else {
         "rehearsal failed: put this right, on the old server or with `fix`, and rehearse again".into()
     });
@@ -248,9 +318,23 @@ async fn check(options: &Options) -> Result<()> {
 }
 
 async fn abort(options: &Options) -> Result<()> {
-    let things = site::clear(&Client::from_env().await?, &options.of).await?;
+    let client = Client::from_env().await?;
+    ensure!(
+        site::server(&client, site::LANDING, &options.of).await?.is_none(),
+        "{0} was in the middle of a landing, and may be the only one that can serve: `touchdown settle SERVER --name {0}` \
+         finds out",
+        options.of
+    );
+    let things = site::clear(&client, &options.of).await?;
     options.say(&json!({"event": "removed", "things": things}));
     Ok(())
+}
+
+async fn settle(options: &Options) -> Result<()> {
+    let agent = options.part("touchdown-agent").await?;
+    let client = Client::from_env().await?;
+    let say = |event: &Value| options.say(event);
+    landing::settle(&client, &options.name, &options.way(), &agent, options.take_back, &say).await
 }
 
 async fn approach(options: &Options) -> Result<()> {
@@ -266,6 +350,7 @@ async fn approach(options: &Options) -> Result<()> {
         from: options.from.clone(),
         image: options.image.clone(),
         key: new_key().await?,
+        open: options.open.clone(),
     };
     let began = Instant::now();
     let site = {
@@ -281,13 +366,18 @@ async fn approach(options: &Options) -> Result<()> {
             }
         }
     };
-    options.say(&json!({"event": "ready", "receiver": site.receiver, "seconds": began.elapsed().as_secs_f32()}));
+    options.say(&json!({"event": "ready", "receiver": site.receiver, "open": site.open, "seconds": began.elapsed().as_secs_f32()}));
 
     let disk = found["disk"].as_str().context("the agent did not say which disk it is")?;
     let mut rehearsals = Rehearsals::new(options, &client, disk, fitter, boot);
-    let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals).await;
+    let mut unsettled = false;
+    let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals, &mut unsettled).await;
     // What one is making cannot be found and removed, so it ends first.
     rehearsals.end().await;
+    if unsettled {
+        // The new server may be the only one there is.
+        return flown;
+    }
     if flown.is_err()
         && let Ok(said) = site.receiver_said().await
     {
@@ -320,6 +410,8 @@ struct Rehearsals {
     hangar: Arc<Mutex<Option<Hangar>>>,
     stop: watch::Sender<bool>,
     now: Option<JoinHandle<Result<Rehearsed>>>,
+    /// What the last one leaves to a landing, if it passed and nothing was changed since.
+    passed: Option<Passed>,
 }
 
 impl Rehearsals {
@@ -336,6 +428,7 @@ impl Rehearsals {
             hangar: Arc::default(),
             stop: watch::channel(false).0,
             now: None,
+            passed: None,
         }
     }
 
@@ -347,6 +440,8 @@ impl Rehearsals {
 
     /// Starts one with the copy on `copy`.
     fn start(&mut self, copy: DiskId) {
+        let copy_name = format!("{}-rehearsal-{}", self.name, self.number);
+        let before = self.passed.take();
         let (client, name, image, parts) =
             (self.client.clone(), self.name.clone(), self.image.clone(), self.parts.clone());
         let (way, disk, wishes, number) = (self.way.clone(), self.disk.clone(), self.wishes.clone(), self.number);
@@ -372,7 +467,12 @@ impl Rehearsals {
             // The hangar is kept first, for the next rehearsal, also if this one cannot be done.
             let ready = open.context("the fitter's machine").map(|open| hangar.insert(open));
             match (ready, old.context("looking at the old server")) {
-                (Ok(open), Ok(old)) => open.rehearse(number, copy, &old, &disk, &wishes).await,
+                (Ok(open), Ok(old)) => {
+                    if let Some(before) = before {
+                        let _ = open.throw_away(&before.prepared.start).await;
+                    }
+                    rehearsal::rehearse(open, &copy_name, copy, old, &disk, &wishes).await
+                }
                 (Err(why), _) | (_, Err(why)) => {
                     let _ = client.disk(&copy).remove().await;
                     Err(why)
@@ -388,7 +488,9 @@ impl Rehearsals {
         };
         let ended = now.await;
         self.now = None;
-        ended.context("the rehearsal fell over")?
+        let mut ended = ended.context("the rehearsal fell over")??;
+        self.passed = ended.passed.take();
+        Ok(ended)
     }
 
     async fn end(&mut self) {
@@ -412,7 +514,7 @@ fn rehearsed(number: usize, ended: Result<Rehearsed>) -> Value {
         Ok(rehearsed) => json!({
             "event": "rehearsed", "number": number, "passed": compare::passes(&rehearsed.found),
             "found": rehearsed.found, "changes": rehearsed.changes,
-            "fit_seconds": rehearsed.fitting.as_secs_f32(), "flight_seconds": rehearsed.flight.as_secs_f32(),
+            "prepare_seconds": rehearsed.preparing.as_secs_f32(), "up_seconds": rehearsed.up.map(|up| up.as_secs_f32()),
         }),
         Err(why) => json!({"event": "rehearsed", "number": number, "passed": false, "why": format!("{why:#}")}),
     }
@@ -428,17 +530,18 @@ enum Next {
 async fn fly(
     options: &Options,
     site: &Site,
-    agent: &[u8],
+    program: &[u8],
     key: &str,
     rehearsals: &mut Rehearsals,
+    unsettled: &mut bool,
 ) -> Result<()> {
     let words = ["copy", &options.path, "--to", &site.receiver, "--disk", REPLICA];
-    let mut agent = Agent::start(&options.way(), agent, &words).await?;
+    let mut agent = Agent::start(&options.way(), program, &words).await?;
     agent.order(key.trim()).await?;
     let mut orders = BufReader::new(tokio::io::stdin()).lines();
     let mut next: Option<Next> = None;
     // Whether the server's writes are held, and the disk of that copy is made.
-    let mut landed = false;
+    let mut held = false;
     let mut stopping = false;
     loop {
         tokio::select! {
@@ -456,8 +559,10 @@ async fn fly(
                     let began = Instant::now();
                     // The agent sends nothing until it is told to go on, so the receiver's disk stands still.
                     let disk = site.copy(name, kept).await.context("copying the receiver's disk")?;
-                    landed = event["event"] == "landed";
-                    if !landed && !stopping {
+                    held = event["event"] == "landed";
+                    if held {
+                        event["event"] = json!("held");
+                    } else if !stopping {
                         agent.order("go").await?;
                     }
                     event["name"] = json!(name);
@@ -474,21 +579,48 @@ async fn fly(
             order = orders.next_line(), if !stopping => {
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
-                    [kind @ ("cut" | "land"), name] if next.is_none() && !landed => {
+                    [kind @ ("cut" | "hold"), name] if next.is_none() && !held => {
                         next = Some(Next::Disk(name.to_owned()));
-                        agent.order(kind).await?;
+                        agent.order(if kind == "cut" { "cut" } else { "land" }).await?;
                     }
-                    ["rehearse"] if next.is_none() && !landed && rehearsals.now.is_none() => {
+                    ["land"] if next.is_none() && !held && rehearsals.now.is_none() => {
+                        let ended = land(options, site, program, rehearsals, &mut agent, &mut orders, &mut stopping);
+                        match ended.await? {
+                            Ended::Landed(landed) => {
+                                options.say(&landed);
+                                // It has nothing more to do than to write down that it is fenced.
+                                while let Ok(Some(event)) = agent.next().await {
+                                    options.say(&event);
+                                }
+                                return Ok(());
+                            }
+                            Ended::WentAround { why, agent: there } => {
+                                options.say(&json!({"event": "went_around", "why": why}));
+                                ensure!(there, "without the agent the copying cannot go on");
+                                if stopping {
+                                    agent.order("stop").await?;
+                                }
+                            }
+                            Ended::Unsettled(why) => {
+                                *unsettled = true;
+                                options.say(&json!({"event": "unsettled", "why": why}));
+                                bail!("the landing has to be settled");
+                            }
+                        }
+                    }
+                    ["rehearse"] if next.is_none() && !held && rehearsals.now.is_none() => {
                         next = Some(Next::Rehearsal(rehearsals.next()));
                         agent.order("cut").await?;
                     }
                     ["fix", _, ..] => {
                         let fix = order.trim_start().trim_start_matches("fix").trim();
                         rehearsals.wishes.fixes.push(fix.to_owned());
+                        // It was not there in the last rehearsal.
+                        rehearsals.passed = None;
                     }
                     // Not before the copy is made, as the agent writes to the receiver's disk again after this.
-                    ["thaw"] if landed => {
-                        landed = false;
+                    ["thaw"] if held => {
+                        held = false;
                         agent.order("thaw").await?;
                     }
                     ["stop"] => {
@@ -507,6 +639,59 @@ async fn fly(
     }
 }
 
+type Orders = Lines<BufReader<Stdin>>;
+
+/// Lands, and hears meanwhile whether that is to be called off. `stopping` turns true when the move is to end too.
+async fn land(
+    options: &Options,
+    site: &Site,
+    program: &[u8],
+    rehearsals: &Rehearsals,
+    agent: &mut Agent,
+    orders: &mut Orders,
+    stopping: &mut bool,
+) -> Result<Ended> {
+    let hangar = rehearsals.hangar.lock().await;
+    let (Some(hangar), Some(passed)) = (hangar.as_ref(), &rehearsals.passed) else {
+        let why = "a landing needs a rehearsal that passed, with all fixes in it".to_owned();
+        return Ok(Ended::WentAround { why, agent: true });
+    };
+    options.say(&json!({"event": "landing", "name": options.name}));
+    let call_off = watch::channel(false).0;
+    let landing = Landing {
+        client: &rehearsals.client,
+        name: &options.name,
+        site,
+        hangar,
+        way: &options.way(),
+        agent,
+        program,
+        fitter: &rehearsals.parts.0,
+        passed,
+        wishes: &rehearsals.wishes,
+        longest: options.pause,
+        call_off: call_off.subscribe(),
+        say: &|event| options.say(event),
+    };
+    let mut landing = std::pin::pin!(landing.run());
+    loop {
+        let order = tokio::select! {
+            ended = &mut landing => return Ok(ended),
+            order = orders.next_line(), if !*stopping => order?.unwrap_or_else(|| "stop".into()),
+            _ = tokio::signal::ctrl_c(), if !*stopping => "stop".into(),
+        };
+        match order.trim() {
+            "around" => _ = call_off.send_replace(true),
+            "stop" => {
+                *stopping = true;
+                call_off.send_replace(true);
+            }
+            "" => {}
+            _ => options.say(&json!({"event": "ignored", "order": order})),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,11 +706,24 @@ mod tests {
         assert_eq!((options.of.as_str(), options.name.as_str(), options.json), ("root@old", "shop", true));
         assert_eq!(options.from, ["192.0.2.7/32", "192.0.2.8/32"]);
         assert_eq!(options.ssh[0], "ssh");
+        let options = read("settle root@old --name shop --take-back --json --pause 5 --open 80").unwrap();
+        assert!(options.take_back && options.json && options.open.len() == 1);
+        assert_eq!(options.pause, Duration::from_secs(5));
     }
 
     #[test]
     fn what_is_not_understood_is_not_guessed() {
-        for line in ["approach", "approach old", "approach old --name", "land old", "check --json old", "check old --nam x"] {
+        for line in [
+            "approach",
+            "approach old",
+            "approach old --name",
+            "land old",
+            "check --json old",
+            "check old --nam x",
+            "settle old",
+            "approach old --name x --pause 0",
+            "approach old --name x --open http",
+        ] {
             assert!(read(line).is_err(), "{line}");
         }
     }
@@ -539,6 +737,18 @@ mod tests {
         assert!(words.contains("✗ nginx.service fails") && words.contains("rehearsal failed"), "{words}");
         let broken = rehearsed(1, Err(anyhow::anyhow!("no room")));
         assert!(in_words(&broken).unwrap().contains("could not be done: no room"));
+    }
+
+    #[test]
+    fn a_landing_is_told_in_words() {
+        let open = json!([{"port": 80, "udp": false, "at": "192.0.2.1:30080"}]);
+        let landed = json!({"event": "landed", "name": "shop", "pause_ms": 4210.0, "open": open,
+            "steps": {"last_blocks_ms": 160.0, "start_ms": 3300.0}});
+        let words = in_words(&landed).unwrap();
+        assert!(words.contains("shop serves") && words.contains("4.2 s") && words.contains("port 80 is at 192.0.2.1:30080"));
+        assert!(words.contains("last blocks 0.2") && words.contains("start 3.3"), "{words}");
+        let ready = in_words(&json!({"event": "ready", "receiver": "192.0.2.1:30001", "open": open})).unwrap();
+        assert!(ready.ends_with("The new server will be at 192.0.2.1:30080 for port 80"), "{ready}");
     }
 
     #[test]

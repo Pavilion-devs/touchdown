@@ -1,10 +1,9 @@
-//! Builds the tracker's programs, which run inside the kernel, and puts them into the agent.
+//! Builds the programs of the tracker and the fence, which run inside the kernel, and puts them into the agent.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    const NAME: &str = "touchdown-agent-ebpf";
     for watched in ["src", "Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml"] {
         println!("cargo::rerun-if-changed=ebpf/{watched}");
     }
@@ -30,8 +29,9 @@ fn main() {
     ] {
         cargo.env_remove(inherited);
     }
-    let built = cargo.status().expect("running cargo for the tracker");
-    assert!(built.success(), "the tracker did not build");
-    std::fs::copy(target.join("bpfel-unknown-none/release").join(NAME), out.join(NAME))
-        .expect("taking the tracker's programs");
+    let built = cargo.status().expect("running cargo for the kernel's programs");
+    assert!(built.success(), "the kernel's programs did not build");
+    for name in ["touchdown-agent-ebpf", "touchdown-fence-ebpf"] {
+        std::fs::copy(target.join("bpfel-unknown-none/release").join(name), out.join(name)).expect(name);
+    }
 }

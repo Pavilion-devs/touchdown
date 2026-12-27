@@ -1,30 +1,48 @@
-//! Changes a copy of a server's disk so that it runs on Virtax. It runs in a helper machine there.
+//! Changes a copy of a server's disk so that it runs on Virtax.
+//!
+//! This is done twice. First in a helper machine, on a copy that is thrown away: `prepare` makes what takes long, which
+//! is a new start-up image with the drivers of Virtax's disks, and writes a disk from which a machine starts the
+//! server's own kernel and then waits. And then in that machine (`wait.rs`), on the copy that is to run, while the old
+//! server may be held: there nothing is made, and what was not seen before is refused.
 //!
 //! What it writes over is kept in the copy, under `/etc/touchdown/before`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
-use std::fs;
+use std::fs::{self, File};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use touchdown_fitter::compare::OF_THE_OLD_HOST;
+use touchdown_fitter::cpio;
 use touchdown_fitter::facts::{Card, Facts};
-use touchdown_fitter::settings::{self, Place};
+use touchdown_fitter::settings::{self, Place, Start};
+use touchdown_wire as wire;
 
-/// Where the copy's root goes in the helper machine.
+/// Where the copy's root goes.
 const ROOT: &str = "/touchdown/copy";
+/// Start-up images that were made, each called by the hash of the one that it takes the place of.
+pub const IMAGES: &str = "/touchdown/images";
+/// The order, in the machine that waits for its disk.
+pub const ORDER: &str = "/touchdown/order.json";
+/// The disk that such a machine starts from, and the folder on it that is ours.
+const STARTS: &str = "/touchdown/starts";
 /// Our own things in the copy.
 const OURS: &str = "/etc/touchdown";
 /// Not where programs belong, but other folders may be on a disk that is missing when it has to tell just that.
 const PROGRAM: &str = "/etc/touchdown/fitter";
+const EXPECTED: &str = "/etc/touchdown/expected.json";
+const REPORT: &str = "touchdown-report.service";
+/// By which order the copy was fitted.
+const FITTED: &str = "/etc/touchdown/fitted";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,13 +61,99 @@ pub struct Order {
     pub fixes: Vec<String>,
     /// The copy's partitions by number, with all the names they have. Filled in here.
     pub partitions: BTreeMap<u32, BTreeSet<String>>,
+    /// What was found when this server's disk was prepared for. With it nothing is made, and nothing else is accepted.
+    pub known: Option<Known>,
+    /// Tells this order from all others. Filled in here.
+    pub id: String,
 }
 
-/// Fits the disk that has this serial number, and answers what was changed.
-pub fn fit(serial: &str, mut order: Order) -> Result<Vec<String>> {
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    /// What the copy's own boot menu starts.
+    pub start: Start,
+    /// The start-up images by their hashes, and whether there is another to take its place.
+    pub images: BTreeMap<String, bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Fitted {
+    pub changes: Vec<String>,
+    pub known: Known,
+}
+
+/// Fits the disk that has this serial number.
+pub fn fit(serial: &str, order: Order) -> Result<Fitted> {
+    fit_and(serial, order, |_| Ok(()))
+}
+
+/// Fits the disk that has this serial number, and writes what a machine needs to do the same by itself to the disk
+/// `starts`, which is a copy of our boot disk.
+pub fn prepare(serial: &str, starts: &str, order: Order) -> Result<Vec<String>> {
+    let mut later = serde_json::to_value(&order)?;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+    later["id"] = hash(format!("{} {later}", now.as_nanos()).as_bytes()).into();
+    let fitted = fit_and(serial, order, |fitted| {
+        later["known"] = serde_json::to_value(&fitted.known)?;
+        write_starts(starts, &fitted.known, serde_json::to_vec(&later)?).context("the disk to start from")
+    })?;
+    Ok(fitted.changes)
+}
+
+/// Writes the server's kernel, its start-up image and this program, for GRUB to start when it finds no server's disk.
+fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
+    let Start { kernel, words } = &known.start;
+    let device = partitions(&disk(serial)?)?.remove(&1).context("it has no first partition")?;
+    fs::create_dir_all(STARTS)?;
+    mount(Some(&device), STARTS, Some("vfat"), 0)?;
+    let mut mounted = Mounted(vec![STARTS.into()]);
+    let ours = format!("{STARTS}/touchdown");
+    fs::create_dir_all(&ours)?;
+    let mut files = vec![
+        ("touchdown/fitter".to_owned(), 0o755, fs::read("/proc/self/exe")?),
+        (ORDER.trim_start_matches('/').to_owned(), 0o600, order),
+    ];
+    for (image, _) in known.images.iter().filter(|(_, another)| **another) {
+        let path = format!("{IMAGES}/{image}");
+        files.push((path.trim_start_matches('/').to_owned(), 0o600, fs::read(&path).context(path)?));
+    }
+    fs::write(format!("{ours}/fitter"), cpio::archive(&files))?;
+    for (from, to) in [("vmlinuz", "vmlinuz"), ("initrd.img", "initrd")] {
+        let from = format!("{ROOT}/boot/{from}-{kernel}");
+        fs::copy(&from, format!("{ours}/{to}")).with_context(|| format!("the copy has no {from}"))?;
+    }
+    let menu = format!(
+        "echo \"Touchdown: starting the server's own kernel, which waits for the server's disk\"\n\
+         linux ($root)/touchdown/vmlinuz {words} rdinit=/touchdown/fitter\n\
+         initrd ($root)/touchdown/initrd ($root)/touchdown/fitter\nboot\n"
+    );
+    fs::write(format!("{ours}/start.cfg"), menu)?;
+    unmount(STARTS)?;
+    mounted.0.clear();
+    Ok(())
+}
+
+/// Whether the copy on this disk was fitted by this order before, so that it is a server of its own by now, and is not to
+/// be changed again.
+pub fn is_fitted(serial: &str, order: &Order) -> Result<bool> {
+    fs::create_dir_all(ROOT)?;
+    for device in partitions(&disk(serial)?)?.values() {
+        if mount(Some(device), ROOT, Some("ext4"), libc::MS_RDONLY).is_err() {
+            continue;
+        }
+        let by = fs::read_to_string(format!("{ROOT}{FITTED}")).unwrap_or_default();
+        unmount(ROOT)?;
+        if !order.id.is_empty() && by == order.id {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn fit_and(serial: &str, mut order: Order, then: impl FnOnce(&Fitted) -> Result<()>) -> Result<Fitted> {
     let disk = disk(serial)?;
     let partitions = partitions(&disk)?;
     fs::create_dir_all(ROOT)?;
+    fs::create_dir_all(IMAGES)?;
     let mut mounted = Mounted::default();
     let is_root = |device: &PathBuf| {
         mount(Some(device), ROOT, Some("ext4"), 0).is_ok() && {
@@ -76,17 +180,27 @@ pub fn fit(serial: &str, mut order: Order) -> Result<Vec<String>> {
         order.partitions.insert(*number, names(device)?);
     }
 
-    // The rest happens with the copy as the whole world, so that its links lead where they lead there.
+    // The rest happens with the copy as the whole world, so that its links lead where they lead there. The folder of the
+    // images is outside of it, and so goes along open.
+    let images = File::open(IMAGES)?;
+    let number = images.as_raw_fd();
     let mut inside = Command::new("/proc/self/exe");
-    inside.arg("inside").stdin(Stdio::piped()).stdout(Stdio::piped());
+    inside.args(["inside", &number.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped());
+    // SAFETY: between fork and exec it only makes one system call, about a file that is open.
+    let keep_open = move || match unsafe { libc::fcntl(number, libc::F_SETFD, 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    };
+    // SAFETY: as above.
+    unsafe { inside.pre_exec(keep_open) };
     let mut inside = in_the_copy(&mut inside).spawn().context("starting in the copy")?;
     inside.stdin.take().context("no way in")?.write_all(&serde_json::to_vec(&order)?)?;
     let said = inside.wait_with_output()?;
-    let changes: Result<Vec<String>, String> =
-        serde_json::from_slice(&said.stdout).context("the fitting ended early")?;
+    let fitted: Result<Fitted, String> = serde_json::from_slice(&said.stdout).context("the fitting ended early")?;
+    let fitted = fitted.map_err(anyhow::Error::msg).and_then(|fitted| then(&fitted).map(|()| fitted));
     // Nothing of it may be only in this machine's memory when the disk is taken away.
     mounted.end()?;
-    changes.map_err(anyhow::Error::msg)
+    fitted
 }
 
 /// What was mounted, in this order.
@@ -146,16 +260,24 @@ pub fn disk(serial: &str) -> Result<PathBuf> {
     }
     let began = Instant::now();
     while began.elapsed() < Duration::from_secs(10) {
-        for disk in fs::read_dir("/sys/block")?.flatten() {
-            let own = fs::read_to_string(disk.path().join("serial")).unwrap_or_default();
-            let device = Path::new("/dev").join(disk.file_name());
-            if own.trim() == serial && device.exists() {
-                return Ok(device);
-            }
+        if let Some(disk) = came(serial)? {
+            return Ok(disk);
         }
         thread::sleep(Duration::from_millis(20));
     }
     bail!("no disk called {serial} came");
+}
+
+/// The disk of this serial number, if it is there already.
+pub fn came(serial: &str) -> Result<Option<PathBuf>> {
+    for disk in fs::read_dir("/sys/block")?.flatten() {
+        let own = fs::read_to_string(disk.path().join("serial")).unwrap_or_default();
+        let device = Path::new("/dev").join(disk.file_name());
+        if own.trim() == serial && device.exists() {
+            return Ok(Some(device));
+        }
+    }
+    Ok(None)
 }
 
 fn partitions(disk: &Path) -> Result<BTreeMap<u32, PathBuf>> {
@@ -173,7 +295,7 @@ fn partitions(disk: &Path) -> Result<BTreeMap<u32, PathBuf>> {
             return Ok(all);
         }
         ensure!(began.elapsed() < Duration::from_secs(5), "the copy has no partitions");
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -188,7 +310,7 @@ fn names(device: &Path) -> Result<BTreeSet<String>> {
     Ok(said.lines().filter(named).map(|line| line.replace('\\', "")).collect())
 }
 
-fn mount(what: Option<&Path>, at: &str, kind: Option<&str>, flags: libc::c_ulong) -> Result<()> {
+pub fn mount(what: Option<&Path>, at: &str, kind: Option<&str>, flags: libc::c_ulong) -> Result<()> {
     let text = |text: &str| CString::new(text).context("a path with a nought in it");
     let what_text = text(what.and_then(Path::to_str).unwrap_or("none"))?;
     let (at_text, kind_text) = (text(at)?, text(kind.unwrap_or("none"))?);
@@ -199,7 +321,7 @@ fn mount(what: Option<&Path>, at: &str, kind: Option<&str>, flags: libc::c_ulong
     Ok(())
 }
 
-fn unmount(at: &str) -> Result<()> {
+pub fn unmount(at: &str) -> Result<()> {
     let text = CString::new(at)?;
     // SAFETY: the text ends with a nought and outlives the call.
     ensure!(unsafe { libc::umount2(text.as_ptr(), 0) } == 0, "{at}: {}", std::io::Error::last_os_error());
@@ -262,8 +384,14 @@ fn files(folder: &str, ending: &str) -> Vec<String> {
     all
 }
 
-/// What happens with the copy as the whole world.
-pub fn inside(order: &Order) -> Result<Vec<String>> {
+/// What happens with the copy as the whole world. `images` is a way to that folder from there.
+pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
+    // First, as with this it would keep everyone away from itself.
+    for path in wire::FENCE.iter().filter(|path| fs::symlink_metadata(path).is_ok()) {
+        let folder = fs::symlink_metadata(path)?.is_dir();
+        if folder { fs::remove_dir_all(path) } else { fs::remove_file(path) }.with_context(|| (*path).to_owned())?;
+    }
+    fs::create_dir_all(format!("{OURS}/before"))?;
     let mut changes = Vec::new();
     let place = |what: &str| placed(order, what);
     let table = read("/etc/fstab");
@@ -286,17 +414,27 @@ pub fn inside(order: &Order) -> Result<Vec<String>> {
         network(&order.facts, &mut changes)?;
         old_address(&order.facts, &mut changes)?;
         old_host(&mut changes)?;
-        drivers(&order.facts, &mut changes)?;
     }
-    boot(place, &mut changes)?;
+    let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes)? };
+    let start = boot(place, &order.facts.kernel, &mut changes)?;
+    let known = Known { start, images: made };
+    if let Some(before) = &order.known {
+        ensure!(
+            known.start == before.start,
+            "the server starts Linux {} with other words or another version than in the rehearsal, which was {}",
+            known.start.kernel,
+            before.start.kernel
+        );
+    }
     for fix in &order.fixes {
         run(&["/bin/sh", "-c", fix]).with_context(|| format!("the fix `{fix}`"))?;
         changes.push(format!("ran `{fix}`"));
     }
     if order.report {
-        report(&order.checks)?;
+        report(order)?;
     }
-    Ok(changes)
+    write(FITTED, &order.id, 0o644)?;
+    Ok(Fitted { changes, known })
 }
 
 fn placed(order: &Order, what: &str) -> Place {
@@ -504,54 +642,83 @@ fn old_host(changes: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// Virtax's disks need drivers that a server on other disks may have left out of its start-up image.
-fn drivers(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
+/// Virtax's disks need drivers that a server on other disks may have left out of its start-up image. Answers the images
+/// that were there by their hashes, and whether another took its place.
+fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTreeMap<String, bool>> {
     let kernels: Vec<String> =
         files("/boot", "").into_iter().filter(|path| path.starts_with("/boot/vmlinuz-")).collect();
     let age = |path: &&String| fs::metadata(path).and_then(|is| is.modified()).ok();
     let newest = kernels.iter().max_by_key(age).and_then(|path| path.strip_prefix("/boot/vmlinuz-"));
-    let wanted: BTreeSet<&str> = newest.into_iter().chain([facts.kernel.as_str()]).collect();
+    let wanted: BTreeSet<&str> = newest.into_iter().chain([order.facts.kernel.as_str()]).collect();
+    let mut seen = BTreeMap::new();
     for kernel in wanted {
-        let config = read(&format!("/boot/config-{kernel}"));
-        let built_in = |option: &str| config.lines().any(|line| line == format!("CONFIG_{option}=y"));
-        let modules = format!("/lib/modules/{kernel}");
-        // Nothing here can bring the driver, as the copy has no way out.
-        ensure!(
-            built_in("VIRTIO_NET") || !Path::new(&modules).exists() || holds(Path::new(&modules), "virtio_net.ko"),
-            "the kernel {kernel} has no driver for Virtax's network card. On Ubuntu it is in linux-modules-extra-{kernel}: \
-             install that on the old server"
-        );
         let image = format!("/boot/initrd.img-{kernel}");
-        if !Path::new(&image).exists() {
+        let there = Path::new(&image).exists();
+        let was = if there { hash(&fs::read(&image)?) } else { String::new() };
+        let ready = format!("{images}/{was}");
+        let another = match &order.known {
+            _ if !there => {
+                if order.known.is_none() {
+                    lacks_drivers(kernel, None)?;
+                }
+                continue;
+            }
+            Some(known) => *known.images.get(&was).with_context(|| {
+                format!(
+                    "the start-up image of {kernel} is another one than in the rehearsal, which has to be done again"
+                )
+            })?,
+            None => lacks_drivers(kernel, Some(&image))?,
+        };
+        seen.insert(was, another);
+        if !another {
             continue;
         }
-        let missing: Vec<&str> = [("VIRTIO_PCI", "virtio_pci"), ("VIRTIO_BLK", "virtio_blk")]
-            .into_iter()
-            .filter(|(option, _)| !built_in(option))
-            .map(|(_, module)| module)
-            .collect();
-        if missing.is_empty() {
-            continue;
+        let drivers = "# The drivers of the old host's disks are not enough here.\nMODULES=most\n";
+        write("/etc/initramfs-tools/conf.d/touchdown", drivers, 0o644)?;
+        if Path::new(&ready).exists() {
+            let mode = fs::metadata(&image)?.permissions();
+            fs::copy(&ready, &image).with_context(|| image.clone())?;
+            fs::set_permissions(&image, mode)?;
+        } else {
+            run(&["update-initramfs", "-u", "-k", kernel])?;
+            ensure!(
+                !lacks_drivers(kernel, Some(&image))?,
+                "the start-up image of {kernel} still lacks the drivers of Virtax's disks after it was made again"
+            );
+            fs::copy(&image, &ready).context("keeping the new start-up image")?;
         }
-        let inside = run(&["lsinitramfs", &image])?;
-        if missing.iter().all(|module| inside.contains(&format!("/{module}.ko"))) {
-            continue;
-        }
-        write(
-            "/etc/initramfs-tools/conf.d/touchdown",
-            "# The drivers of the old host's disks are not enough here.\nMODULES=most\n",
-            0o644,
-        )?;
-        run(&["update-initramfs", "-u", "-k", kernel])?;
-        let inside = run(&["lsinitramfs", &image])?;
-        ensure!(
-            missing.iter().all(|module| inside.contains(&format!("/{module}.ko"))),
-            "the start-up image of {kernel} still lacks the drivers of Virtax's disks after it was made again"
-        );
         changes
             .push(format!("the start-up image of {kernel} was made again, as it lacked the drivers of Virtax's disks"));
     }
-    Ok(())
+    Ok(seen)
+}
+
+/// Whether a start-up image has no drivers for Virtax's disks. Fails when the kernel has none for its network card.
+fn lacks_drivers(kernel: &str, image: Option<&str>) -> Result<bool> {
+    let config = read(&format!("/boot/config-{kernel}"));
+    let built_in = |option: &str| config.lines().any(|line| line == format!("CONFIG_{option}=y"));
+    let modules = format!("/lib/modules/{kernel}");
+    // Nothing here can bring the driver, as the copy has no way out.
+    ensure!(
+        built_in("VIRTIO_NET") || !Path::new(&modules).exists() || holds(Path::new(&modules), "virtio_net.ko"),
+        "the kernel {kernel} has no driver for Virtax's network card. On Ubuntu it is in linux-modules-extra-{kernel}: \
+         install that on the old server"
+    );
+    let needed: Vec<&str> = [("VIRTIO_PCI", "virtio_pci"), ("VIRTIO_BLK", "virtio_blk")]
+        .into_iter()
+        .filter(|(option, _)| !built_in(option))
+        .map(|(_, module)| module)
+        .collect();
+    let Some(image) = image.filter(|_| !needed.is_empty()) else {
+        return Ok(false);
+    };
+    let inside = run(&["lsinitramfs", image])?;
+    Ok(!needed.iter().all(|module| inside.contains(&format!("/{module}.ko"))))
+}
+
+fn hash(bytes: &[u8]) -> String {
+    wire::hash(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Whether a folder has a file of this name somewhere, packed or not.
@@ -562,8 +729,9 @@ fn holds(folder: &Path, name: &str) -> bool {
     })
 }
 
-/// Our boot disk looks for this file, and goes on with it to the server's own boot menu.
-fn boot(place: impl Fn(&str) -> Place, changes: &mut Vec<String>) -> Result<()> {
+/// Our boot disk looks for the file that this writes, and goes on with it to the server's own boot menu. Answers what
+/// that starts.
+fn boot(place: impl Fn(&str) -> Place, running: &str, changes: &mut Vec<String>) -> Result<Start> {
     let menu = ["/boot/grub", "/boot/grub2"].into_iter().find(|menu| Path::new(menu).join("grub.cfg").exists());
     let menu = menu.context("the copy has no boot menu of GRUB, and others are not supported yet")?;
     let path = format!("{menu}/grub.cfg");
@@ -572,23 +740,42 @@ fn boot(place: impl Fn(&str) -> Place, changes: &mut Vec<String>) -> Result<()> 
         change(&path, &text)?;
         changes.extend(said);
     }
+    let start = settings::start(&text, running).context("the copy's boot menu starts no kernel")?;
     let alone = fs::metadata("/boot")?.dev() != fs::metadata("/")?.dev();
     let menu = if alone { menu.trim_start_matches("/boot") } else { menu };
     let text = format!(
         "# Touchdown's boot disk comes here, and goes on to this server's own boot menu.\n\
          set menu=($root){menu}\nif [ -s $menu/grubenv ]; then load_env --file $menu/grubenv; fi\nconfigfile $menu/grub.cfg\n"
     );
-    write("/boot/touchdown.cfg", text, 0o644)
+    write("/boot/touchdown.cfg", text, 0o644)?;
+    Ok(start)
 }
 
-/// Has the copy look at itself when it has started, or has stopped in emergency mode, and say what it sees.
-fn report(checks: &[String]) -> Result<()> {
+/// What a copy is held against when it has started.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Expected {
+    pub facts: Facts,
+    pub checks: Vec<String>,
+}
+
+/// Has the copy look at itself while it starts, also in emergency mode, and say what it sees.
+fn report(order: &Order) -> Result<()> {
+    let expected = Expected { facts: order.facts.clone(), checks: order.checks.clone() };
     write(PROGRAM, fs::read("/proc/self/exe")?, 0o755)?;
-    write(&format!("{OURS}/checks.json"), serde_json::to_vec(checks)?, 0o600)?;
+    write(EXPECTED, serde_json::to_vec(&expected)?, 0o600)?;
     let unit = format!(
         "[Unit]\nDescription=Says over the serial port how this copy came up\nDefaultDependencies=no\n\n[Service]\n\
-         ExecStart={PROGRAM} report {OURS}/checks.json\nStandardOutput=null\n\n[Install]\n\
+         ExecStart={PROGRAM} report {EXPECTED}\nStandardOutput=null\n\n[Install]\n\
          WantedBy=multi-user.target emergency.target rescue.target\n"
     );
-    enable("touchdown-report.service", &unit)
+    enable(REPORT, &unit)
+}
+
+/// Takes that away again, when the copy has said all it had to.
+pub fn no_more_reports() {
+    let _ = run(&["systemctl", "disable", "--quiet", REPORT]);
+    for path in [&format!("/etc/systemd/system/{REPORT}"), EXPECTED, PROGRAM] {
+        let _ = fs::remove_file(path);
+    }
 }

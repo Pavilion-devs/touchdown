@@ -4,6 +4,10 @@
 mod fit;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod look;
+#[cfg(target_os = "linux")]
+mod serial;
+#[cfg(target_os = "linux")]
+mod wait;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
@@ -19,39 +23,47 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fs::{self, OpenOptions};
-    use std::io::{self, Read, Write};
+    use std::io::{self, Read};
     use std::net::{SocketAddr, TcpStream};
     use std::process::ExitCode;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use anyhow::{Context, Result, bail};
+    use anyhow::{Context, Result};
     use serde_json::{Value, json};
     use touchdown_fitter::compare::{compare, passes};
     use touchdown_fitter::facts::Facts;
-    use touchdown_fitter::said::{self, Listener};
+    use touchdown_fitter::said::Listener;
 
-    use crate::{fit, look};
+    use crate::{fit, look, serial, wait};
 
     const USAGE: &str = "usage:
   touchdown-fitter look            what this server is, and what runs on it
   touchdown-fitter fit SERIAL      changes the copy on the disk SERIAL as the order on the input says
+  touchdown-fitter prepare SERIAL STARTS
+                                   the same, and writes to the disk STARTS what a machine needs to do so by itself
   touchdown-fitter write SERIAL    writes the input to the disk SERIAL
   touchdown-fitter reach ADDRESS PORT...
                                    which of the ports answer
   touchdown-fitter report FILE     says over the serial port what this copy is, after the checks in FILE
   touchdown-fitter compare FACTS LOG
-                                   what a copy lacks, by what it wrote on its serial port";
+                                   what a copy lacks, by what it wrote on its serial port
+
+As the first program of a machine it waits for the server's disk, fits it, and lets the server start.";
 
     pub fn main() -> ExitCode {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        if std::process::id() == 1 {
+            wait::first_program(&args);
+        }
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let ran = match words[..] {
             ["look"] => serde_json::to_value(look::look(&[]))
                 .context("facts")
                 .map(|facts| json!({"event": "seen", "facts": facts})),
             ["fit", serial] => fitted(serial),
-            ["inside"] => return inside(),
+            ["prepare", serial, starts] => prepared(serial, starts),
+            ["inside", images] => return inside(images),
             ["write", serial] => write(serial),
             ["reach", address, ref ports @ ..] => reach(address, ports),
             ["report", checks] => report(checks),
@@ -78,15 +90,23 @@ mod linux {
     fn fitted(serial: &str) -> Result<Value> {
         let order = serde_json::from_slice(&input()?).context("the order")?;
         let began = Instant::now();
-        let changes = fit::fit(serial, order)?;
-        Ok(json!({"event": "fitted", "changes": changes, "seconds": began.elapsed().as_secs_f32()}))
+        let fitted = fit::fit(serial, order)?;
+        Ok(json!({"event": "fitted", "changes": fitted.changes, "seconds": began.elapsed().as_secs_f32()}))
     }
 
-    /// What `fit` runs in the copy. It answers the changes, or why there are none.
-    fn inside() -> ExitCode {
+    fn prepared(serial: &str, starts: &str) -> Result<Value> {
+        let order = serde_json::from_slice(&input()?).context("the order")?;
+        let began = Instant::now();
+        let changes = fit::prepare(serial, starts, order)?;
+        Ok(json!({"event": "prepared", "changes": changes, "seconds": began.elapsed().as_secs_f32()}))
+    }
+
+    /// What `fit` runs in the copy. It answers what it did, or why it did not.
+    fn inside(images: &str) -> ExitCode {
         let order = input().and_then(|order| Ok(serde_json::from_slice(&order)?));
-        let changes = order.and_then(|order| fit::inside(&order)).map_err(|why| format!("{why:#}"));
-        println!("{}", json!(changes));
+        let images = format!("/proc/self/fd/{images}");
+        let fitted = order.and_then(|order| fit::inside(&order, &images)).map_err(|why| format!("{why:#}"));
+        println!("{}", json!(fitted));
         ExitCode::SUCCESS
     }
 
@@ -115,37 +135,37 @@ mod linux {
     fn compared(facts: &str, log: &str) -> Result<Value> {
         let old: Facts = serde_json::from_slice(&fs::read(facts)?)?;
         let mut listener = Listener::default();
-        let Some(said) = listener.hear(&fs::read(log)?) else {
-            bail!("the copy said nothing. The last lines there: {}", listener.others(5).join(" | "));
+        let heard = listener.hear(&fs::read(log)?);
+        let events = heard.iter().map(|said| serde_json::from_slice(said)).collect::<Result<Vec<Value>, _>>()?;
+        let Some(seen) = events.iter().find(|event| event["event"] == "seen") else {
+            let failed = events.iter().find_map(|event| event["why"].as_str());
+            let last = failed.map_or_else(|| listener.others(5).join(" | "), str::to_owned);
+            let names: Vec<&Value> = events.iter().map(|event| &event["event"]).collect();
+            return Ok(json!({"event": "silent", "heard": names, "last": last}));
         };
-        let new: Facts = serde_json::from_slice(&said)?;
+        let new: Facts = serde_json::from_value(seen["facts"].clone())?;
         let found = compare(&old, &new);
-        Ok(json!({"event": "compared", "passed": passes(&found), "found": found, "facts": new}))
+        let events: Vec<Value> = events.into_iter().filter(|event| event["event"] != "seen").collect();
+        Ok(json!({"event": "compared", "passed": passes(&found), "found": found, "facts": new, "before": events}))
     }
 
-    fn report(checks: &str) -> Result<Value> {
-        let checks: Vec<String> =
-            fs::read(checks).ok().and_then(|all| serde_json::from_slice(&all).ok()).unwrap_or_default();
-        look::settled(Duration::from_secs(240));
-        let seen = serde_json::to_vec(&look::look(&checks))?;
-        // Again and again, as others write there too, and whoever listens may come late.
-        for _ in 0..20 {
-            if let Err(why) = speak(&seen) {
-                eprintln!("the serial port: {why}");
-            }
-            thread::sleep(Duration::from_secs(3));
+    fn report(expected: &str) -> Result<Value> {
+        let expected: fit::Expected = fs::read(expected)
+            .ok()
+            .and_then(|all| serde_json::from_slice(&all).ok())
+            .context("what the old server was")?;
+        let began = Instant::now();
+        let seen = look::follow(&expected.facts, &expected.checks, Duration::from_secs(240), |now| {
+            let address = now.card.as_ref().and_then(|card| card.addresses.first());
+            let ready = json!({"event": "ready", "address": address, "seconds": began.elapsed().as_secs_f32()});
+            let _ = serial::say(&ready);
+        });
+        // Again and again, as others write there too.
+        for _ in 0..6 {
+            let _ = serial::say(&json!({"event": "seen", "facts": seen}));
+            thread::sleep(Duration::from_secs(2));
         }
+        fit::no_more_reports();
         Ok(json!({"event": "said"}))
-    }
-
-    fn speak(bytes: &[u8]) -> Result<()> {
-        for port in ["/dev/ttyS0", "/dev/hvc0", "/dev/console"] {
-            // Opened anew each time, as the login prompt hangs up on everyone when it starts.
-            if let Ok(mut port) = OpenOptions::new().write(true).open(port) {
-                let text = format!("\r\n{}\r\n", said::lines(bytes).join("\r\n"));
-                return Ok(port.write_all(text.as_bytes())?);
-            }
-        }
-        bail!("there is none")
     }
 }

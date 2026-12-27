@@ -1,0 +1,306 @@
+//! Sees to it that the old server and the new one never both serve, whatever breaks and whenever.
+//!
+//! *The fence* keeps everyone from the old server. It is put in place, open, before the server is held, and it stays when
+//! the agent ends: its programs and maps are pinned, so that they last as long as the server runs. A unit of systemd puts
+//! it up again when the server starts, from before the server is held until a landing is called off. So a server that
+//! loses its power in the middle comes back fenced, and serves nobody until it is known how the landing ended.
+//!
+//! *The decision* is one entry in a map of the kernel, which takes the first and refuses all others. The agent writes
+//! `COMMITTED` when the fence is up and the server was held until then. Anyone who does not hear of that, as the agent or
+//! the connection to it is gone, writes `CALLED_OFF`. Who comes second finds out how it ended. So there is one answer,
+//! and an order that arrives late does nothing.
+//!
+//! That entry goes with the server's memory. Once committed it is also written to the disk, but the server may lose its
+//! power in the moment before that. A server that starts with a fence and finds no such mark does not know how it ended,
+//! and says so. Then it is up to `touchdown` to make sure that nobody else serves before it has the fence taken away.
+
+use std::fs;
+use std::io::Write;
+use std::net::IpAddr;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use aya::maps::{Array, HashMap, Map, MapData, MapError};
+use aya::programs::links::FdLink;
+use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType};
+use aya::{EbpfLoader, Pod, include_bytes_aligned};
+use touchdown_wire::FENCE;
+
+static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touchdown-fence-ebpf"));
+
+/// Where all of it is pinned, in memory.
+const PINS: &str = "/sys/fs/bpf/touchdown";
+/// What has to outlast a start of the server.
+const WANTED: &str = FENCE[0];
+const UNIT: &str = FENCE[1];
+const KEPT: &str = FENCE[2];
+/// There once a landing was committed, for the next start of the server.
+const MARK: &str = "/etc/touchdown-fence/committed";
+
+/// What `RAISED` is when the fence was put up at the server's start. For the programs it is as good as any but nought.
+const AT_START: u32 = 2;
+
+/// As `agent/ebpf/src/fence.rs` has it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Friend {
+    address: [u8; 16],
+    version: u16,
+    port: u16,
+}
+
+// SAFETY: plain numbers without gaps.
+unsafe impl Pod for Friend {}
+
+impl Friend {
+    /// From the four words that sshd says of a connection: the address and port of who came, and then the server's own.
+    fn read(ssh: &str) -> Result<Self> {
+        let words: Vec<&str> = ssh.split_whitespace().collect();
+        let [from, _, _, port] = words[..] else {
+            bail!(
+                "sshd did not say where the connection to this server comes from, so a fence would shut out that too"
+            );
+        };
+        // Without the card that a local address of IPv6 comes with.
+        let from: IpAddr = from.split('%').next().unwrap_or(from).parse().context(from.to_owned())?;
+        let mut address = [0; 16];
+        let version = match from.to_canonical() {
+            IpAddr::V4(four) => {
+                address[..4].copy_from_slice(&four.octets());
+                4
+            }
+            IpAddr::V6(six) => {
+                address = six.octets();
+                6
+            }
+        };
+        Ok(Self { address, version, port: port.parse()? })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Decision {
+    Committed = 1,
+    CalledOff = 2,
+}
+
+pub struct Fence {
+    raised: Array<MapData, u32>,
+    seen: Array<MapData, u64>,
+    decision: HashMap<MapData, u32, u32>,
+}
+
+impl Fence {
+    /// Puts it in place, open. `ssh` is what sshd says of the connection that may still come when it is up.
+    pub fn build(ssh: &str) -> Result<Self> {
+        let friend = Friend::read(ssh)?;
+        ensure!(
+            !Path::new(PINS).exists(),
+            "there is a fence on this server from another landing: `touchdown settle` finds out how that ended"
+        );
+        // On a server that still has the older kind of these groups too, the one that counts has a folder of its own.
+        let groups = ["/sys/fs/cgroup/unified", "/sys/fs/cgroup"];
+        let groups = groups.into_iter().find(|at| Path::new(at).join("cgroup.controllers").exists());
+        let groups = fs::File::open(groups.context("this server has no cgroups of the second version")?)?;
+        let mut programs = EbpfLoader::new()
+            .override_global("FRIEND", &friend, true)
+            .load(PROGRAMS)
+            .context("loading the fence into the kernel")?;
+        fs::create_dir(PINS).with_context(|| format!("{PINS}: is the kernel's own filesystem for this there?"))?;
+        let built = (|| {
+            for name in ["RAISED", "SEEN", "DECISION"] {
+                let map = programs.map_mut(name).with_context(|| format!("the fence has no map {name}"))?;
+                map.pin(Path::new(PINS).join(name)).with_context(|| format!("keeping {name}"))?;
+            }
+            for (name, way) in [("fence_out", CgroupSkbAttachType::Egress), ("fence_in", CgroupSkbAttachType::Ingress)]
+            {
+                let program: &mut CgroupSkb = programs.program_mut(name).context("a program is missing")?.try_into()?;
+                program.load().with_context(|| format!("the kernel refused {name}"))?;
+                let link = program.attach(&groups, way, CgroupAttachMode::AllowMultiple)?;
+                let link: FdLink = program.take_link(link)?.try_into().context("this kernel is too old for a fence")?;
+                link.pin(Path::new(PINS).join(name)).with_context(|| format!("keeping {name}"))?;
+            }
+            Self::there().transpose().context("the fence is gone")?
+        })();
+        if built.is_err() {
+            let _ = unpin();
+        }
+        built
+    }
+
+    /// The one that is in place, if there is one.
+    pub fn there() -> Result<Option<Self>> {
+        if !Path::new(PINS).join("fence_in").exists() {
+            return Ok(None);
+        }
+        let map = |name: &str| MapData::from_pin(Path::new(PINS).join(name)).with_context(|| name.to_owned());
+        Ok(Some(Self {
+            raised: Map::Array(map("RAISED")?).try_into()?,
+            seen: Map::Array(map("SEEN")?).try_into()?,
+            decision: Map::HashMap(map("DECISION")?).try_into()?,
+        }))
+    }
+
+    /// Waits until packets went through it in both directions. The agent's own do all the time, so if none are seen, the
+    /// fence would not keep any out either.
+    pub fn prove(&self) -> Result<()> {
+        let began = Instant::now();
+        while [0, 1].iter().any(|way| self.seen.get(way, 0).unwrap_or(0) == 0) {
+            ensure!(
+                began.elapsed() < Duration::from_secs(10),
+                "packets go past the fence, so it would keep nobody out"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    pub fn raise(&mut self, up: bool) -> Result<()> {
+        Ok(self.raised.set(0, &u32::from(up), 0)?)
+    }
+
+    /// Whether it was put up at the server's start, and nobody has decided since.
+    fn unsure(&self) -> Result<bool> {
+        Ok(self.raised.get(&0, 0)? == AT_START && matches!(self.decision.get(&0, 0), Err(MapError::KeyNotFound)))
+    }
+
+    /// Decides, unless that was done before, and answers what the decision is.
+    pub fn decide(&mut self, how: Decision) -> Result<Decision> {
+        const FIRST_ONLY: u64 = 1;
+        match self.decision.insert(&0, &(how as u32), FIRST_ONLY) {
+            Ok(()) => Ok(how),
+            Err(why) => match self.decision.get(&0, 0) {
+                Ok(1) => Ok(Decision::Committed),
+                Ok(_) => Ok(Decision::CalledOff),
+                Err(MapError::KeyNotFound) => Err(why).context("the kernel did not take the decision"),
+                Err(why) => Err(why).context("asking how the landing ended"),
+            },
+        }
+    }
+}
+
+/// Takes the fence away. What holds its programs goes first, as without them the rest does nothing.
+fn unpin() -> Result<()> {
+    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION"] {
+        let _ = fs::remove_file(Path::new(PINS).join(name));
+    }
+    match fs::remove_dir(PINS) {
+        Err(why) if Path::new(PINS).exists() => Err(why).context(PINS),
+        _ => Ok(()),
+    }
+}
+
+/// Has the server put up a fence when it starts, until the landing is called off. This goes to the disk, so it has to
+/// be done before the server is held.
+pub fn keep(ssh: &str) -> Result<()> {
+    Friend::read(ssh)?;
+    // To systemd a percent sign means something else.
+    let ssh = ssh.replace('%', "%%");
+    let unit = format!(
+        "# Touchdown moved this server to Virtax, or was about to when it stopped. `touchdown settle` finds out which.\n\
+         [Unit]\nDescription=Keeps everyone from this server, as it moved to Virtax\nDefaultDependencies=no\n\
+         Wants=network-pre.target\nBefore=network-pre.target\n\
+         # Better no server than two.\nFailureAction=poweroff\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n\
+         ExecStart={KEPT}/agent fence \"{ssh}\"\n"
+    );
+    fs::create_dir_all(KEPT)?;
+    let write = |path: &str, bytes: &[u8], mode: u32| -> Result<()> {
+        let mut file = fs::File::create(path).with_context(|| path.to_owned())?;
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        file.write_all(bytes)?;
+        Ok(file.sync_all()?)
+    };
+    write(&format!("{KEPT}/agent"), &fs::read("/proc/self/exe")?, 0o700)?;
+    write(UNIT, unit.as_bytes(), 0o644)?;
+    fs::create_dir_all(Path::new(WANTED).parent().context("no folder")?)?;
+    if fs::symlink_metadata(WANTED).is_err() {
+        symlink(UNIT, WANTED)?;
+    }
+    Ok(())
+}
+
+/// Takes away what `keep` wrote. The link comes first, as that is what has the fence put up. The watchdog and someone who
+/// asks how it ended may both be at it.
+fn forget() -> Result<()> {
+    let gone = |path: &str, removed: std::io::Result<()>| match removed {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why).context(path.to_owned()),
+        _ => Ok(()),
+    };
+    gone(WANTED, fs::remove_file(WANTED))?;
+    gone(UNIT, fs::remove_file(UNIT))?;
+    gone(KEPT, fs::remove_dir_all(KEPT))
+}
+
+/// Writes down that the landing was committed, once the server's disk takes writes again.
+pub fn remember() -> Result<()> {
+    let file = fs::File::create(MARK)?;
+    file.sync_all()?;
+    Ok(fs::File::open(KEPT)?.sync_all()?)
+}
+
+/// What a server that starts does when it finds what `keep` wrote.
+pub fn at_start(ssh: &str) -> Result<()> {
+    let mut fence = Fence::build(ssh)?;
+    fence.raised.set(0, &AT_START, 0)?;
+    if Path::new(MARK).exists() {
+        fence.decide(Decision::Committed)?;
+    }
+    Ok(())
+}
+
+/// How a landing ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Settled {
+    /// Another serves in this server's place, and it is fenced for good.
+    Moved,
+    /// It is as it was before.
+    Stays,
+    /// It is fenced, and does not know whether another serves.
+    Unsure,
+}
+
+/// Finds out how a landing ended whose end nobody heard of, and calls it off if it did not. With `alone` it is known that
+/// nobody serves in this server's place, and it goes back to work whatever was decided.
+pub fn settle(alone: bool) -> Result<Settled> {
+    if !alone {
+        match Fence::there()? {
+            Some(fence) if fence.unsure()? => return Ok(Settled::Unsure),
+            Some(mut fence) => {
+                if fence.decide(Decision::CalledOff)? == Decision::Committed {
+                    return Ok(Settled::Moved);
+                }
+            }
+            // It should have one, and this server should not be running without.
+            None if Path::new(MARK).exists() => {
+                at_start(&std::env::var("SSH_CONNECTION").unwrap_or_default())?;
+                return Ok(Settled::Moved);
+            }
+            None if Path::new(KEPT).exists() => return Ok(Settled::Unsure),
+            None => {}
+        }
+    }
+    // First what is on the disk: if that fails, the fence is as it was, and this can be tried again.
+    forget()?;
+    unpin()?;
+    Ok(Settled::Stays)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_came_over_ssh_is_the_friend() {
+        let four = Friend::read("198.51.100.7 50122 192.0.2.10 22").unwrap();
+        assert_eq!((&four.address[..4], four.version, four.port), (&[198, 51, 100, 7][..], 4, 22));
+        assert_eq!(Friend::read("::ffff:198.51.100.7 50122 ::ffff:192.0.2.10 22").unwrap(), four);
+        let six = Friend::read("fe80::1%eth0 50122 fe80::2%eth0 2222").unwrap();
+        assert_eq!((six.address[0], six.address[15], six.version, six.port), (0xfe, 1, 6, 2222));
+        for wrong in ["", "198.51.100.7", "here 1 there 22", "198.51.100.7 1 192.0.2.10 ssh"] {
+            assert!(Friend::read(wrong).is_err(), "{wrong}");
+        }
+    }
+}

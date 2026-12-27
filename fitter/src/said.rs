@@ -1,9 +1,9 @@
 //! How a copy says what it sees over a serial port, on which the kernel and others write too.
 //!
 //! What is said goes in lines of `@touchdown WHOLE NUMBER/ALL SUM HEX`. A line that something else was written into has
-//! the wrong sum and is left out, so everything is said more than once.
+//! the wrong sum and is left out, so everything is said more than once, and heard once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SIGN: &str = "@touchdown";
 /// Bytes in a line.
@@ -25,18 +25,22 @@ pub fn lines(bytes: &[u8]) -> Vec<String> {
     bytes.chunks(MOST).enumerate().map(line).collect()
 }
 
-/// Listens to a serial port until something was said whole.
+/// Listens to a serial port.
 #[derive(Default)]
 pub struct Listener {
     line: Vec<u8>,
     /// By the sum of the whole and how many parts it has.
     parts: BTreeMap<(u32, usize), BTreeMap<usize, Vec<u8>>>,
+    /// What was heard whole already.
+    heard: BTreeSet<(u32, usize)>,
     /// The last lines that were not for us.
     others: Vec<String>,
 }
 
 impl Listener {
-    pub fn hear(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    /// Answers what was said whole with these bytes, and not before.
+    pub fn hear(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut said = Vec::new();
         for byte in bytes {
             if *byte != b'\n' {
                 // Nobody means to write lines this long.
@@ -47,9 +51,7 @@ impl Listener {
             }
             let line = String::from_utf8_lossy(&std::mem::take(&mut self.line)).into_owned();
             if let Some(at) = line.find(SIGN) {
-                if let Some(whole) = self.part(&line[at + SIGN.len()..]) {
-                    return Some(whole);
-                }
+                said.extend(self.part(&line[at + SIGN.len()..]));
             } else {
                 let line = plain(&line);
                 if !line.is_empty() {
@@ -60,7 +62,7 @@ impl Listener {
                 }
             }
         }
-        None
+        said
     }
 
     fn part(&mut self, line: &str) -> Option<Vec<u8>> {
@@ -75,10 +77,18 @@ impl Listener {
         let (number, all) = (number.parse().ok()?, all.parse().ok()?);
         let bytes: Option<Vec<u8>> =
             (0..hex.len() / 2).map(|at| u8::from_str_radix(hex.get(2 * at..2 * at + 2)?, 16).ok()).collect();
+        if self.heard.contains(&(whole, all)) {
+            return None;
+        }
         let parts = self.parts.entry((whole, all)).or_default();
         parts.insert(number, bytes?);
         let said: Vec<u8> = (parts.len() == all).then(|| parts.values().flatten().copied().collect())?;
-        (sum(&said) == whole).then_some(said)
+        self.parts.remove(&(whole, all));
+        if sum(&said) != whole {
+            return None;
+        }
+        self.heard.insert((whole, all));
+        Some(said)
     }
 
     /// What else was written last, for when nothing was said to us.
@@ -124,11 +134,13 @@ mod tests {
                 _ => noisy += &format!("{line}\r\n"),
             }
         }
-        assert_eq!(listener.hear(noisy.as_bytes()), None, "a line was broken");
+        assert!(listener.hear(noisy.as_bytes()).is_empty(), "a line was broken");
         assert!(listener.others(5).contains(&"OK  ] Started".to_owned()), "{:?}", listener.others(5));
         // Once more in small pieces, and the first of each five is all that was missing.
         let again = lines.join("\r\n") + "\r\n";
-        assert_eq!(again.as_bytes().chunks(7).find_map(|bytes| listener.hear(bytes)), Some(said));
+        let heard: Vec<Vec<u8>> = again.as_bytes().chunks(7).flat_map(|bytes| listener.hear(bytes)).collect();
+        assert_eq!(heard, [said]);
+        assert!(listener.hear(again.as_bytes()).is_empty(), "it was heard twice");
     }
 
     #[test]
@@ -136,8 +148,9 @@ mod tests {
         let (one, two) = (lines(&[1; 300]), lines(&[2; 300]));
         let mut listener = Listener::default();
         for (one, two) in one.iter().zip(&two).take(one.len() - 1) {
-            assert_eq!(listener.hear(format!("{one}\n{two}\n").as_bytes()), None);
+            assert!(listener.hear(format!("{one}\n{two}\n").as_bytes()).is_empty());
         }
-        assert_eq!(listener.hear(format!("{}\n", two.last().unwrap()).as_bytes()), Some(vec![2; 300]));
+        let last = format!("{}\n{}\n", two.last().unwrap(), one.last().unwrap());
+        assert_eq!(listener.hear(last.as_bytes()), [vec![2; 300], vec![1; 300]]);
     }
 }

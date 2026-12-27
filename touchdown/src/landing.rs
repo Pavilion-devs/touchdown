@@ -1,0 +1,353 @@
+//! The landing: another machine takes the old server's place.
+//!
+//! Until the old server is fenced, everything can be called off, and is as soon as anything is not as it was in the
+//! rehearsal: the old server goes on, a few seconds older, and the new one is thrown away. This is called going around.
+//! From then on nothing is called off any more. The new server serves only once it is known that the old one is fenced.
+//! When the connection breaks in the moment between, the old server is asked again until it answers, and it answers
+//! always the same (`agent/src/fence.rs`). If it cannot be asked, nobody serves, and nothing is thrown away.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use touchdown_fitter::compare;
+use virtax::Client;
+
+use crate::hangar::{Hangar, Waiting, Wishes};
+use crate::rehearsal::Passed;
+use crate::site::{self, Site};
+use crate::source::{Agent, Way};
+
+/// How long the agent may take to raise a fence that is in place, over a slow connection.
+const ANSWERS: Duration = Duration::from_secs(5);
+/// How long the old server is asked how the landing ended, beyond the time for which it may still be held.
+const ASKED_FOR: Duration = Duration::from_secs(60);
+
+pub struct Landing<'a> {
+    pub client: &'a Client,
+    pub name: &'a str,
+    pub site: &'a Site,
+    pub hangar: &'a Hangar,
+    pub way: &'a Way,
+    /// The agent that runs on the old server, and its program, to start another if that one is lost.
+    pub agent: &'a mut Agent,
+    pub program: &'a [u8],
+    pub fitter: &'a [u8],
+    pub passed: &'a Passed,
+    pub wishes: &'a Wishes,
+    /// How long the old server may be held.
+    pub longest: Duration,
+    /// Turns true when the user wants to go around.
+    pub call_off: watch::Receiver<bool>,
+    pub say: &'a (dyn Fn(&Value) + Sync),
+}
+
+pub enum Ended {
+    Landed(Value),
+    /// The old server goes on. Without `agent` the connection to it was lost, and with it the copying.
+    WentAround {
+        why: String,
+        agent: bool,
+    },
+    /// Nobody knows whether the old server is fenced.
+    Unsettled(String),
+}
+
+enum Fenced {
+    Yes,
+    /// It goes on, and so does the agent.
+    No,
+    /// It goes on, but the connection was lost.
+    Lost(String),
+    Unknown(String),
+}
+
+/// Where the time went for which nobody was served.
+struct Clock {
+    /// When the old server was held, as far as can be told from here.
+    held: Instant,
+    last: Instant,
+    steps: serde_json::Map<String, Value>,
+}
+
+impl Clock {
+    fn step(&mut self, name: &str) {
+        self.steps.insert(format!("{name}_ms"), json!(self.last.elapsed().as_secs_f64() * 1e3));
+        self.last = Instant::now();
+    }
+}
+
+impl Landing<'_> {
+    pub async fn run(mut self) -> Ended {
+        // Whether the agent was told to land, and has to be told that nothing came of it.
+        let mut leaving = false;
+        let mut waiting = None;
+        let (why, agent) = match self.come_down(&mut leaving, &mut waiting).await {
+            Err(why) => {
+                let thawed = if leaving { self.thaw().await } else { Ok(()) };
+                let lost = thawed.err().map(|lost| format!(". Then the connection to it was lost: {lost:#}"));
+                (format!("{why:#}{}", lost.as_deref().unwrap_or_default()), lost.is_none())
+            }
+            Ok(mut clock) => match self.commit().await {
+                Fenced::Yes => {
+                    clock.step("fence");
+                    let waiting = waiting.expect("it came down with one");
+                    return match self.open_up(&waiting, clock).await {
+                        Ok(landed) => Ended::Landed(landed),
+                        Err(why) => Ended::Unsettled(format!("the old server is fenced, and then: {why:#}")),
+                    };
+                }
+                Fenced::No => ("the old server had gone on by itself, as it was held for too long".to_owned(), true),
+                Fenced::Lost(why) => (why, false),
+                Fenced::Unknown(why) => return Ended::Unsettled(why),
+            },
+        };
+        if let Some(waiting) = waiting
+            && let Err(also) = waiting.remove().await
+        {
+            // It has no way out and nothing leads to it, and what is left goes at the end of the move.
+            (self.say)(&json!({"event": "left_over", "why": format!("{also:#}")}));
+        }
+        Ended::WentAround { why, agent }
+    }
+
+    /// All that can be called off. Afterwards the new machine has all that the old server has, which is still held.
+    async fn come_down(&mut self, leaving: &mut bool, waiting: &mut Option<Waiting>) -> Result<Clock> {
+        let up = self.passed.up;
+        ensure!(
+            up < self.longest,
+            "in the rehearsal the copy took {:.0} s to start, and the old server may be held for {:.0} s: --pause sets this",
+            up.as_secs_f32(),
+            self.longest.as_secs_f32()
+        );
+        self.unchanged().await?;
+        let began = Instant::now();
+        let new = self.hangar.take_off(self.name, &self.passed.prepared, self.wishes, true).await?;
+        let new = waiting.insert(new);
+        (self.say)(&json!({"event": "waiting", "seconds": began.elapsed().as_secs_f32()}));
+        ensure!(!*self.call_off.borrow(), "told to go around");
+
+        *leaving = true;
+        self.agent.order(&format!("leave {}", self.longest.as_secs())).await?;
+        let mut call_off = self.call_off.clone();
+        let held = loop {
+            let event = tokio::select! {
+                event = self.agent.next() => event?.context("the agent ended by itself")?,
+                _ = call_off.wait_for(|off| *off) => bail!("told to go around"),
+            };
+            match event["event"].as_str() {
+                Some("landed") => break event,
+                Some("thawed") => {
+                    *leaving = false;
+                    bail!("{}", event["why"].as_str().unwrap_or("the old server was not held"));
+                }
+                _ => (self.say)(&event),
+            }
+        };
+        let frozen = held["frozen_ms"].as_f64().context("the agent did not say for how long the server was held")?;
+        (self.say)(&json!({"event": "holding", "frozen_ms": frozen}));
+        let now = Instant::now();
+        let mut clock = Clock {
+            held: now.checked_sub(Duration::from_secs_f64(frozen / 1e3)).unwrap_or(now),
+            last: now,
+            steps: serde_json::Map::from_iter([("last_blocks_ms".to_owned(), json!(frozen))]),
+        };
+        let until = tokio::time::Instant::from_std(clock.held + self.longest);
+        tokio::select! {
+            down = Self::touch_down(self.name, self.site, self.hangar, self.passed, new, &mut clock, until) => down?,
+            _ = call_off.wait_for(|off| *off) => bail!("told to go around"),
+        }
+        Ok(clock)
+    }
+
+    /// Gives the new machine the last state of the old server, and waits until it has started all that this had.
+    async fn touch_down(
+        name: &str,
+        site: &Site,
+        hangar: &Hangar,
+        passed: &Passed,
+        new: &mut Waiting,
+        clock: &mut Clock,
+        until: tokio::time::Instant,
+    ) -> Result<()> {
+        let disk = site.copy(name, false).await.context("copying the receiver's disk")?;
+        clock.step("copy");
+        new.give(disk).await?;
+        clock.step("plug");
+        new.ear.wait_for(&["fitted"], until).await?;
+        clock.step("fit");
+        let said = new.ear.wait_for(&["ready", "seen"], until).await?;
+        clock.step("start");
+        let address = if said["event"] == "ready" {
+            said["address"].clone()
+        } else {
+            let facts = serde_json::from_value(said["facts"].clone())?;
+            let found = compare::compare(&passed.prepared.old, &facts);
+            let bad: Vec<&str> =
+                found.iter().filter(|finding| finding.bad).map(|finding| finding.what.as_str()).collect();
+            ensure!(bad.is_empty(), "the new server lacks something that it had in the rehearsal: {}", bad.join("; "));
+            json!(facts.card.as_ref().and_then(|card| card.addresses.first()))
+        };
+        let address = address.as_str().context("the new server got no address")?;
+        let answered = hangar.answering(address, &passed.ports).await?;
+        let silent: Vec<String> =
+            passed.ports.iter().filter(|port| !answered.contains(port)).map(u16::to_string).collect();
+        ensure!(silent.is_empty(), "the new server does not answer on port {}", silent.join(", "));
+        clock.step("reach");
+        Ok(())
+    }
+
+    /// The disk to start from was made for the server as it was in the rehearsal.
+    async fn unchanged(&self) -> Result<()> {
+        let now = crate::look(self.way, self.fitter).await.context("looking at the old server")?;
+        let then = &self.passed.prepared.old;
+        let differs = |old, new| compare::compare(old, new).into_iter().find(|finding| finding.bad);
+        if let Some(finding) = differs(&now, then).or_else(|| differs(then, &now)) {
+            bail!("the old server has changed since the rehearsal, so rehearse again: {}", finding.what);
+        }
+        Ok(())
+    }
+
+    /// Tells the agent that nothing came of it, and waits until the old server goes on.
+    async fn thaw(&mut self) -> Result<()> {
+        self.agent.order("thaw").await?;
+        loop {
+            let event = tokio::time::timeout(self.longest + ASKED_FOR, self.agent.next()).await;
+            let event = event.context("the agent does not answer")??.context("the agent ended by itself")?;
+            if event["event"] == "thawed" {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The one moment that decides. Whatever breaks here, the answer is what happened on the old server.
+    async fn commit(&mut self) -> Fenced {
+        let agent = &mut self.agent;
+        let answered = async {
+            agent.order("commit").await?;
+            loop {
+                let event = agent.next().await?.context("the agent ended without an answer")?;
+                match event["event"].as_str() {
+                    Some("fenced") => return anyhow::Ok(true),
+                    Some("thawed") => return Ok(false),
+                    _ => {}
+                }
+            }
+        };
+        let why = match tokio::time::timeout(ANSWERS, answered).await {
+            Ok(Ok(true)) => return Fenced::Yes,
+            Ok(Ok(false)) => return Fenced::No,
+            Ok(Err(why)) => why,
+            Err(_) => anyhow!("the agent does not answer"),
+        };
+        (self.say)(&json!({"event": "unheard", "why": format!("{why:#}")}));
+        // Its end must not wait for a connection that stands still.
+        self.agent.hang_up();
+        let until = Instant::now() + self.longest + ASKED_FOR;
+        loop {
+            let why = match how_it_ended(self.way, self.program, false).await {
+                Ok(How::Moved) => return Fenced::Yes,
+                Ok(How::Stays) => {
+                    return Fenced::Lost(format!("the connection to the old server was lost, and it goes on: {why:#}"));
+                }
+                Ok(How::Unsure) => anyhow!("the old server was started again in the middle of it, and is fenced"),
+                Err(why) if Instant::now() < until => {
+                    drop(why);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                Err(why) => why,
+            };
+            return Fenced::Unknown(format!("{why:#}"));
+        }
+    }
+
+    async fn open_up(&self, new: &Waiting, mut clock: Clock) -> Result<Value> {
+        let open = site::open_up(self.client, self.name, &new.id).await?;
+        clock.step("open");
+        let pause = clock.held.elapsed();
+        site::hand_over(self.client, self.name, &new.id).await?;
+        Ok(json!({
+            "event": "landed", "name": self.name, "machine": new.id.to_string(), "open": open,
+            "pause_ms": pause.as_secs_f64() * 1e3, "steps": clock.steps,
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum How {
+    /// The old server is fenced for good.
+    Moved,
+    /// It goes on.
+    Stays,
+    /// It is fenced, as it stopped in the middle, and does not know.
+    Unsure,
+}
+
+/// Asks the old server how a landing ended, which calls it off if it has not. With `alone` it takes its fence away, as it
+/// was made sure that nobody serves in its place.
+pub async fn how_it_ended(way: &Way, program: &[u8], alone: bool) -> Result<How> {
+    let words: &[&str] = if alone { &["settle", "alone"] } else { &["settle"] };
+    let asked = async {
+        let mut agent = Agent::start(way, program, words).await?;
+        let said = agent.next().await?.context("the agent said nothing")?;
+        while agent.next().await?.is_some() {}
+        anyhow::Ok(said)
+    };
+    let said =
+        tokio::time::timeout(Duration::from_secs(30), asked).await.context("the old server does not answer")??;
+    match said["how"].as_str() {
+        Some("moved") => Ok(How::Moved),
+        Some("stays") => Ok(How::Stays),
+        Some("unsure") => Ok(How::Unsure),
+        _ => bail!("the agent said: {said}"),
+    }
+}
+
+/// Finds out how a landing ended whose `touchdown` was lost, and brings it to that end.
+pub async fn settle(
+    client: &Client,
+    name: &str,
+    way: &Way,
+    program: &[u8],
+    take_back: bool,
+    say: &(dyn Fn(&Value) + Sync),
+) -> Result<()> {
+    let landed = async |machine| {
+        let open = site::open_up(client, name, &machine).await?;
+        site::clear(client, name).await?;
+        say(&json!({"event": "settled", "server": "new", "machine": machine.to_string(), "open": open}));
+        anyhow::Ok(())
+    };
+    // It got as far as this only after the old server was fenced.
+    if let Some(machine) = site::server(client, site::SERVER, name).await? {
+        ensure!(
+            !take_back,
+            "the new server is there and serves. Remove it first, if the old one is to take over again"
+        );
+        return landed(machine).await;
+    }
+    let machine = site::server(client, site::LANDING, name).await?;
+    let how = how_it_ended(way, program, false).await?;
+    match (how, machine) {
+        (How::Moved, Some(machine)) => return landed(machine).await,
+        (How::Stays, _) => {}
+        (How::Unsure, Some(_)) => {
+            // It never served, as that would show on it. Once it is gone it never will.
+            site::clear(client, name).await?;
+            how_it_ended(way, program, true).await?;
+        }
+        (How::Moved | How::Unsure, None) => {
+            ensure!(
+                take_back,
+                "the old server is fenced, but nothing on this cluster belongs to a landing called {name}. If its new \
+                 server is nowhere else either, --take-back has the old one take over again"
+            );
+            how_it_ended(way, program, true).await?;
+        }
+    }
+    let things = site::clear(client, name).await?;
+    say(&json!({"event": "settled", "server": "old", "things": things}));
+    Ok(())
+}

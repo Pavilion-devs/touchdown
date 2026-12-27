@@ -1,7 +1,7 @@
 name: into virtax
 on:
   push:
-    paths: ["touchdown/**", "receiver/**", "wire/**", "fitter/src/**", "fitter/boot/**", "gate/install.sh", ".github/workflows/virtax.yml"]
+    paths: ["touchdown/**", "agent/src/**", "agent/ebpf/**", "receiver/**", "wire/**", "fitter/src/**", "fitter/boot/**", "gate/install.sh", ".github/workflows/virtax.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ env:
 jobs:
   into-virtax:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -55,9 +55,13 @@ jobs:
         run: |
           sudo bash touchdown/test/world.sh 10
           CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
-      - name: Rehearse the landing of a stubborn server
+      - name: Rehearse the landing of a stubborn server, and land
         run: timeout 1200 bash touchdown/test/rehearse.sh bin out/rehearse
+      - name: Land when things go wrong
+        if: success() || failure() # each of them says something of its own
+        run: timeout 1200 bash touchdown/test/go-around.sh bin out/go-around
       - name: Copy a running server into Virtax
+        if: success() || failure()
         run: timeout 1200 bash touchdown/test/into-virtax.sh bin out/copy
       - name: Logs
         if: always()

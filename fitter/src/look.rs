@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use touchdown_fitter::compare;
 use touchdown_fitter::facts::{Card, Check, Facts, Mount, Port, Started, State, Unit, Wanted};
 
 /// What a command wrote, whether it succeeded or not. Nothing when there is no such command.
@@ -36,30 +37,47 @@ pub fn look(checks: &[String]) -> Facts {
         state: output(&["systemctl", "is-system-running"]).trim().to_owned(),
         card: card(),
         units: units(),
-        ports: ports(),
+        ports: ports(&owners()),
         mounts: mounts(&read("/proc/self/mounts")),
         fstab: fstab(&read("/etc/fstab")),
         checks: checks.iter().map(|command| check(command)).collect(),
     }
 }
 
-/// Waits until the server has started, as far as it will, and then for as long as it still changes.
-pub fn settled(most: Duration) {
+/// Follows a copy as it starts. `ready` hears of the first moment at which it has all that the old server had. The answer
+/// is what it is when it has started as far as it will, and does not change any more.
+pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce(&Facts)) -> Facts {
+    const PAUSE: Duration = Duration::from_millis(1500);
+    let wanted: BTreeSet<(bool, u16)> = compare::expected(old);
     let began = Instant::now();
-    let left = || most.saturating_sub(began.elapsed());
-    let mut last = None;
-    while !left().is_zero() {
-        let state = output(&["systemctl", "is-system-running"]);
-        // A service that ends right after it was started, or is started again and again, takes a moment to show it.
-        if !["starting", "initializing", ""].contains(&state.trim()) {
-            let now = (state, units(), ports().len());
-            if last.as_ref() == Some(&now) {
-                return;
+    let (mut ready, mut last, mut looked) = (Some(ready), None, Instant::now());
+    while began.elapsed() < most {
+        // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
+        // now takes time from the start itself.
+        if ready.is_some() && wanted.is_subset(&open()) {
+            let mut now = look(&[]);
+            if ["starting", "initializing"].contains(&now.state.as_str()) {
+                now.state = "far enough".into();
             }
-            last = Some(now);
+            if compare::passes(&compare::compare(old, &now)) && checks.iter().all(|command| check(command).passed) {
+                ready.take().into_iter().for_each(|ready| ready(&now));
+            }
         }
-        thread::sleep(Duration::from_millis(1500).min(left()));
+        if looked.elapsed() > PAUSE {
+            looked = Instant::now();
+            let state = output(&["systemctl", "is-system-running"]);
+            // A service that ends right after it was started, or is started again and again, takes a moment to show it.
+            if !["starting", "initializing", ""].contains(&state.trim()) {
+                let now = (state, units(), open().len());
+                if last.as_ref() == Some(&now) {
+                    break;
+                }
+                last = Some(now);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
     }
+    look(checks)
 }
 
 fn check(command: &str) -> Check {
@@ -174,8 +192,12 @@ fn why(unit: &str) -> String {
     last(&own).or_else(|| last(&about)).unwrap_or_default()
 }
 
-fn ports() -> Vec<Port> {
-    let owners = owners();
+/// The ports that something waits on, and whether they are UDP's.
+fn open() -> BTreeSet<(bool, u16)> {
+    ports(&BTreeMap::new()).iter().map(|port| (port.udp, port.port)).collect()
+}
+
+fn ports(owners: &BTreeMap<String, (String, String)>) -> Vec<Port> {
     let mut ports = Vec::new();
     for (table, udp) in [("tcp", false), ("tcp6", false), ("udp", true), ("udp6", true)] {
         for line in read(format!("/proc/net/{table}")).lines().skip(1) {

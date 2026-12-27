@@ -19,6 +19,14 @@ pub type MoveId = [u8; 16];
 /// The first half of a chunk's BLAKE3 hash, or of a whole disk's.
 pub type Hash = [u8; 16];
 
+/// What the agent has on the old server's disk while it lands: the link comes first, which has a fence put up around a
+/// server that starts with it. The copy has them too, and must never start with them.
+pub const FENCE: [&str; 3] = [
+    "/etc/systemd/system/sysinit.target.wants/touchdown-fence.service",
+    "/etc/systemd/system/touchdown-fence.service",
+    "/etc/touchdown-fence",
+];
+
 const MAGIC: [u8; 3] = *b"TD1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -5,7 +5,7 @@ set -uo pipefail
 BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -8 "$O/events.txt" "$O/touchdown.err" "$O/orders.err" 2>/dev/null | cut -c1-300; vx machine list; vx disk list; vx port list; exit 1; }
-trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"' EXIT
+trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"' EXIT
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
 old(){ ssh $KEY -p 2222 root@203.0.113.2 "$@"; }
 new(){ sudo ip netns exec world ssh $KEY -p "$PORT" root@203.0.113.1 "$@"; }
@@ -29,7 +29,25 @@ old_server(){ # url, how qemu calls its disk, and its network: starts an old ser
     -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "$3" || fail "qemu"
   for _ in $(seq 90); do old true 2>/dev/null && break; sleep 1; done
   old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
+shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
+  old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$(dirname "$0")/orders.py" || fail "the order service"; }
+clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
+  : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec world python3 "$(dirname "$0")/client.py" http://203.0.113.2/ "$W/new-url" >> "$O/clients.txt" 2>> "$O/clients.err" & done
+  for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
+served(){ wc -l < "$O/clients.txt"; }
+flows(){ local a; a=$(served); for _ in $(seq "${1:-60}"); do sleep .05; [ "$(served)" -gt $((a + 8)) ] && return 0; done; return 1; }
 orders(){ # orders come in from now on, and never wait
   ssh $KEY -p 2222 root@203.0.113.2 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
   sleep 2; moving || fail "no orders come in"; }
+approach(){ # name, more words: starts a move, with its orders on file 3, and waits for the first round
+  exec 3>&-; rm -f "$W/orders"; mkfifo "$W/orders"; [ -s "$O/events.txt" ] && mv "$O/events.txt" "$O/events-$(date +%s).txt"; : > "$O/events.txt"
+  "$BIN/touchdown" approach root@203.0.113.2 --name "$1" --ssh "${LINE:-ssh} $KEY -p 2222" --from 203.0.113.2/32 --parts "$BIN" --json "${@:2}" < "$W/orders" > "$O/events.txt" 2> "$O/touchdown.err" & T=$!
+  exec 3> "$W/orders"; E=$(event ready 150) || fail "$1: the receiver's machine"; at(){ of "$(jq -c ".open[]? | select(.port == $1)" <<< "$READY")" at; }; READY=$E
+  E=$(event copied 400) || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
+traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
+judge(){ # what the clients were told, held against what the new server has
+  new "cd /; su postgres -c \"psql -qAtc 'select id from orders'\"" > "$O/there.txt" || fail "asking the new server for its orders"
+  python3 "$(dirname "$0")/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || fail "$(cat "$O/judged.txt")"; }
+steps(){ # tells of a landing
+  say "      nobody was served for $(jq -r '.pause_ms/100|round/10' <<< "$1") s: $(jq -r '.steps|to_entries|map("\(.key|rtrimstr("_ms")|gsub("_";" ")) \(.value/10|round/100)")|join(", ")' <<< "$1") s"; }
 left(){ for what in machine port network disk; do vx $what list --label "touchdown=$1" --json | jq '.. | .id? // empty'; done | wc -l; }

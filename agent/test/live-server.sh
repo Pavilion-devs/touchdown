@@ -16,7 +16,7 @@ SSH="ssh -i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -
 server(){ # name disk port: starts one
   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial "file:$O/serial-$1.txt" -daemonize -pidfile "$W/$1.pid" \
     -drive if=none,id=d,file="$2",format=raw,cache=none,discard=unmap -device $DISK \
-    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$3-:22"
+    -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$3-:22,hostfwd=tcp:127.0.0.1:$(($3 + 1000))-:8000"
   local until=$((SECONDS + 150)); while [ $SECONDS -lt $until ]; do $SSH -p "$3" root@127.0.0.1 true 2>/dev/null && return 0; sleep 1; done; return 1; }
 old(){ $SSH -p 2222 root@127.0.0.1 "$@"; }; new(){ $SSH -p 2223 root@127.0.0.1 "$@"; }
 event(){ for _ in $(seq $(($2 * 20))); do [ "$(grep -c "\"event\":\"$1\"" "$O/events.txt")" -ge "${3:-1}" ] && { grep "\"event\":\"$1\"" "$O/events.txt" | tail -1; return; }
@@ -35,11 +35,14 @@ old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive
 say "== $WHICH, Linux $(old uname -r), root on $(old 'findmnt -no SOURCE,FSTYPE / | tr -s " "')"
 $SSH -p 2222 root@127.0.0.1 'cd /; while :; do echo "insert into orders (note) values (md5(random()::text)) returning id;"; done | su postgres -c "psql -qAt"' > "$O/orders.txt" 2> "$O/orders.err" &
 scp -q -P 2222 ${SSH#ssh} "$BIN/touchdown-agent" root@127.0.0.1:/root/ || fail "sending the agent"
-KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); "$BIN/touchdown-receiver" 127.0.0.1:9000 <<< $KEY 2> "$O/receiver.txt" & sleep 2; moving || fail "no orders come in"
-
-mkfifo "$W/orders"; $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --to 10.0.2.2:9000 --disk $W/copy.raw --audit 300" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & exec 3> "$W/orders"; echo $KEY >&3
-event tracking 20 > /dev/null || fail "tracking"; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
-C=$(event copied 200) || fail "first round"; say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s; $(confirmed) orders confirmed so far"
+moving || fail "no orders come in"
+agent(){ # words: starts a receiver and an agent, and waits for the first round
+  exec 3>&-; [ -n "$AGENT" ] && { kill $RECEIVER $AGENT; wait $RECEIVER $AGENT; } 2>/dev/null; rm -f "$W/orders"; mkfifo "$W/orders"; : > "$O/events.txt"
+  KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); "$BIN/touchdown-receiver" 127.0.0.1:9000 <<< $KEY 2> "$O/receiver.txt" & RECEIVER=$!; sleep 1
+  $SSH -p 2222 root@127.0.0.1 "/root/touchdown-agent copy / --to 10.0.2.2:9000 --disk $W/copy.raw $*" < "$W/orders" > "$O/events.txt" 2> "$O/agent.err" & AGENT=$!; exec 3> "$W/orders"; echo $KEY >&3
+  event tracking 20 > /dev/null || fail "tracking"; C=$(event copied 200) || fail "first round"; }
+RECEIVER=; AGENT=; agent --audit 300; F=$(event found 1); say "      disk $(of "$F" disk), $(($(of "$F" size) >> 20)) MiB"
+say "      first round: $(($(of "$C" sent) >> 20)) MiB in $(of "$C" seconds) s; $(confirmed) orders confirmed so far"
 for i in 1 2; do
   # Many small files, every other one deleted, on a disk that is slow to take discards: the kernel then joins discards of
   # places far apart into one request.
@@ -57,4 +60,5 @@ N=$(grep -c '"event":"audited"' "$O/events.txt"); A=$(event audited 200 $((N + 2
 echo land >&3; C=$(event landed 60) || fail "landing"; sleep .3; moving && fail "orders came in during the landing"
 cmp "$W/old.raw" "$W/copy.raw" && ok "landing: orders held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and the whole disk is the same: $(sha256sum < "$W/copy.raw" | cut -c1-32)" || fail "landing: the copy differs"
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] && moving && ok "called off: the old server takes orders again, $(confirmed) so far" || fail "the old server did not go on"
+. "$(dirname "$0")/fence.sh"
 say "PASSED"
