@@ -18,6 +18,8 @@ use touchdown_wire::tunnel::{self, End, NAME, PORT};
 
 /// The number of the routes that lead back, and of the rule that has them used.
 const ROUTES: &str = "17462";
+/// On all that the tunnel itself sends.
+const OUTSIDE: u32 = 0x4000_0000;
 
 /// Opens this end, as the file says.
 pub fn open(path: &str) -> Result<Value> {
@@ -30,7 +32,8 @@ pub fn open(path: &str) -> Result<Value> {
         );
         run("ip", &["address", "replace", &format!("{address}/32"), "dev", "lo"], None)?;
     }
-    tunnel::listen(&end, PORT).context("this kernel's WireGuard")?;
+    tunnel::listen(&end, PORT, OUTSIDE).context("this kernel's WireGuard")?;
+    between_the_two(&end.card)?;
     tunnel::meet(&end, None)?;
     // People come from everywhere, and not only from where the routes would send them an answer by the tunnel.
     fs::write(format!("/proc/sys/net/ipv4/conf/{NAME}/rp_filter"), "2").context("rp_filter")?;
@@ -38,18 +41,46 @@ pub fn open(path: &str) -> Result<Value> {
     let (nft, iptables) = (has("nft"), has("iptables"));
     let who = who_goes_back(&end, nft || iptables);
     for one in &who {
-        let rule: Vec<&str> = one.iter().map(String::as_str).chain(["lookup", ROUTES, "priority", ROUTES]).collect();
-        // Those of an earlier try, as the kernel takes the same one twice.
-        while run("ip", &[&["rule", "del"], &rule[..]].concat(), None).is_ok() {}
-        run("ip", &[&["rule", "add"], &rule[..]].concat(), None)?;
+        look_up(one, ROUTES, ROUTES)?;
     }
     if nft {
-        run("nft", &["-f", "-"], Some(&settings::way_back(NAME, PORT, &end.addresses, true)))?;
+        run("nft", &["-f", "-"], Some(&settings::way_back(&end, true)))?;
     } else if iptables {
-        run("sh", &["-e"], Some(&settings::way_back(NAME, PORT, &end.addresses, false)))?;
+        run("sh", &["-e"], Some(&settings::way_back(&end, false)))?;
     }
     let let_in = let_in(nft, iptables)?;
     Ok(json!({"event": "tunnel", "let_in": let_in}))
+}
+
+/// Lets the tunnel's own packets go between the two servers. They come from the old one, whose address is one of this
+/// server's own now, and Linux takes such packets for forged, and would send the answers to itself. So what the tunnel sends
+/// does not look among this server's own addresses, for which that has to be the second place to look and no longer the
+/// first (as the kernel's own guide does for VRF). What else comes from outside with such an address is still dropped, by
+/// `settings::way_back`.
+fn between_the_two(card: &str) -> Result<()> {
+    for (what, value) in [("accept_local", "1"), ("rp_filter", "2")] {
+        fs::write(format!("/proc/sys/net/ipv4/conf/{card}/{what}"), value).with_context(|| what.to_owned())?;
+    }
+    look_up(&["fwmark".into(), format!("{OUTSIDE:#x}/{OUTSIDE:#x}")], "main", "1")?;
+    // Never without one that leads to its own addresses.
+    let there = run("ip", &["rule"], None)?;
+    if !there.lines().any(|line| line.starts_with("2:") && line.trim_end().ends_with("lookup local")) {
+        run("ip", &["rule", "add", "lookup", "local", "priority", "2", "protocol", "kernel"], None)?;
+    }
+    if there.lines().any(|line| line.starts_with("0:")) {
+        run("ip", &["rule", "del", "priority", "0"], None)?;
+    }
+    Ok(())
+}
+
+/// Has some packets look up their way in this table. The rule is said to be the kernel's own, as systemd-networkd takes all
+/// others away that it did not make.
+fn look_up(who: &[String], table: &str, place: &str) -> Result<()> {
+    let which = ["lookup", table, "priority", place, "protocol", "kernel"];
+    let rule: Vec<&str> = who.iter().map(String::as_str).chain(which).collect();
+    // That of an earlier try, as the kernel takes the same one twice.
+    while run("ip", &[&["rule", "del"], &rule[..]].concat(), None).is_ok() {}
+    run("ip", &[&["rule", "add"], &rule[..]].concat(), None).map(drop)
 }
 
 /// By which rule answers go back: those of marked connections, or, where nothing can mark them, all that this server says

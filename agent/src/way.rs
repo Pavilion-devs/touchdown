@@ -55,7 +55,7 @@ fn make(end: &End, ssh: &str) -> Result<()> {
     for (to, address) in own.iter_mut().zip(&end.addresses) {
         *to = u32::from_ne_bytes(address.octets());
     }
-    tunnel::listen(end, 0).context("the tunnel to the new server")?;
+    tunnel::listen(end, 0, 0).context("the tunnel to the new server")?;
     let number = |name: &str| -> Result<u32> {
         Ok(fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))?.trim().parse()?)
     };

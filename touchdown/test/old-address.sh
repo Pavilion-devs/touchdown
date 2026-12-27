@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Lands a server on real Virtax whose visitors know nothing but its old address.   old-address.sh BIN_DIR OUT_DIR SYSTEM
+# Lands a server on real Virtax whose visitors know nothing but its old address.   old-address.sh BIN_DIR OUT_DIR SYSTEM [docker]
 # The server has a fixed address on a network of its own, and the visitors come from another one. They wait as long as a browser
-# does, and write down each time that something went wrong.
+# does, and write down each time that something went wrong. With `docker` the service and its database are containers.
 SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
 case $SYSTEM in
   debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2;;
@@ -16,8 +16,8 @@ in_world ip addr add 192.0.2.1/24 dev st0; in_world ip link set st0 up; street i
 in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -A POSTROUTING -o up1 -j MASQUERADE; sudo ip route add 198.51.100.0/24 via 203.0.113.2
 NETWORK='{"version": 2, "ethernets": {"main": {"match": {"macaddress": "52:54:00:aa:bb:cc"}, "addresses": ["198.51.100.10/24"], "gateway4": "198.51.100.1", "nameservers": {"addresses": ["1.1.1.1"]}}}}'
 CARD="tap,ifname=lan0,script=no,downscript=no,model=virtio-net-pci,mac=52:54:00:aa:bb:cc"
-old_server "$URL" virtio-blk-pci "$CARD"; shop; clients
-say "== $SYSTEM, Linux $(old uname -r)"
+old_server "$URL" virtio-blk-pci "$CARD"; [ "${4:-}" = docker ] && docker_shop || shop; clients
+say "== $SYSTEM, Linux $(old uname -r)${4:+, with $4}"
 asks(){ street curl -s -m "${1:-5}" -o /dev/null -D - "http://$OLD_AT/" -d '' | tr -d '\r' | sed -n "s/^X-$2: //p"; }
 troubles(){ grep -c "^# [0-9]" "$O/clients.txt"; }; waited(){ grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1; }
 WAS=$(asks 5 Start); [ -n "$WAS" ] || fail "the old server does not say who it is"

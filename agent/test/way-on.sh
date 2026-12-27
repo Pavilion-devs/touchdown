@@ -55,8 +55,9 @@ soon is old || fail "people do not reach the old server: $(visit)"
 hex(){ base64 -d <<< "$1" | od -An -v -tx1 | tr -d ' \n'; }; A=$(wg genkey); B=$(wg genkey); PSK=$(hex "$(wg genkey)")
 end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","addresses":["%s"]}' "$(hex "$1")" "$(hex "$(wg pubkey <<< "$2")")" "$PSK" "$NEW:17462" "$3" $OLD; }
 end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
-on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"
+for _ in 1 2; do on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"; done # twice, as at a second start of the unit
 is old || fail "the new server's end leads people away before the landing"
+[ "$(on new ip rule | grep -c -E "lookup (local|main|17462)")" = 4 ] || fail "the new server's rules: $(on new ip rule)"
 say "      it has: $(old 'for p in nft iptables; do command -v $p; done; modinfo -F filename wireguard' | tr '\n' ' ')"
 remains(){ old "ls -d /sys/class/net/touchdown /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-* /etc/systemd/system/*/touchdown-* 2> /dev/null; tc filter show dev $C2 ingress 2> /dev/null"; }
 
@@ -82,6 +83,17 @@ while True: d, a = s.recvfrom(100); s.sendto(d + a[0].encode(), a)" & sleep .5
 U=$(on visitor python3 -c "
 import socket
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.sendto(b'hi ', ('$OLD', 5353)); print(s.recvfrom(100)[0].decode())"); [ "$U" = "hi $VISITOR" ] && on visitor ping -c 1 -W 2 $OLD > /dev/null && ok "UDP and pings are passed on as well" || fail "UDP or pings: $U"
+cat > "$W/claim.py" <<'P' # FROM TO PORT WORD: sends a word that claims to come from somebody else
+import socket, struct, sys
+f, t, port, word = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4].encode()
+s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW)
+s.sendto(struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28 + len(word), 0, 0, 64, 17, 0, socket.inet_aton(f), socket.inet_aton(t)) + struct.pack("!HHHH", 5000, port, 8 + len(word), 0) + word, (t, 0))
+P
+on new timeout 6 python3 -uc "
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$NEW', 5353))
+while True: print(s.recv(100).decode())" > "$O/claims.txt" & sleep .5; for who in "$OLD the-old-server" "198.51.100.9 somebody"; do sudo python3 "$W/claim.py" ${who% *} $NEW 5353 "${who#* }"; done
+soon grep -q somebody "$O/claims.txt" && ! grep -q the-old-server "$O/claims.txt" && ok "a packet from outside that only claims to come from the old server is dropped" || fail "who claims to be the old server is listened to: $(cat "$O/claims.txt")"
 for _ in $(seq 40); do is new || fail "one of many was not served"; done; V=$(old '/root/touchdown-agent visitors'); [ "$(of "$V" number)" -ge 40 ] || fail "it does not count who comes: $V"
 [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] && old true && ok "$(of "$V" number) connections were counted. The new address works beside it, and we still reach the old server ourselves" || fail "the new address, or the old server for us"
 

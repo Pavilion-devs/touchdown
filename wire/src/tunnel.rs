@@ -80,6 +80,7 @@ mod linux {
         pub const PRIVATE: u16 = 3;
         pub const FLAGS: u16 = 5;
         pub const PORT: u16 = 6;
+        pub const MARK: u16 = 7;
         pub const PEERS: u16 = 8;
         pub const REPLACE_PEERS: u32 = 1;
     }
@@ -110,8 +111,9 @@ mod linux {
         pub sent: u64,
     }
 
-    /// Makes this end, which waits at `port`, or at any with nought. It meets nobody yet.
-    pub fn listen(end: &End, port: u16) -> io::Result<()> {
+    /// Makes this end, which waits at `port`, or at any with nought, and marks what it sends with `mark`. It meets nobody
+    /// yet.
+    pub fn listen(end: &End, port: u16, mark: u32) -> io::Result<()> {
         remove()?;
         // This has the kernel load its module, if it has one.
         ip(&["link", "add", "dev", NAME, "type", "wireguard"])?;
@@ -120,6 +122,7 @@ mod linux {
             put(&mut say, device::NAME, &name());
             put(&mut say, device::PRIVATE, &seal::key(&end.private)?);
             put(&mut say, device::PORT, &port.to_ne_bytes());
+            put(&mut say, device::MARK, &mark.to_ne_bytes());
             Guard::open()?.ask(SET_DEVICE, false, &say)?;
             let card = std::fs::read_to_string(format!("/sys/class/net/{}/mtu", end.card)).unwrap_or_default();
             // A card that takes longer packets than the way to the other server is no help.

@@ -37,6 +37,14 @@ start_old(){ # how qemu calls its disk, and its network
   for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
   old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$(dirname "$0")/orders.py" || fail "the order service"; }
+docker_shop(){ # the same in two containers, one for the orders and one for the database, which has a volume of its own
+  old 'cat > /root/orders.py; export DEBIAN_FRONTEND=noninteractive; systemctl disable -q --now postgresql; apt-get install -y -qq docker.io > /dev/null 2>&1; set -e; mkdir -p /root/shop; mv /root/orders.py /root/shop/
+    sed -i "s/\"dbname=postgres\"/\"host=db dbname=postgres user=postgres password=shop\"/" /root/shop/orders.py
+    printf "FROM python:3.13-alpine\nRUN pip install -q psycopg2-binary\nCOPY orders.py /\nCMD [\"python3\", \"/orders.py\"]\n" > /root/shop/Dockerfile
+    docker network create shop; docker run -q -d --name db --network shop --restart always -e POSTGRES_PASSWORD=shop -v orders:/var/lib/postgresql/data postgres:17-alpine
+    docker build -q -t shop /root/shop; until docker exec db pg_isready -q -h 127.0.0.1 -U postgres; do sleep .5; done; docker exec db psql -U postgres -qc "create table orders (id bigserial primary key, note text)"
+    docker run -q -d --name shop --network shop --restart always -p 80:80 shop; sync' < "$(dirname "$0")/orders.py" > "$O/docker.txt" 2>&1 || fail "the containers: $(tail -3 "$O/docker.txt")"
+  ASK='docker exec db psql -U postgres -qAtc "select id from orders"'; }
 clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
   : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec $FOLK python3 "$(dirname "$0")/client.py" "http://$OLD_AT/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
   for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
@@ -52,7 +60,7 @@ approach(){ # name, more words: starts a move, with its orders on file 3, and wa
   E=$(event copied 400) || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
 traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service /sys/class/net/touchdown /etc/systemd/system/*touchdown-way-on.service /etc/systemd/system/*/touchdown-way-on.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
 judge(){ # what the clients were told, held against what the new server has
-  new "cd /; su postgres -c \"psql -qAtc 'select id from orders'\"" > "$O/there.txt" || fail "asking the new server for its orders"
+  new "${ASK:-cd /; su postgres -c \"psql -qAtc 'select id from orders'\"}" > "$O/there.txt" || fail "asking the new server for its orders"
   python3 "$(dirname "$0")/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || bad "$(cat "$O/judged.txt")"; }
 steps(){ # tells of a landing
   say "      nobody was served for $(jq -r '.pause_ms/100|round/10' <<< "$1") s: $(jq -r '.steps|to_entries|map("\(.key|rtrimstr("_ms")|gsub("_";" ")) \(.value/10|round/100)")|join(", ")' <<< "$1") s"; }
