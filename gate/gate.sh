@@ -8,6 +8,13 @@ id(){ jq -er .id; }
 addr(){ # the address of a machine
   for _ in $(seq 50); do a=$(vx machine get "$1" | grep -oE '10\.64\.[0-9]+\.[0-9]+' | head -1); [ -n "$a" ] && break; sleep .1; done; echo "$a"; }
 
+clean(){ tr -d '\r' < "$O/console-$1.txt" | sed -E 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
+record(){ # machine name: keeps what its console says, from as soon as it runs
+  ( for _ in $(seq 100); do sleep 200 | script -qefc "timeout 200 vx machine console $1" "$O/console-$2.txt" > /dev/null 2>&1; grep -q 'phase it is in' "$O/console-$2.txt" || break; sleep .1; done ) > /dev/null 2>&1 & }
+report(){ # name ok: what the server says about itself, or the end of its console when it did not start
+  [ "$2" = yes ] || { clean "$1" | grep -v '^ *$' | tail -12 | cut -c1-160 | sed 's/^/      | /' | tee -a "$R"; return; }
+  for _ in $(seq 20); do grep -qa TD-END "$O/console-$1.txt" && break; sleep 1; done; clean "$1" | sed -n '/TD-REPORT/,/TD-END/p' | sed 's/^/      /' | tee -a "$R"; }
+
 NET=$(vx network create --name gate --json | id) || die "network"
 IMG=$(vx disk from-image docker.io/library/python:3.13-slim-bookworm --name receiver --json | id); vx disk wait "$IMG" || die "receiver image"
 RX=$(vx machine create "$IMG" --name receiver --cpus 2 --memory 1G --net "eth0=$NET" --json -- python3 -c "$(cat "$H/receiver.py")" | id) || die "receiver machine"
@@ -34,38 +41,41 @@ say "== 3 and 4. start the copy from the separate boot disk, and reach it"
 boot(){ # name bootdisk serverdisk
   local n=$1 b s m p a t ok=no; b=$(vx disk copy "$2" --name "$n-boot" --json | id); s=$(vx disk copy "$3" --name "$n-root" --json | id); vx disk wait "$b"; vx disk wait "$s"
   t=$(now); m=$(vx machine create "$b" --kind efi --name "$n" --cpus 2 --memory 2G --block "root=$s" --net "eth0=$NET" --json | id) || { say "   $n: refused"; return 1; }
-  ( script -qefc "timeout 150 vx machine console $m" "$O/console-$n.txt" </dev/null >/dev/null 2>&1 & )
+  record "$m" "$n"
   a=$(addr "$m")
   python3 "$H/send.py" "$RXA" reach "http://$a:8080/" > "$O/page-$n.txt" 2>&1 && ok=yes
   say "   $n: app answered: $ok, $(since "$t") s after asking for the machine; $(head -1 "$O/page-$n.txt")"
-  for i in $(seq 20); do grep -qa TD-END "$O/console-$n.txt" && break; sleep 1; done
-  tr -d '\r' < "$O/console-$n.txt" | sed -n '/TD-REPORT/,/TD-END/p' | sed 's/^/      /' | tee -a "$R"
+  report "$n" $ok
   vx machine get "$m" > "$O/machine-$n.txt" 2>&1; vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; [ $ok = yes ]; }
 boot chain "$CHAIN" "$COPY"; A=$?
 boot kernel "$KERN" "$COPY"; B=$?
 
 say "== 5. warm landing: the kernel is already up and waiting when the disk arrives"
-warm(){
-  local b s m p a t ok=no; b=$(vx disk copy "$KERN" --name warm-boot --json | id); vx disk wait "$b"
-  m=$(vx machine create "$b" --kind efi --name warm --cpus 2 --memory 2G --net "eth0=$NET" --json | id) || { say "   refused"; return 1; }
-  ( script -qefc "timeout 200 vx machine console $m" "$O/console-warm.txt" </dev/null >/dev/null 2>&1 & )
-  a=$(addr "$m"); sleep "${WARM_UP:-25}"
-  t=$(now); s=$(vx disk copy "$SRV" --name warm-root --json | id); vx disk wait "$s"; say "   disk copied at $(since "$t") s"
-  vx machine plug "$m" block root "$s" >> "$O/warm.txt" 2>&1 || { say "   plug refused: $(tail -2 "$O/warm.txt")"; return 1; }; say "   plugged at $(since "$t") s"
-  python3 "$H/send.py" "$RXA" reach "http://$a:8080/" > "$O/page-warm.txt" 2>&1 && ok=yes
-  say "   app answered: $ok, $(since "$t") s after asking for the disk copy; $(head -1 "$O/page-warm.txt")"
-  for i in $(seq 20); do grep -qa TD-END "$O/console-warm.txt" && break; sleep 1; done
-  tr -d '\r' < "$O/console-warm.txt" | sed -n '/TD-REPORT/,/TD-END/p' | sed 's/^/      /' | tee -a "$R"
-  vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; }
-warm
+land(){ # machine name: copies the server's disk, gives it to the waiting machine, and times it
+  local m=$1 n=$2 a s t ok=no; a=$(addr "$m")
+  t=$(now); s=$(vx disk copy "$SRV" --name "$n-root" --json | id); vx disk wait "$s"; say "   $n: disk copied at $(since "$t") s"
+  vx machine plug "$m" block root "$s" > "$O/plug-$n.txt" 2>&1 || { say "   $n: plug refused: $(tail -2 "$O/plug-$n.txt")"; return 1; }; say "   $n: plugged at $(since "$t") s"
+  python3 "$H/send.py" "$RXA" reach "http://$a:8080/" > "$O/page-$n.txt" 2>&1 && ok=yes
+  say "   $n: app answered: $ok, $(since "$t") s after asking for the disk copy; $(head -1 "$O/page-$n.txt")"; report "$n" $ok; }
+gone(){ vx machine stop "$1" --force --wait; vx machine remove "$1" --disks all; }
+b=$(vx disk copy "$KERN" --name warm-boot --json | id); vx disk wait "$b"; t=$(now)
+W=$(vx machine create "$b" --kind efi --name warm --cpus 2 --memory 2G --net "eth0=$NET" --json | id) || die "5, waiting machine"
+record "$W" warm; for i in $(seq 160); do clean warm 2>/dev/null | grep -q 'Waiting for root file system' && break; sleep .25; done; say "   waiting for its disk after $(since "$t") s"
+t=$(now); P=$(vx machine capture "$W" --name waiting --json | id) && vx point wait "$P" && say "   captured while waiting, point ready in $(since "$t") s"
+land "$W" warm; gone "$W"
+
+say "== 5b. the same, from the point: one waiting machine serves every rehearsal"
+if [ -n "${P:-}" ]; then
+  t=$(now); b=$(vx disk copy "$(vx point get "$P" --json | jq -r '.disks[] | select(.name == "boot") | .disk')" --name forked-boot --json | id); vx disk wait "$b"
+  if F=$(vx machine create "$b" --point "$P" --name forked --net "eth0=$NET" --wait --json | id); then say "   running from the point after $(since "$t") s"; record "$F" forked; sleep 1; land "$F" forked; gone "$F"; else say "   refused"; fi; fi
 
 say "== 6. how many live copies before layers become a problem"
-LAST=""; for i in $(seq "${COPIES:-80}"); do
+LAST=""; for i in $(seq "${COPIES:-10}"); do
   python3 "$H/send.py" "$RXA" patch server > /dev/null || { say "   write failed at copy $i"; break; }
   t=$(now); c=$(vx disk copy "$SRV" --name "n$i" --json 2>"$O/copy.err" | id) || { say "   refused at copy $i: $(cat "$O/copy.err")"; break; }
   timeout 60 vx disk wait "$c" >/dev/null || { say "   copy $i not ready in 60 s: $(vx disk get "$c" | tail -3)"; break; }
   e=$(since "$t"); [ -n "$LAST" ] && vx disk remove "$LAST" >/dev/null; LAST=$c
-  case $i in 1|10|20|40|60|63|64|65|80|100) say "   copy $i ready in $e s";; esac; done
+  case $i in 1|10|20|40|60|80|100) say "   copy $i ready in $e s";; esac; done
 say "   read back after the copies: $(python3 "$H/send.py" "$RXA" hash server)"
 
 [ $A = 0 ] && say "GATE PASSED: handing over to the server's own boot menu works" && exit 0

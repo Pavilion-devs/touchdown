@@ -17,7 +17,7 @@ def reach(url, longest): # the page at url, as soon as something answers there
     return {"error": "nothing answers at " + url}
 def serve(c):
     f = c.makefile("rwb"); q = json.loads(f.readline())
-    if q["do"] == "reach": f.write(json.dumps(reach(q["disk"], 120)).encode() + b"\n"); f.flush(); return
+    if q["do"] == "reach": f.write(json.dumps(reach(q["disk"], 75)).encode() + b"\n"); f.flush(); return
     dev = device(q["disk"]); a = {"device": dev}
     if dev and q["do"] in ("write", "patch", "hash"):
         fd = os.open(dev, os.O_RDWR); size = os.lseek(fd, 0, 2); a["size"] = size; t = time.time()

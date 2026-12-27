@@ -4,7 +4,9 @@ set -euo pipefail
 V=${VIRTAX_VERSION:-0.1.22}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
 mkdir -p "$D" "$HOME/.local/bin"; cd "$D"
 read -r NIC IP < <(ip route get 1.1.1.1 | sed -nE 's/.* dev ([^ ]+) .*src ([^ ]+).*/\1 \2/p')
-FREE=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9); POOL=40 # a sparse file: it takes what is written
+free(){ df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9; }
+for _ in $(seq 180); do [ "$(free)" -ge 30 ] && break; sleep 1; done # on a runner, space is still being cleared
+FREE=$(free); POOL=40 # a sparse file: it takes what is written
 echo "card $NIC, free disk ${FREE} GiB, pool ${POOL} GiB, kernel $(uname -r)"
 [ "$FREE" -ge 30 ] || { echo "too little free disk"; exit 1; }
 

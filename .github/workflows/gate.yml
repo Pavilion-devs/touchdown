@@ -18,7 +18,8 @@ jobs:
       - name: Machine
         run: |
           uname -r; nproc; free -h | sed -n 2p; ls -l /dev/kvm; df -h / | tail -1
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup; df -h / | tail -1
+          # space for the pool, freed while the next steps run
+          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
       - name: Tools
         run: |
           sudo apt-get update -qq
