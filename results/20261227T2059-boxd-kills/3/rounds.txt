@@ -1,0 +1,70 @@
+1 power 309 ms: nothing heard, unsure
+2 watchdog 206 ms: stays, stays
+3 connection 305 ms: nothing heard, stays
+4 connection 356 ms: nothing heard, stays
+5 late 261 ms: held, stays, stays
+6 agent 283 ms: nothing heard, stays
+7 late 18 ms: held, stays, stays
+8 agent 296 ms: nothing heard, stays
+9 receiver 289 ms: nothing heard, stays
+10 agent 60 ms: nothing heard, stays
+11 power 25 ms: nothing heard, stays
+12 agent 150 ms: nothing heard, stays
+13 late 171 ms: held, stays, stays
+14 connection 29 ms: nothing heard, stays
+15 agent 203 ms: nothing heard, stays
+16 connection 298 ms: nothing heard, stays
+17 watchdog 112 ms: stays, stays
+18 power 153 ms: nothing heard, unsure
+19 connection 271 ms: nothing heard, stays
+20 late 265 ms: held, stays, stays
+21 watchdog 281 ms: stays, stays
+22 receiver 180 ms: nothing heard, stays
+23 power 275 ms: nothing heard, unsure
+24 power 285 ms: nothing heard, unsure
+25 power 25 ms: nothing heard, stays
+26 receiver 287 ms: nothing heard, stays
+27 late 212 ms: held, stays, stays
+28 receiver 239 ms: nothing heard, stays
+29 late 276 ms: held, stays, stays
+30 late 26 ms: held, stays, stays
+31 agent 353 ms: nothing heard, stays
+32 agent 225 ms: nothing heard, stays
+33 agent 255 ms: nothing heard, stays
+34 watchdog 227 ms: stays, stays
+35 agent 71 ms: nothing heard, stays
+36 receiver 261 ms: nothing heard, stays
+37 watchdog 221 ms: stays, stays
+38 agent 352 ms: held, nothing heard, stays
+39 late 290 ms: held, stays, stays
+40 power 333 ms: nothing heard, unsure
+41 agent 288 ms: nothing heard, stays
+42 agent 279 ms: nothing heard, stays
+43 late 321 ms: held, stays, stays
+44 watchdog 293 ms: stays, stays
+45 watchdog 307 ms: stays, stays
+46 watchdog 109 ms: stays, stays
+47 connection 294 ms: nothing heard, stays
+48 connection 320 ms: nothing heard, stays
+49 watchdog 351 ms: stays, stays
+50 agent 287 ms: nothing heard, stays
+51 watchdog 110 ms: stays, stays
+52 agent 290 ms: nothing heard, stays
+53 agent 295 ms: nothing heard, stays
+54 late 7 ms: held, stays, stays
+55 connection 299 ms: nothing heard, stays
+56 connection 76 ms: nothing heard, stays
+57 agent 165 ms: nothing heard, stays
+58 connection 92 ms: nothing heard, stays
+59 receiver 337 ms: nothing heard, stays
+60 power 222 ms: nothing heard, unsure
+61 agent 239 ms: nothing heard, stays
+62 power 241 ms: nothing heard, unsure
+63 connection 308 ms: nothing heard, stays
+64 power 133 ms: nothing heard, unsure
+65 watchdog 281 ms: stays, stays
+66 agent 193 ms: nothing heard, stays
+67 late 288 ms: held, stays, stays
+68 receiver 143 ms: nothing heard, stays
+69 late 20 ms: held, stays, stays
+70 connection 325 ms: held, nothing heard, stays
