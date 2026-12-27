@@ -24,7 +24,7 @@ pub struct Facts {
     pub mounts: Vec<Mount>,
     pub fstab: Vec<Wanted>,
     pub checks: Vec<Check>,
-    /// What a copy waited for until it had all that the old server has, the last first.
+    /// What a copy waited for until it had all that the old server has, the longest first.
     pub chain: Vec<Step>,
 }
 

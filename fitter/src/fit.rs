@@ -455,11 +455,13 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
             changes.extend(said);
         }
         network(&order.facts, &mut changes)?;
+        clock.step("network");
         old_address(&order.facts, &mut changes)?;
+        clock.step("old address");
         old_host(&mut changes)?;
         postgresql(&order.facts, &mut changes)?;
     }
-    clock.step("settings");
+    clock.step("old host");
     let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes)? };
     clock.step("drivers");
     let start = boot(place, &order.facts.kernel, &mut changes)?;

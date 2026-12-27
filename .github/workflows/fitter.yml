@@ -13,20 +13,17 @@ env:
   RUST: "1.100"
   TARGET: x86_64-unknown-linux-musl
 jobs:
-  fitter:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - name: Tools
         run: |
-          # space for three servers and their copies, freed while the next steps run
-          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
           rustup toolchain install "$RUST" --profile minimal --component clippy --target "$TARGET" --no-self-update & a=$!
-          sudo apt-get update -qq; sudo apt-get install -y -qq musl-tools qemu-system-x86 qemu-utils ovmf mtools dosfstools fdisk grub-efi-amd64-bin grub-common jq > /dev/null
-          sudo chmod 666 /dev/kvm # which installing QEMU sets back
-          wait $a; df -h / | tail -1
+          sudo apt-get update -qq; sudo apt-get install -y -qq musl-tools mtools dosfstools fdisk grub-efi-amd64-bin grub-common > /dev/null
+          wait $a
       - uses: actions/cache@v4
         with:
           path: |
@@ -39,14 +36,33 @@ jobs:
           cargo +$RUST test --release --locked --target $TARGET -p touchdown-fitter
           cargo +$RUST build --release --locked --target $TARGET -p touchdown-fitter
           mkdir -p bin; cp target/$TARGET/release/touchdown-fitter bin/; bash fitter/boot/make.sh bin/touchdown-boot.img; ls -l bin
-      # All three at once: each is mostly waiting.
-      - name: Fit stubborn servers
+      - uses: actions/upload-artifact@v4
+        with: { name: bin, path: bin/ }
+  fit:
+    needs: build
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian-12, ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: bin }
+      - name: Tools
         run: |
-          for d in debian-12 ubuntu-22.04 ubuntu-24.04; do bash fitter/test/fit.sh bin out/$d $d > $d.log 2>&1 & done; wait
-          cat debian-12.log ubuntu-22.04.log ubuntu-24.04.log; [ "$(grep -l PASSED out/*/results.txt | wc -l)" = 3 ]
+          # space for a server and its copies, freed while the next steps run
+          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf mtools dosfstools jq > /dev/null
+          sudo chmod 666 /dev/kvm; chmod +x bin/*; df -h / | tail -1
+      - name: Fit a stubborn server
+        run: bash fitter/test/fit.sh bin out ${{ matrix.system }}
       - name: Summary
         if: always()
-        run: (echo '```'; cat out/*/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
+        run: (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: fitter, path: out/ }
+        with: { name: "${{ matrix.system }}", path: out/ }

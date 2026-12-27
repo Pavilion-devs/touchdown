@@ -13,8 +13,8 @@ pub struct Unit {
     pub after: Vec<String>,
 }
 
-/// Shorter ones are not worth a word.
-const SHORT: u64 = 200_000;
+/// Shorter ones are not worth a word, but for the longest.
+const SHORT: f32 = 0.2;
 
 /// Reads what `systemctl show` says of all units.
 pub fn read(said: &str) -> BTreeMap<String, Unit> {
@@ -37,8 +37,8 @@ pub fn read(said: &str) -> BTreeMap<String, Unit> {
     all
 }
 
-/// The way back from the one of `wanted` that was done last, among those that were by `until`: each time to the last of
-/// those that it had to wait for. What took long on this way is what the whole start took long for.
+/// What a start waited for, the longest first. That is the way back from the one of `wanted` that was done last, among
+/// those that were by `until`: each time to the last of those that it had to wait for.
 pub fn chain(all: &BTreeMap<String, Unit>, wanted: &[&str], until: u64) -> Vec<Step> {
     let last = |names: &mut dyn Iterator<Item = &str>, until: u64| {
         let done = names.filter_map(|name| all.get_key_value(name)).filter(|(_, unit)| unit.done <= until);
@@ -48,12 +48,12 @@ pub fn chain(all: &BTreeMap<String, Unit>, wanted: &[&str], until: u64) -> Vec<S
     let mut seen = BTreeSet::new();
     let mut at = last(&mut wanted.iter().copied(), until);
     while let Some((name, unit)) = at.filter(|(name, _)| seen.insert(*name)) {
-        let took = unit.done - unit.began;
-        if took >= SHORT {
-            steps.push(Step { name: name.clone(), seconds: took as f32 / 1e6 });
-        }
+        steps.push(Step { name: name.clone(), seconds: (unit.done - unit.began) as f32 / 1e6 });
         at = last(&mut unit.after.iter().map(String::as_str), unit.began);
     }
+    steps.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    let worth_a_word = steps.iter().filter(|step| step.seconds >= SHORT).count();
+    steps.truncate(worth_a_word.max(1));
     steps
 }
 
@@ -87,6 +87,11 @@ mod tests {
         let steps = chain(&all, &["later.service", "shop.service", "missing.service"], 5_000_000);
         let steps: Vec<(&str, f32)> = steps.iter().map(|step| (step.name.as_str(), step.seconds)).collect();
         assert_eq!(steps, [("db.service", 2.98), ("setup.service", 0.5)]);
+        assert_eq!(chain(&all, &["basic.target"], 5_000_000).len(), 1);
+        // Of those that are all short the longest is said.
+        let short = read(&[unit("a.service", 10, 20, 0, "b.service"), unit("b.service", 1, 9, 0, "")].join("\n"));
+        assert_eq!(chain(&short, &["a.service"], 50)[0].name, "a.service");
+        assert_eq!(chain(&short, &["a.service"], 50).len(), 1);
         assert!(chain(&all, &["never.service"], 5_000_000).is_empty());
     }
 }
