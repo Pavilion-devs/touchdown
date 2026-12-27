@@ -293,9 +293,9 @@ fn end_unsaid(unsaid: &[Unsaid]) {
         let (own, far) = both(one);
         // An address that is not in this network cannot be spoken from, and is that of another one.
         let Some(socket) = from.entry(own).or_insert_with(|| raw(own).ok()) else { continue };
-        let (_, [begins, ends, _]) = *one;
-        // The other is where this began. Only if they had heard that, and it was not known here yet, they are where it ends.
-        for at in [Some(begins), (begins != ends).then_some(ends)].into_iter().flatten() {
+        // The other is where it began. Only if they had heard that, and it was not known here yet, they are where it ends.
+        // If they are in between, their computer asks where that end belongs, and the new server answers that it is over.
+        for at in one.1 {
             let (packet, (to, size)) = (over(one, at), address(far));
             // SAFETY: the packet and the address live across the call, and the sizes are theirs.
             unsafe {
@@ -319,12 +319,10 @@ fn both((who, _): &Unsaid) -> (IpAddr, IpAddr) {
 
 /// A packet that ends a connection at this place of what was said in it.
 fn over(one: &Unsaid, at: u32) -> Vec<u8> {
-    const RESET_AND_ACK: u8 = 0x14;
-    let (who, [_, _, heard]) = one;
-    let mut packet = who[8].to_ne_bytes().to_vec();
+    const RESET: u8 = 4;
+    let mut packet = one.0[8].to_ne_bytes().to_vec();
     packet.extend(at.to_be_bytes());
-    packet.extend(heard.to_be_bytes());
-    packet.extend([5 << 4, RESET_AND_ACK, 0, 0, 0, 0, 0, 0]);
+    packet.extend([0, 0, 0, 0, 5 << 4, RESET, 0, 0, 0, 0, 0, 0]);
     let mut summed = packet.clone();
     match both(one) {
         (IpAddr::V4(own), IpAddr::V4(far)) => summed.extend([own.octets(), far.octets()].concat()),
@@ -426,17 +424,17 @@ mod tests {
         let mut who = [0; 10];
         (who[0], who[4], who[8], who[9]) =
             (word([198, 51, 100, 10]), word([192, 0, 2, 7]), word([0, 80, 0xc3, 0x50]), 4);
-        let one = (who, [0xffff_fff0, 5, 77]);
+        let one = (who, [0xffff_fff0, 5]);
         assert_eq!(both(&one), ("198.51.100.10".parse().unwrap(), "192.0.2.7".parse().unwrap()));
         let packet = over(&one, one.1[0]);
-        assert_eq!(packet[..14], [0, 80, 0xc3, 0x50, 0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 77, 0x50, 0x14]);
+        assert_eq!(packet[..14], [0, 80, 0xc3, 0x50, 0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 0, 0x50, 4]);
         // What was summed with its own sum in it gives nought, which is how a receiver checks it.
         let summed = [&packet[..], &[198, 51, 100, 10, 192, 0, 2, 7, 0, 6, 0, 20]].concat();
         assert_eq!((packet.len(), checksum(&summed)), (20, 0));
 
         (who[0], who[3], who[4], who[7], who[9]) =
             (word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 1]), word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 2]), 6);
-        assert_eq!(both(&(who, [0; 3])), ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap()));
+        assert_eq!(both(&(who, [0; 2])), ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap()));
     }
 
     #[test]

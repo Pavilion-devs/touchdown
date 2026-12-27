@@ -56,11 +56,11 @@ static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
 const UNDECIDED: u32 = 0;
 /// What the server still said to others when nothing got out any more, by connection: where in it that begins and where it
-/// ends, and up to where the server had heard the other. So the agent can end each at the very place where the other is.
+/// ends. So the agent can end each at the very place where the other is.
 /// By both addresses, that of the server first, both ports, and the version of IP. All but the version and the values are as
 /// in a packet. When there is no more room, the others are left to the kernel.
 #[btf_map]
-static UNSAID: HashMap<[u32; 10], [u32; 3], 16384> = HashMap::new();
+static UNSAID: HashMap<[u32; 10], [u32; 2], 16384> = HashMap::new();
 
 const PASS: i32 = 1;
 const DROP: i32 = 0;
@@ -121,7 +121,7 @@ fn note(packet: NonNull<__sk_buff>) -> Option<()> {
     if protocol != TCP {
         return None;
     }
-    let [ports, begins, heard]: [u32; 3] = ctx.load(ports_at).ok()?;
+    let [ports, begins]: [u32; 2] = ctx.load(ports_at).ok()?;
     let [words, flags]: [u8; 2] = ctx.load(ports_at + 12).ok()?;
     // Whoever only just knocks does so again, and would take an end for a refusal.
     if flags & SYN != 0 {
@@ -131,19 +131,24 @@ fn note(packet: NonNull<__sk_buff>) -> Option<()> {
     let headers = ports_at as u32 + u32::from(words >> 4) * 4;
     let begins = u32::from_be(begins);
     let ends = begins.wrapping_add(ctx.len().wrapping_sub(headers)).wrapping_add(u32::from(flags & FIN));
+    // Nothing was said, as when one side asks whether the other is still there. That is also asked from another place. The
+    // kernel ends such a connection by itself, as somebody still has it.
+    if begins == ends {
+        return None;
+    }
     if let Some(kept) = UNSAID.get_ptr_mut(&who) {
         // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
         let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;
         // SAFETY: the map gave the place. If two processors write at once, one of them counts, and it is said again soon.
         unsafe {
-            let [first, last, _] = core::ptr::read_volatile(kept);
+            let [first, last] = core::ptr::read_volatile(kept);
             let first = if earlier(begins, first) { begins } else { first };
             let last = if earlier(last, ends) { ends } else { last };
-            core::ptr::write_volatile(kept, [first, last, u32::from_be(heard)]);
+            core::ptr::write_volatile(kept, [first, last]);
         }
         return Some(());
     }
-    UNSAID.insert(&who, &[begins, ends, u32::from_be(heard)], 0).ok()
+    UNSAID.insert(&who, &[begins, ends], 0).ok()
 }
 
 /// Whether a packet has nothing to do with what the server did for others. None when it is too short to tell.

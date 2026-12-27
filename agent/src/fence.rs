@@ -185,18 +185,18 @@ impl Fence {
     /// Puts it up or opens it, for as long as nothing is decided.
     pub fn raise(&mut self, up: bool) -> Result<()> {
         ensure!(!up || self.undecided(), "the landing was called off, as the server had been held for too long");
-        self.raised.set(0, &u32::from(up), 0)?;
-        if !up && self.undecided() {
-            // It says all of this again, and then it gets out.
+        if up {
+            // Of an earlier try, after which this server went on. So whoever knocked then got in here, and what was not said
+            // was said again. Now, and not when that ended, as a processor may have been in the middle of adding to it.
             let mut unsaid = unsaid()?;
             for who in unsaid.keys().flatten().collect::<Vec<_>>() {
                 let _ = unsaid.remove(&who);
             }
+            if way::there() {
+                way::forget()?;
+            }
         }
-        if !up && self.undecided() && way::there() {
-            // This server goes on, so whoever knocked meanwhile gets in here when they do so again.
-            way::forget()?;
-        }
+        self.raised.set(0, &u32::from(up), 0)?;
         Ok(())
     }
 
@@ -225,11 +225,11 @@ impl Fence {
 }
 
 /// What the kernel's part keeps of a connection on which something was said that did not get out, as `fence.rs` there has it.
-pub type Unsaid = ([u32; 10], [u32; 3]);
+pub type Unsaid = ([u32; 10], [u32; 2]);
 const UNSAID: &str = "UNSAID";
 
 /// All that was said to others while nothing got out.
-pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 3]>> {
+pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 2]>> {
     Ok(Map::HashMap(MapData::from_pin(Path::new(PINS).join(UNSAID)).context(UNSAID)?).try_into()?)
 }
 
