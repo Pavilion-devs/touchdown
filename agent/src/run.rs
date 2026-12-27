@@ -147,14 +147,21 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let mut orders = Orders::listen();
     let mut told = Instant::now();
     let began = Instant::now();
+    // The first round of a large disk takes hours, so an order to stop does not wait for its end.
+    let mut stopped = false;
     let round = copier.round(&mut |done, of| {
-        ensure!(!orders.ended(), "told to stop before the first round was done");
+        stopped = orders.stopped();
+        ensure!(!stopped, "told to stop");
         if told.elapsed() > Duration::from_secs(1) {
             told = Instant::now();
             say(json!({"event": "progress", "done": done, "of": of}));
         }
         Ok(())
-    })?;
+    });
+    if stopped {
+        return Ok(());
+    }
+    let round = round?;
     say(json!({"event": "copied", "sent": round.sent, "seconds": began.elapsed().as_secs_f32()}));
 
     let mut state = State {
@@ -192,10 +199,11 @@ impl Orders {
         }
     }
 
-    /// Whether the input has ended, for when there is no time for an order.
-    fn ended(&mut self) -> bool {
+    /// Whether there was an order to stop, or the input has ended. Other orders are kept for later.
+    fn stopped(&mut self) -> bool {
         loop {
             match self.from.try_recv() {
+                Ok(order) if order == "stop" => return true,
                 Ok(order) => self.early.push_back(order),
                 Err(why) => return why == TryRecvError::Disconnected,
             }

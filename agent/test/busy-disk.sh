@@ -66,4 +66,9 @@ echo thaw >&3; C=$(event thawed 10); [ "$(of "$C" held)" = False ] && ok "and th
 echo land >&3; event landed 60 2 > /dev/null || fail "third landing"; moving && fail "writes went on during the third landing"
 pkill -TERM -f 'touchdown-agent watchdog'; kill -9 $A; sleep .2; moving && ok "the agent was killed while it held the server, and the server went on" || fail "the server stands still after the agent was killed"
 sleep .3; pgrep -f 'touchdown-agent watchdog' > /dev/null && fail "the watchdog outlived the agent"
+
+start 3; event linked 20 > /dev/null || fail "third move"; echo cut >&3; echo stop >&3
+for _ in $(seq 60); do kill -0 $A 2> /dev/null || break; sleep .05; done; kill -0 $A 2> /dev/null && fail "told to stop in the first round, the agent goes on"
+wait $A || fail "the agent takes an order to stop for a failure"; grep -q '"event":"copied"' "$E" && fail "the first round was over too soon to test this"
+moving && ok "an order to stop ends the first round at once" || fail "the server stands still after the stop"
 say "PASSED"
