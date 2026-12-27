@@ -88,8 +88,11 @@ pub struct Rules {
     pub small: u64,
     /// Freeze after this many rounds even if they do not get small.
     pub most_rounds: u32,
-    /// The most that is read into memory during a freeze.
+    /// The most that is read into memory during a freeze, at the first try. Every other one may take twice as much as
+    /// the one before, as a server that writes a lot never leaves little.
     pub most_left: u64,
+    /// The most that is ever read into memory.
+    pub most_memory: u64,
     pub longest_freeze: Duration,
     /// How often to try a cut before giving up.
     pub tries: u32,
@@ -104,6 +107,7 @@ impl Default for Rules {
             small: 16 << 20,
             most_rounds: 12,
             most_left: 128 << 20,
+            most_memory: 1 << 30,
             longest_freeze: Duration::from_secs(5),
             tries: 5,
             // After this long Linux itself takes a request as failed.
@@ -120,7 +124,7 @@ pub struct Round {
     pub sent: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Cut {
     /// How long the server's writes were held, or are held so far when they still are.
     pub frozen: Duration,
@@ -128,6 +132,8 @@ pub struct Cut {
     pub left: u64,
     pub hash: Hash,
     pub tries: u32,
+    /// Why the try before this one was not good, if there was one.
+    pub why: String,
 }
 
 /// How far a round has got: chunks done, chunks in all.
@@ -214,11 +220,15 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     pub fn cut(&mut self, freezer: &mut dyn Freezer, hold: bool) -> Result<Cut> {
         let mut why = String::new();
         for tries in 1..=self.rules.tries {
+            let mut last = u64::MAX;
             for _ in 0..self.rules.most_rounds {
                 freezer.settle()?;
-                if self.round(&mut |_, _| Ok(()))?.sent <= self.rules.small {
+                let sent = self.round(&mut |_, _| Ok(()))?.sent;
+                // More rounds do not help when each takes as long as the one before.
+                if sent <= self.rules.small || sent > last / 4 * 3 {
                     break;
                 }
+                last = sent;
             }
             // The receiver reads back what it has so far, so that it has little left to do while the server is held.
             // Not if the link broke at the end of the last round: some of what was sent is then still to be sent again.
@@ -239,7 +249,8 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             let tried = if hold {
                 self.cut_and_hold(freezer, began)
             } else {
-                self.cut_and_go_on(freezer, began)
+                let most_left = self.rules.most_left << (tries - 1).min(16);
+                self.cut_and_go_on(freezer, began, most_left.min(self.rules.most_memory))
             };
             match tried {
                 Ok(Ok((left, frozen, hash))) => {
@@ -248,6 +259,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                         left,
                         hash,
                         tries,
+                        why,
                     });
                 }
                 Ok(Err(reason)) => why = reason,
@@ -270,10 +282,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         &mut self,
         freezer: &mut dyn Freezer,
         began: Instant,
+        most_left: u64,
     ) -> Result<Result<(u64, Option<Duration>, Hash), String>> {
         self.marks.take(&mut self.dirty)?;
         let left = self.dirty.count();
-        if left * CHUNK as u64 > self.rules.most_left {
+        if left * CHUNK as u64 > most_left {
             return Ok(Err(format!("{left} chunks were left to read")));
         }
         let mut last = self.dirty.take();

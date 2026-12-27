@@ -149,6 +149,13 @@ fn read_number(path: &Path) -> Result<u64> {
     Ok(text.trim().parse()?)
 }
 
+/// How much memory the server could give without missing it, in bytes.
+pub fn free_memory() -> Result<u64> {
+    let all = fs::read_to_string("/proc/meminfo")?;
+    let line = all.lines().find_map(|line| line.strip_prefix("MemAvailable:")).context("/proc/meminfo")?;
+    Ok(line.trim().trim_end_matches(" kB").parse::<u64>()? << 10)
+}
+
 fn numbers(text: &str) -> Result<(u32, u32)> {
     let (major, minor) = text.trim().split_once(':').context("a device without a number")?;
     Ok((major.parse()?, minor.parse()?))

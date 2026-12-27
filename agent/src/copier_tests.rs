@@ -427,6 +427,25 @@ fn a_cut_that_is_let_through_had_no_write_in_its_freeze() {
 }
 
 #[test]
+fn a_server_that_writes_a_lot_gets_its_cut_too() {
+    let mut most = 0;
+    for seed in 0..50 {
+        let world = World::new(seed);
+        let mut copier = copier(&world);
+        copier.rules.most_left = CHUNK as u64;
+        copier.round(&mut |_, _| Ok(())).unwrap();
+        world.borrow_mut().calm = 1;
+        world.borrow_mut().busy = 12;
+        let cut = copier.cut(&mut FakeFreezer(world.clone()), false).unwrap();
+        assert!(cut.tries == 1 || cut.why.contains("left to read"), "{cut:?}");
+        most = most.max(cut.tries);
+        let world = world.borrow();
+        assert!(world.copy == world.at_freeze, "seed {seed}");
+    }
+    assert!((3..10).contains(&most), "{most} tries at the most");
+}
+
+#[test]
 fn a_freeze_that_ran_out_is_tried_again() {
     let world = World::new(9);
     let mut copier = copier(&world);

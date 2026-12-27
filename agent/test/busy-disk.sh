@@ -45,7 +45,7 @@ for i in 1 2 3; do
   mkdir -p "$W/m1" "$W/m2"; mount -o ro "${L}p1" "$W/m1"; mount -o ro "${L}p2" "$W/m2"
   got1=$((10#$(tail -1 "$W/m1/log" | cut -c1-12))); got2=$((10#$(tail -1 "$W/m2/log" | cut -c1-12))); umount "$W/m1" "$W/m2"; losetup -d "$L"
   [ $got1 -ge $before1 ] && [ $got2 -ge $before2 ] || fail "cut $i lacks confirmed writes: $got1 of $before1, $got2 of $before2"
-  ok "cut $i: both filesystems clean, all confirmed writes there; writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms, $(of "$C" left) chunks left, try $(of "$C" tries)"; done
+  ok "cut $i: both filesystems clean, all confirmed writes there; writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms, $(of "$C" left) chunks left, try $(of "$C" tries) $(of "$C" why)"; done
 moving || fail "the server did not go on after the cuts"
 A1=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A1" seconds) s, no write went unseen; the kernel left out one copy of a program $(of "$A1" left_out) times" || fail "audit"
 say "      tracking costs $(bpftool -j prog show 2> /dev/null | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin) if p.get("name","").startswith(("issued_","completed_"))]; print(sum(x.get("run_time_ns",0) for x in p) // max(1, max(x.get("run_cnt",0) for x in p)))' 2> /dev/null || echo "?") ns for each request on this machine"
