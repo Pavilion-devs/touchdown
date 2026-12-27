@@ -47,6 +47,7 @@ M=$(of "$E" machine); [ "$(left shop)" = 0 ] && [ "$(vx machine list --label tou
 sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server still serves"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2:8080/ && bad "the old shop still serves"
 [ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one is silent to all, and lets us in" || bad "the old server"
 new 'systemd-analyze; systemd-analyze critical-chain orders.service; systemd-analyze blame | head -20; tail -n 30 /var/log/postgresql/*.log; journalctl -b -o short-monotonic -u touchdown-report -u orders -u postgresql@* -u ssh -u networking --no-pager' > "$O/start.txt" 2>&1 # where the time goes
+[[ $(new 'journalctl -b --no-pager -u postgresql@15-main; systemctl show -P MainPID postgresql@15-main; head -1 /run/postgresql/15-main.pid') != *"not our child"* ]] && ok "systemd looks after PostgreSQL as on any server" || bad "systemd does not look after PostgreSQL: $(new 'journalctl -b --no-pager -u postgresql@15-main' | tail -5)"
 # By itself the old server would not start again, moved or not: it waits for the disk that is gone.
 old "sed -i '/0dead000/s/defaults/nofail,x-systemd.device-timeout=1s/' /etc/fstab; grep -q '0dead000.*nofail' /etc/fstab; sync" || bad "mending the old server's mount"
 old 'systemctl reboot' 2>/dev/null & new 'systemctl reboot' 2>/dev/null; sleep 8; t=$(now); for _ in $(seq 120); do new true 2>/dev/null && break; sleep .5; done

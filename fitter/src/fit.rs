@@ -462,9 +462,9 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         postgresql(&order.facts, &mut changes)?;
     }
     clock.step("old host");
-    let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes)? };
-    clock.step("drivers");
+    let made = if order.bare { BTreeMap::new() } else { drivers(order, images, &mut changes, &mut clock)? };
     let start = boot(place, &order.facts.kernel, &mut changes)?;
+    clock.step("boot menu");
     let known = Known { start, images: made };
     if let Some(before) = &order.known {
         ensure!(
@@ -478,11 +478,12 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         run(&["/bin/sh", "-c", fix]).with_context(|| format!("the fix `{fix}`"))?;
         changes.push(format!("ran `{fix}`"));
     }
+    clock.step("fixes");
     if order.report {
         report(order)?;
     }
     write(FITTED, &order.id, 0o644)?;
-    clock.step("rest");
+    clock.step("report");
     Ok(Fitted { changes, known, took: clock.1 })
 }
 
@@ -672,7 +673,15 @@ fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
 
 fn enable(name: &str, unit: &str) -> Result<()> {
     write(&format!("/etc/systemd/system/{name}"), unit, 0o644)?;
-    run(&["systemctl", "enable", "--quiet", name]).map(drop)
+    // As `systemctl enable` does, which takes a while each time.
+    for target in unit.lines().filter_map(|line| line.strip_prefix("WantedBy=")).flat_map(str::split_whitespace) {
+        let folder = format!("/etc/systemd/system/{target}.wants");
+        fs::create_dir_all(&folder)?;
+        let link = format!("{folder}/{name}");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(format!("/etc/systemd/system/{name}"), link)?;
+    }
+    Ok(())
 }
 
 /// Turns off what belongs to the place where the server was.
@@ -718,7 +727,12 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
 
 /// Virtax's disks need drivers that a server on other disks may have left out of its start-up image. Answers the images
 /// that were there by their hashes, and whether another took its place.
-fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTreeMap<String, bool>> {
+fn drivers(
+    order: &Order,
+    images: &str,
+    changes: &mut Vec<String>,
+    clock: &mut Clock,
+) -> Result<BTreeMap<String, bool>> {
     let kernels: Vec<String> =
         files("/boot", "").into_iter().filter(|path| path.starts_with("/boot/vmlinuz-")).collect();
     let age = |path: &&String| fs::metadata(path).and_then(|is| is.modified()).ok();
@@ -749,6 +763,7 @@ fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTr
             None => lacks_drivers(kernel, Some(&image))?,
         };
         seen.insert(was, another);
+        clock.step("old start-up image");
         if !another {
             continue;
         }
@@ -768,6 +783,7 @@ fn drivers(order: &Order, images: &str, changes: &mut Vec<String>) -> Result<BTr
         }
         changes
             .push(format!("the start-up image of {kernel} was made again, as it lacked the drivers of Virtax's disks"));
+        clock.step("new start-up image");
     }
     Ok(seen)
 }
