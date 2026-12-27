@@ -254,7 +254,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {
                     if self.audit > 0 && self.copier.audit()? {
-                        say(json!({"event": "audited", "seconds": audited.elapsed().as_secs_f32()}));
+                        say(json!({"event": "audited", "seconds": audited.elapsed().as_secs_f32(),
+                            "left_out": self.copier.left_out()?}));
                         audited = Instant::now();
                     }
                     if rounds.elapsed() > Duration::from_secs(1) {

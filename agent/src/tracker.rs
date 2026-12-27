@@ -45,8 +45,8 @@ pub struct Tracker {
     chunks: u64,
     /// Ranges read so far.
     read: u64,
-    /// Requests that may have written anywhere, at the time of the last look.
-    unknown: u64,
+    /// Raw commands at the time of the last look.
+    raw: u64,
     /// The programs, to ask the kernel how often it left one out.
     asked: Vec<OwnedFd>,
     /// Keeps the programs attached, and lets them go with the agent, however it ends.
@@ -54,7 +54,7 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    /// From when this answers, every write to the disk is marked, or known to have been missed.
+    /// From when this answers, every write to the disk is marked.
     pub fn start(server: &Server) -> Result<Self> {
         let chunks = wire::chunks(server.size);
         let device = server::kernel_number(server.number);
@@ -80,36 +80,26 @@ impl Tracker {
             .context("loading the tracker into the kernel; is this run as root?")?;
         let mut asked = Vec::new();
         // The end of a request before its start, so that none is seen to start and not to end.
-        for (program, event) in [("completed", "block_rq_complete"), ("issued", "block_rq_issue")] {
+        let events = [("completed", "block_rq_complete"), ("issued", "block_rq_issue")];
+        for (program, event) in events.iter().flat_map(|(program, event)| (1..=3).map(move |copy| (format!("{program}_{copy}"), *event))) {
             let program: &mut RawTracePoint = programs
-                .program_mut(program)
+                .program_mut(&program)
                 .context("a program is missing")?
                 .try_into()?;
             program.load().with_context(|| format!("the kernel refused the tracker's program for {event}"))?;
             program.attach(event).with_context(|| format!("attaching the tracker to {event}"))?;
             asked.push(program.fd()?.as_fd().try_clone_to_owned()?);
         }
-        let mut tracker = Self {
+        Ok(Self {
             marks: Shared::new(&programs, "MARKS", chunks as usize)?,
             ranges: Shared::new(&programs, "RANGES", MOST_RANGES as usize)?,
             counts: Shared::new(&programs, "COUNTS", 1)?,
             chunks,
             read: 0,
-            unknown: 0,
+            raw: 0,
             asked,
             _programs: programs,
-        };
-        tracker.unknown = tracker.unknown()?;
-        Ok(tracker)
-    }
-
-    /// Requests that the kernel did not show to a program, and raw commands that may have written anything.
-    fn unknown(&self) -> Result<u64> {
-        let mut unknown = self.counts[0].raw.load(Ordering::SeqCst);
-        for program in &self.asked {
-            unknown += left_out(program)?;
-        }
-        Ok(unknown)
+        })
     }
 
     /// Writes to every filesystem on the disk and looks for the mark, as there are disks and drivers whose writes the
@@ -197,15 +187,20 @@ impl Marks for Tracker {
                 }
             }
         }
-        let unknown = self.unknown()?;
-        if unknown != self.unknown {
-            self.unknown = unknown;
+        let raw = self.counts[0].raw.load(Ordering::SeqCst);
+        if raw != self.raw {
+            // They may have written anywhere.
+            self.raw = raw;
             into.add_run(0, self.chunks);
         }
         // The disk is read only after the marks are down.
         fence(Ordering::SeqCst);
         ensure!(self.counts[0].lost.load(Ordering::SeqCst) == 0, "the tracker lost sight of a write");
         Ok(())
+    }
+
+    fn left_out(&self) -> Result<u64> {
+        self.asked.iter().map(left_out).sum()
     }
 }
 

@@ -67,7 +67,7 @@ jobs:
       - name: Lint
         run: cargo +$RUST clippy --release --locked --target $TARGET --all-targets -- -D warnings
       - name: Test
-        if: always()
+        if: success() || failure() # and not when cancelled
         run: cargo +$RUST test --release --locked --target $TARGET
 
   busy-disk:

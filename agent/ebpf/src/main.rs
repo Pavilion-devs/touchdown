@@ -73,8 +73,8 @@ pub struct Range {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Counts {
-    /// Requests marked when they were handed to the disk, and when the disk had done them. The agent writes to the disk
-    /// itself before it starts, and expects to see both go up.
+    /// Requests marked when they were handed to the disk, and when the disk had done them, by each program that saw them.
+    /// The agent writes to the disk itself before it starts, and expects to see both go up.
     pub issued: u64,
     pub completed: u64,
     /// Ranges added to `RANGES` since the start.
@@ -95,27 +95,43 @@ static RANGES: Array<Range, { MOST_RANGES as usize }, MAPPED> = Array::new();
 #[btf_map]
 static COUNTS: Array<Counts, 1, MAPPED> = Array::new();
 
-// These are raw tracepoints. The kernel leaves out a program on a plain one when an interrupt brings it up while any such
-// program runs on the same processor, and Linux 5.15 and 6.1 do so without a word. A raw one is not left out by 5.15, and
-// by later ones only while that same program runs, which the kernel counts and the agent looks at.
-#[raw_tracepoint(tracepoint = "block_rq_issue")]
-pub fn issued(ctx: RawTracePointContext) -> i32 {
-    if let Some(counts) = mark(ctx.arg(0), None) {
-        // SAFETY: the map gave the place.
-        unsafe { add(&raw mut (*counts).issued) };
-    }
-    0
-}
+/// Every program is there three times, because the kernel does not start one that is running on the same processor already:
+/// one that an interrupt brings up in the middle of it is left out, on a busy disk about once a second.
+///
+/// What runs on a processor can be interrupted by a soft interrupt, and that by a hard one, and each is inside one program
+/// at a time. So when a request comes up, no more than two of the three are held up below it, and the third marks it. This
+/// holds on every kernel that does not switch tasks inside a tracepoint, and Linux 5.15 to 6.8 do not. Linux 7.0 may. There
+/// it would take three programs that were each stopped halfway on one processor, and the agent's audit is what is left.
+///
+/// They are raw tracepoints, as the kernel leaves out one on a plain tracepoint while any other such program runs, also
+/// those of other tools, and then three of them are no better than one.
+macro_rules! programs {
+    ($($issued:ident $completed:ident)*) => {$(
+        #[raw_tracepoint(tracepoint = "block_rq_issue")]
+        pub fn $issued(ctx: RawTracePointContext) -> i32 {
+            if let Some(counts) = mark(ctx.arg(0), None) {
+                // SAFETY: the map gave the place.
+                unsafe { add(&raw mut (*counts).issued) };
+            }
+            0
+        }
 
-/// Runs before anyone who waits for the request hears that it is done.
-#[raw_tracepoint(tracepoint = "block_rq_complete")]
-pub fn completed(ctx: RawTracePointContext) -> i32 {
-    // A disk may do a request in parts, and the third argument is how many bytes of it are done now.
-    if let Some(counts) = mark(ctx.arg(0), Some(ctx.arg(2))) {
-        // SAFETY: the map gave the place.
-        unsafe { add(&raw mut (*counts).completed) };
-    }
-    0
+        /// Runs before anyone who waits for the request hears that it is done.
+        #[raw_tracepoint(tracepoint = "block_rq_complete")]
+        pub fn $completed(ctx: RawTracePointContext) -> i32 {
+            // A disk may do a request in parts, and the third argument is how many bytes of it are done now.
+            if let Some(counts) = mark(ctx.arg(0), Some(ctx.arg(2))) {
+                // SAFETY: the map gave the place.
+                unsafe { add(&raw mut (*counts).completed) };
+            }
+            0
+        }
+    )*};
+}
+programs! {
+    issued_1 completed_1
+    issued_2 completed_2
+    issued_3 completed_3
 }
 
 /// Reads a field of one of the kernel's own structs.

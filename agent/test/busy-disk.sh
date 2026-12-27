@@ -25,6 +25,7 @@ SRC=$(losetup -fP --show "$W/src.img"); DST=$(losetup -f --show "$W/dst.img"); m
 mkdir "$W/one"; mkfs.ext4 -q "${SRC}p1"; mkfs.ext4 -q "${SRC}p2"; mount -o discard "${SRC}p1" "$W/one"; mkdir "$W/one/two" "$W/two"; mount "${SRC}p2" "$W/one/two"; mount --bind "$W/one/two" "$W/two"
 cp -a /usr/lib/python3* /usr/include "$W/one/" 2>/dev/null; sync
 python3 "$H/writer.py" "$W/one" "$W/ack1" & python3 "$H/writer.py" "$W/one/two" "$W/ack2" & sleep 1
+sysctl -qw kernel.bpf_stats_enabled=1 # has the kernel time every program
 "$BIN/touchdown-agent" check "$W/one" >> "$R" || fail "check"
 "$BIN/touchdown-receiver" 127.0.0.1:9000 2> "$O/receiver.txt" & sleep .3
 
@@ -44,8 +45,8 @@ for i in 1 2 3; do
   [ $got1 -ge $before1 ] && [ $got2 -ge $before2 ] || fail "cut $i lacks confirmed writes: $got1 of $before1, $got2 of $before2"
   ok "cut $i: both filesystems clean, all confirmed writes there; writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms, $(of "$C" left) chunks left, try $(of "$C" tries)"; done
 moving || fail "the server did not go on after the cuts"
-A1=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A1" seconds) s, no write went unseen" || fail "audit"
-
+A1=$(event audited 60) && ok "audit: the whole disk read again in $(of "$A1" seconds) s, no write went unseen; the kernel left out one copy of a program $(of "$A1" left_out) times" || fail "audit"
+say "      tracking costs $(bpftool -j prog show 2> /dev/null | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin) if p.get("name","").startswith(("issued_","completed_"))]; print(sum(x.get("run_time_ns",0) for x in p) // max(1, max(x.get("run_cnt",0) for x in p)))' 2> /dev/null || echo "?") ns for each request on this machine"
 echo land >&3; C=$(event landed 60) || fail "landing"
 moving && fail "writes went on during the landing"
 same && ok "landing: writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms so far, and all $MB MiB are the same: $(head -c $((MB << 20)) "$W/dst.img" | sha256sum | cut -c1-32)" || fail "landing: the copy differs"

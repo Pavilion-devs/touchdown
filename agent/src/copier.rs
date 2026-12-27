@@ -29,6 +29,10 @@ pub trait Disk {
 pub trait Marks {
     /// Moves every mark into `into`. Fails when a write may have gone unmarked.
     fn take(&mut self, into: &mut Chunks) -> Result<()>;
+    /// How often the kernel left out one of the programs that mark, where another was there to do it.
+    fn left_out(&self) -> Result<u64> {
+        Ok(0)
+    }
     /// Gives the disk a moment to report a write.
     fn wait(&self) {
         thread::sleep(Duration::from_millis(1));
@@ -370,6 +374,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         }
         self.audit_at = (first + count) % chunks;
         Ok(self.audit_at == 0)
+    }
+
+    /// See `Marks::left_out`.
+    pub fn left_out(&self) -> Result<u64> {
+        self.marks.left_out()
     }
 
     /// Bytes sent so far.
