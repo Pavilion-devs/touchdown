@@ -310,7 +310,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             let pace = MOST_DATA as f64 / self.audit.max(1) as f64;
             let wait = Duration::from_secs_f64(pace.min(1.0));
             match self.orders.next(wait).as_deref() {
-                Some("cut" | "land") if !self.ready() => {}
+                Some("cut" | "land") if !self.ready()? => {}
                 Some("cut") => {
                     let cut = self.copier.cut(self.freezer, false)?;
                     self.report("cut", &cut);
@@ -380,13 +380,24 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         Ok(())
     }
 
+    /// Has the copy catch up first when something is to run before the server is held. What that does is to be as fresh as
+    /// it can be: a database goes on writing, and has more to go through again with every second.
+    fn nearly(&mut self) -> Result<()> {
+        if !self.before.is_empty() {
+            // If the link breaks, the cut finds that out too, and tries again.
+            self.copier.catch_up(self.freezer)?;
+        }
+        Ok(())
+    }
+
     /// Whether there can be a cut now.
-    fn ready(&self) -> bool {
+    fn ready(&mut self) -> Result<bool> {
+        self.nearly()?;
         let ran = self.before();
         if let Err(why) = &ran {
             say(json!({"event": "unable", "why": format!("{why:#}")}));
         }
-        ran.is_ok()
+        Ok(ran.is_ok())
     }
 
     /// Makes the last cut, and holds the server from then on.
@@ -401,6 +412,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// Lands with a fence in place, so that another can take the server's place. Answers whether to go on afterwards,
     /// which is not so once that is done.
     fn leave(&mut self, longest: Duration) -> Result<bool> {
+        self.nearly()?;
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
         let built = self.before().and_then(|()| Fence::build(&ssh, &self.receiver)).and_then(|fence| {

@@ -270,7 +270,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
     }
 
     /// Gets the copy as close to the disk as it will get while the server writes. Answers nothing if the link broke.
-    fn catch_up(&mut self, freezer: &mut dyn Freezer) -> Result<Option<()>> {
+    pub fn catch_up(&mut self, freezer: &mut dyn Freezer) -> Result<Option<()>> {
         let mut last = u64::MAX;
         // The first time, the receiver may have the whole disk to read back, which takes long. So that comes before the
         // rounds that count.
