@@ -1,0 +1,41 @@
+name: gate
+on:
+  push:
+    paths: ["gate/**", ".github/workflows/gate.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Machine
+        run: |
+          uname -r; nproc; free -h | sed -n 2p; ls -l /dev/kvm; df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server jq bc qemu-utils gdisk mtools dosfstools grub-efi-amd64-bin grub-common >/dev/null
+      - name: Install Virtax, and make the disks beside it
+        run: |
+          sudo bash gate/disks.sh /var/tmp/disks > disks.log 2>&1 & p=$!
+          bash gate/install.sh
+          wait $p && tail -5 disks.log || { cat disks.log; exit 1; }
+      - name: The gate
+        run: bash gate/gate.sh /var/tmp/disks out
+      - name: Logs
+        if: always()
+        run: |
+          mkdir -p out; cat out/results.txt >> "$GITHUB_STEP_SUMMARY" || true
+          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
+          for f in $(sudo ls -t /run/virtax/vmm/ 2>/dev/null | grep log$ | head -6); do echo "--- $f"; sudo tail -60 "/run/virtax/vmm/$f"; done > out/vmm.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gate, path: out/ }
