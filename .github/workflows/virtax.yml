@@ -56,10 +56,20 @@ jobs:
           sudo bash touchdown/test/world.sh 10
           CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
       - name: Rehearse the landing of a stubborn server, and land
-        run: timeout 1200 bash touchdown/test/rehearse.sh bin out/rehearse
+        run: timeout 900 bash touchdown/test/rehearse.sh bin out/rehearse
+      - run: sudo chmod -R a+rX out
+        if: always()
+      - uses: actions/upload-artifact@v4 # now, as logs only come when all is over
+        if: always()
+        with: { name: rehearse, path: out/rehearse/ }
       - name: Land when things go wrong
         if: success() || failure() # each of them says something of its own
         run: timeout 1200 bash touchdown/test/go-around.sh bin out/go-around
+      - run: sudo chmod -R a+rX out
+        if: always()
+      - uses: actions/upload-artifact@v4 # now, as logs only come when all is over
+        if: always()
+        with: { name: go-around, path: out/go-around/ }
       - name: Copy a running server into Virtax
         if: success() || failure()
         run: timeout 1200 bash touchdown/test/into-virtax.sh bin out/copy

@@ -5,7 +5,8 @@ set -uo pipefail
 BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -8 "$O/events.txt" "$O/touchdown.err" "$O/orders.err" 2>/dev/null | cut -c1-300; vx machine list; vx disk list; vx port list; exit 1; }
-trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"' EXIT
+trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"; sweep' EXIT
+sweep(){ for m in $(vx machine list --json | jq -r ".. | .id? // empty"); do vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; done > /dev/null 2>&1; } # a server that landed stays, and the next test wants its name
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
 old(){ ssh $KEY -p 2222 root@203.0.113.2 "$@"; }
 new(){ sudo ip netns exec world ssh $KEY -p "$PORT" root@203.0.113.1 "$@"; }

@@ -67,8 +67,21 @@ options:
   --memory MIB      memory of the copy's machine (as much as SERVER has)
   --json            every event as a line of JSON";
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(why) => {
+            eprintln!("touchdown: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(run());
+    // A thread may still wait for the next order, which would only come when somebody types one.
+    runtime.shutdown_background();
+    code
+}
+
+async fn run() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let options = match Options::read(&words) {
         Ok(options) => options,
