@@ -7,6 +7,10 @@
 //! Both go by the decision that also puts the fence up for good (`fence.rs`), and do nothing before that. From then on
 //! nothing for this server reaches its own programs or its firewall any more, but for what keeps it on its network, the
 //! connection by which it is told what to do, and the tunnel itself.
+//!
+//! While the server is held, `way_on` notes who knocks. Their system would knock again after 1, 3, 7 and 15 seconds, so
+//! somebody who comes 5 seconds before the new server opens could wait for 2 more, and in a longer pause for 16. So the
+//! agent knocks for them as soon as it is open.
 #![no_std]
 #![no_main]
 
@@ -48,6 +52,15 @@ static OWN: Global<[u32; 8]> = Global::new([0; 8]);
 #[btf_map]
 static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
+/// The fence's own, too: anything but nought while nobody gets in.
+#[btf_map]
+static RAISED: Array<u32, 1> = Array::new();
+/// The first packet of each connection that somebody tried to make meanwhile: how many words of 4 bytes it has, and those.
+/// By who sent it, to which address, and both ports. When there is no more room, the others knock again by themselves.
+#[btf_map]
+static KNOCKS: HashMap<[u32; 3], [u32; 1 + MOST], 4096> = HashMap::new();
+/// The longest that both headers can be, without options of IP, which nobody uses.
+const MOST: usize = 20;
 /// Anything but nought once the new server lets the tunnel in. Until then nothing goes there: WireGuard would answer that
 /// the server cannot be reached, and that ends a visitor's try, who would else come again in a second.
 #[btf_map]
@@ -64,15 +77,57 @@ const UDP: u8 = 17;
 
 #[classifier]
 pub fn way_on(ctx: TcContext) -> i32 {
+    // SAFETY: the maps gave the places, which others may write to meanwhile.
+    let set = |map: &Array<u32, 1>| map.get_ptr(0).is_some_and(|it| unsafe { core::ptr::read_volatile(it) } != 0);
+    let open = committed() && set(&OPEN);
     // What is not passed on goes its way, up to the fence.
-    if !committed() || OPEN.get_ptr(0).is_none_or(|open| unsafe { core::ptr::read_volatile(open) } == 0) {
+    if !open && !set(&RAISED) {
         return TC_ACT_UNSPEC;
     }
-    match goes_on(&ctx) {
-        // SAFETY: plain numbers.
-        Some(true) => unsafe { bpf_redirect(TUNNEL.load(), 0) as i32 },
-        _ => TC_ACT_UNSPEC,
+    let Some((true, first)) = goes_on(&ctx) else { return TC_ACT_UNSPEC };
+    if !open {
+        if first {
+            let _ = knock(&ctx);
+        }
+        return TC_ACT_UNSPEC;
     }
+    if first {
+        count();
+    }
+    // SAFETY: plain numbers.
+    unsafe { bpf_redirect(TUNNEL.load(), 0) as i32 }
+}
+
+/// Keeps the first packet of a connection. None if it is an unusual one.
+#[inline(always)]
+fn knock(ctx: &TcContext) -> Option<()> {
+    const IPV4_WITHOUT_OPTIONS: u8 = 0x45;
+    const SMALLEST: usize = 10;
+    if ctx.load::<u8>(ETHERNET).ok()? != IPV4_WITHOUT_OPTIONS {
+        return None;
+    }
+    let start: [u32; SMALLEST] = ctx.load(ETHERNET).ok()?;
+    let words = 5 + usize::from(ctx.load::<u8>(ETHERNET + 20 + 12).ok()? >> 4);
+    let mut kept = [0; 1 + MOST];
+    kept[0] = words as u32;
+    let mut at = 0;
+    while at < MOST {
+        if at < SMALLEST {
+            kept[1 + at] = start[at];
+        } else if at < words {
+            kept[1 + at] = ctx.load(ETHERNET + at * 4).ok()?;
+        }
+        at += 1;
+    }
+    const NEW: u64 = 1;
+    const ANY: u64 = 0;
+    let who = [start[3], start[4], start[5]];
+    if KNOCKS.insert(&who, &kept, NEW).is_ok() {
+        // The agent sends it past this program.
+        count();
+        return Some(());
+    }
+    KNOCKS.insert(&who, &kept, ANY).ok()
 }
 
 #[classifier]
@@ -110,11 +165,12 @@ fn own(address: u32) -> bool {
     found
 }
 
-/// Whether a packet that arrived at the card is for the new server. None when it is too short to tell.
+/// Whether a packet that arrived at the card is for the new server, and whether it is the first of a connection. None when
+/// it is too short to tell.
 #[inline(always)]
-fn goes_on(ctx: &TcContext) -> Option<bool> {
+fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
     if u16::from_be(ctx.load(12).ok()?) != IPV4 || !own(ctx.load(ETHERNET + 16).ok()?) {
-        return Some(false);
+        return None;
     }
     let first: u8 = ctx.load(ETHERNET).ok()?;
     let ports_at = ETHERNET + usize::from(first & 15) * 4;
@@ -124,30 +180,25 @@ fn goes_on(ctx: &TcContext) -> Option<bool> {
     let (friend, far) = (FRIEND.load(), FAR.load());
     // The later parts of a packet that was cut do not say which port they are for.
     if u16::from_be(ctx.load(ETHERNET + 6).ok()?) & 0x1fff != 0 {
-        return Some(!(protocol == UDP && is(&far)));
+        return Some((!(protocol == UDP && is(&far)), false));
     }
     if protocol == ICMP {
         // It may be about a connection that this server still has.
-        return Some(!is(&friend) && !is(&far));
+        return Some((!is(&friend) && !is(&far), false));
     }
     if protocol != TCP && protocol != UDP {
-        return Some(true);
+        return Some((true, false));
     }
     let ports: [u8; 4] = ctx.load(ports_at).ok()?;
     let (source, target) = (u16::from_be_bytes([ports[0], ports[1]]), u16::from_be_bytes([ports[2], ports[3]]));
     if protocol == UDP {
         const DHCP: u16 = 68;
-        return Some(target != DHCP && !(is(&far) && source == far.port));
-    }
-    if is(&friend) && target == friend.port {
-        return Some(false);
+        return Some((target != DHCP && !(is(&far) && source == far.port), false));
     }
     const SYN_AND_ACK: u8 = 0x12;
     const SYN: u8 = 0x02;
-    if ctx.load::<u8>(ports_at + 13).ok()? & SYN_AND_ACK == SYN {
-        count();
-    }
-    Some(true)
+    let first = ctx.load::<u8>(ports_at + 13).ok()? & SYN_AND_ACK == SYN;
+    Some((!(is(&friend) && target == friend.port), first))
 }
 
 /// Two processors may count two connections as one, which is as good for knowing whether people still come.

@@ -45,7 +45,7 @@ old_server(){ # url, how qemu calls its disk, and its network: starts an old ser
   start_old "$2" "$3"
   old 'cloud-init status --wait > /dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
 start_old(){ # how qemu calls its disk, and its network
-  sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1024 -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
+  sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m "${OLD_MEMORY:-1024}" -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
     -drive if=none,id=d,file="$W/old.raw",format=raw,cache=none,discard=unmap -device "$1,drive=d,bootindex=1" \
     -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "$2" || fail "qemu"
   for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }

@@ -15,7 +15,7 @@ for n in $(seq "$ROUNDS"); do
   echo rehearse >&3; E=$(event rehearsed 500) || fail "round $n: the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "round $n: the rehearsal does not pass: $E"
   delay=$((RANDOM % 6000)); RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
   # From the moment on that the old server is about to be held, as before that there is nothing to break.
-  echo land >&3; event waiting 60 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
+  echo land >&3; event waiting 200 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
   far=$(tail -1 "$O/events.txt" | jq -r .event)
   case $what in
     touchdown) kill -9 $T;; connection) pkill -9 -P $T;; machine) vx machine stop "$M" --force > /dev/null 2>&1;; receiver) vx machine stop "$RX" --force > /dev/null 2>&1;;

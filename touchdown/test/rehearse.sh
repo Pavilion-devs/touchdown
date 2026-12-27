@@ -44,8 +44,10 @@ judge
 [ "$(grep -c '"event":"before"' "$O/events.txt")" = 3 ] && ok "PostgreSQL wrote out what it had before each cut, in $(jq -r 'select(.event == "before") | .seconds*100|round/100' "$O/events.txt" | tr '\n' ' ')s" || bad "what is to run before a cut"
 M=$(of "$E" machine); [ "$(left shop)" = 0 ] && [ "$(vx machine list --label touchdown-server=shop --json | jq -r '.. | .id? // empty')" = "$M" ] && [ "$(vx machine list --json | jq '[.. | .id? // empty] | length')" = 1 ] \
   && ok "on Virtax there is the new server, and nothing else of the move" || bad "$(left shop) things are left: $(vx machine list; vx disk list; vx network list)"
-sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server still serves"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2:8080/ && bad "the old shop still serves"
-[ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one is silent to all, and lets us in" || bad "the old server"
+# Who answers at the old address says when it started, by the kernel's number for that.
+led(){ local at; for _ in $(seq 40); do at=$(sudo ip netns exec world curl -s -m 3 -o /dev/null -D - http://203.0.113.2/ -d '' | tr -d '\r' | sed -n 's/^X-Start: //p'); [ -n "$at" ] && break; sleep .5; done; [ -n "$at" ] && [ "$at" = "$(new cat /proc/sys/kernel/random/boot_id)" ]; }
+led && [ "$(sudo ip netns exec world curl -s -m 5 http://203.0.113.2:8080/)" = "the shop is open" ] && ok "who still comes to the old address gets to the new server, and to its shop" || bad "the old address does not lead to the new server"
+[ "$(old 'hostname; [ -e /etc/touchdown-fence/committed ] && echo fenced' | tr '\n' ' ')" = "old-server fenced " ] && ok "the old one knows that it moved, and lets us in" || bad "the old server"
 new 'systemd-analyze; systemd-analyze critical-chain orders.service; systemd-analyze blame | head -20; tail -n 30 /var/log/postgresql/*.log; journalctl -b -o short-monotonic -u touchdown-report -u orders -u postgresql@* -u ssh -u networking --no-pager' > "$O/start.txt" 2>&1 # where the time goes
 [[ $(new 'journalctl -b --no-pager -u postgresql@15-main; systemctl show -P MainPID postgresql@15-main; head -1 /run/postgresql/15-main.pid') != *"not our child"* ]] && ok "systemd looks after PostgreSQL as on any server" || bad "systemd does not look after PostgreSQL: $(new 'journalctl -b --no-pager -u postgresql@15-main' | tail -5)"
 # By itself the old server would not start again, moved or not: it waits for the disk that is gone.
@@ -55,7 +57,7 @@ restart(){ new 'systemctl reboot' 2>/dev/null; sleep 8; for _ in $(seq 120); do 
 # Twice, as the first time comes before it has said all that it had to, and it is to take away what was for that all the same.
 restart; for _ in $(seq 90); do new '[ ! -e /etc/touchdown/fitter ]' 2>/dev/null && break; sleep 1; done; restart
 [[ $(new cat /proc/cmdline) != *rdinit* ]] && flows 200 && [ "$(new 'ls -d /etc/touchdown/postgresql /etc/systemd/system/postgresql@.service.d 2>/dev/null; systemctl show -P ExecStart postgresql@15-main | grep -c pg_ctlcluster')" = 1 ] && ok "started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: $(new 'ls /etc/touchdown | tr "\n" " "')" || bad "after a restart: $(new 'cat /proc/cmdline; systemctl --failed' 2>&1)"
-for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || bad "the old server did not come back"; sudo ip netns exec world curl -s -m 3 -o /dev/null http://203.0.113.2/ && bad "the old server serves again after a restart"
-[ "$(old 'systemctl is-active touchdown-fence orders' | tr '\n' ' ')" = "active active " ] && ok "started again, the old one runs all it did, and is still silent to all" || bad "the old server after a restart: $(old 'systemctl status touchdown-fence' 2>&1)"
+for _ in $(seq 120); do old true 2>/dev/null && break; sleep .5; done; old true || bad "the old server did not come back"; led && ok "after a restart of both the old address still leads to the new server" || bad "after a restart the old address does not lead to the new server"
+[ "$(old 'systemctl is-active touchdown-fence orders' | tr '\n' ' ')" = "active active " ] && ok "started again, the old one runs all it did, and serves nobody itself" || bad "the old server after a restart: $(old 'systemctl status touchdown-fence' 2>&1)"
 judge
 end

@@ -48,7 +48,8 @@ mod linux {
   touchdown-fitter reach ADDRESS PORT...
                                    which of the ports answer
   touchdown-fitter report FILE     says over the serial port what this copy is, after the checks in FILE
-  touchdown-fitter warm            uses all free memory once, as the first use of it is slow in a machine
+  touchdown-fitter warm            uses all free memory once, as the first use of it is slow in a machine,
+                                   and holds it until the input ends
   touchdown-fitter tunnel FILE     lets those in who are passed on by the old server, as FILE says
   touchdown-fitter compare FACTS LOG
                                    what a copy lacks, by what it wrote on its serial port
@@ -71,7 +72,10 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             ["write", serial] => write(serial),
             ["reach", address, ref ports @ ..] => reach(address, ports),
             ["report", checks] => report(checks),
-            ["warm"] => wait::warm(),
+            ["warm"] => match wait::warm() {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(why) => Err(why),
+            },
             ["tunnel", path] => tunnel::open(path),
             ["compare", facts, log] => compared(facts, log),
             _ => {

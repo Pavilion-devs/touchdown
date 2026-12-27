@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::thread;
@@ -29,6 +29,8 @@ static PROGRAMS: &[u8] = include_bytes_aligned!(concat!(env!("OUT_DIR"), "/touch
 const ON: &str = "way_on";
 /// How many addresses the kernel's part has room for.
 const MOST: usize = 8;
+/// How many words of 4 bytes the kernel's part keeps of a packet.
+const WORDS: usize = 20;
 
 /// Where the tunnel leads. Looked up while names can still be, and by IPv4, as the visitors are too.
 pub fn far(end: &End) -> Result<SocketAddr> {
@@ -67,6 +69,8 @@ fn make(end: &End, ssh: &str) -> Result<()> {
         .override_global("CARD", &number(card)?, true)
         .override_global("OWN", &own, true)
         .map_pin_path("DECISION", Path::new(PINS).join("DECISION"))
+        .map_pin_path("RAISED", Path::new(PINS).join("RAISED"))
+        .map_pin_path("KNOCKS", Path::new(PINS).join("KNOCKS"))
         .map_pin_path("OPEN", Path::new(PINS).join("OPEN"))
         .map_pin_path("PASSED", Path::new(PINS).join("PASSED"))
         .load(PROGRAMS)
@@ -114,11 +118,66 @@ pub fn open(end: &End) -> Result<bool> {
     let began = Instant::now();
     while began.elapsed() < Duration::from_secs(8) {
         if tunnel::state()?.is_some_and(|state| state.met) {
+            // Whoever is not knocked for does so again by themselves.
+            let _ = knock();
             return Ok(true);
         }
         thread::sleep(Duration::from_millis(20));
     }
     Ok(false)
+}
+
+/// Sends the first packets that arrived while nobody got in to the new server.
+fn knock() -> Result<()> {
+    let map = MapData::from_pin(Path::new(PINS).join("KNOCKS"))?;
+    let knocks: aya::maps::HashMap<_, [u32; 3], [u32; 1 + WORDS]> = Map::HashMap(map).try_into()?;
+    // Straight to the card of the tunnel. By the server's own routes they would come back to itself.
+    // SAFETY: a plain call.
+    let socket = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+    ensure!(socket >= 0, std::io::Error::last_os_error());
+    // SAFETY: it was just opened, and nobody else has it.
+    let socket = unsafe { OwnedFd::from_raw_fd(socket) };
+    // SAFETY: all zeros are a valid one.
+    let mut to: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+    to.sll_family = libc::AF_PACKET as u16;
+    to.sll_protocol = (libc::ETH_P_IP as u16).to_be();
+    to.sll_ifindex = fs::read_to_string(format!("/sys/class/net/{}/ifindex", tunnel::NAME))?.trim().parse()?;
+    for (_, kept) in knocks.iter().flatten() {
+        let Some(packet) = whole(&kept) else { continue };
+        let (at, size) = ((&raw const to).cast(), size_of_val(&to) as libc::socklen_t);
+        // SAFETY: the packet and the address live across the call, and the sizes are theirs.
+        unsafe { libc::sendto(socket.as_raw_fd(), packet.as_ptr().cast(), packet.len(), 0, at, size) };
+    }
+    Ok(())
+}
+
+/// The first packet of a connection as it has to be on the wire, from what the kernel kept of it. It may have come with
+/// something to say already, which is left out, and with sums that a virtual card had still left to do.
+fn whole(kept: &[u32; 1 + WORDS]) -> Option<Vec<u8>> {
+    const TCP_AT: usize = 20;
+    let words = kept.get(1..)?.get(..kept[0] as usize).filter(|words| words.len() >= 10)?;
+    let mut packet: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    let size = packet.len() as u16;
+    packet[2..4].copy_from_slice(&size.to_be_bytes());
+    packet[10..12].fill(0);
+    let sum = checksum(&packet[..TCP_AT]);
+    packet[10..12].copy_from_slice(&sum.to_be_bytes());
+    packet[TCP_AT + 16..TCP_AT + 18].fill(0);
+    let mut summed = packet[12..].to_vec();
+    summed.extend([0, libc::IPPROTO_TCP as u8]);
+    summed.extend((size - TCP_AT as u16).to_be_bytes());
+    let sum = checksum(&summed);
+    packet[TCP_AT + 16..TCP_AT + 18].copy_from_slice(&sum.to_be_bytes());
+    Some(packet)
+}
+
+/// As IP and TCP have it. The bytes are an even number.
+fn checksum(bytes: &[u8]) -> u16 {
+    let mut sum: u32 = bytes.as_chunks().0.iter().map(|two| u32::from(u16::from_be_bytes(*two))).sum();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
 }
 
 /// How many came, and how many seconds ago the last one did.
@@ -230,6 +289,35 @@ mod tests {
         id[20..36].copy_from_slice(&"::ffff:198.51.100.7".parse::<std::net::Ipv6Addr>().unwrap().octets());
         assert_eq!(ends(libc::AF_INET6 as u8, &id), Some((80, "198.51.100.7".parse().unwrap())));
         assert_eq!(ends(libc::AF_INET as u8, &id[..8]), None);
+    }
+
+    #[test]
+    fn a_first_packet_is_made_whole_again() {
+        // From a real one, with its options and a hello of 4 bytes, and with what a virtual card leaves instead of the sums.
+        let right = "4500003c1c464000400640d8c0000201c000020ac35000500000000100000000a002faf000000000020405b40402080a\
+                     00000001000000000103030a";
+        let bytes = |hex: &str| -> Vec<u8> {
+            (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect()
+        };
+        let mut kept = [0; 1 + WORDS];
+        kept[0] = 15;
+        for (to, word) in kept[1..].iter_mut().zip(bytes(right).as_chunks().0) {
+            *to = u32::from_ne_bytes(*word);
+        }
+        kept[1] = u32::from_ne_bytes([0x45, 0, 0, 64]);
+        kept[3] = u32::from_ne_bytes([64, 6, 0xab, 0xcd]);
+        let packet = whole(&kept).unwrap();
+        assert_eq!((packet.len(), &packet[2..4]), (60, &[0, 60][..]));
+        // What was summed with its own sum in it gives nought, which is how a receiver checks it.
+        assert_eq!(checksum(&packet[..20]), 0);
+        let mut summed = packet[12..].to_vec();
+        summed.extend([0, 6, 0, 40]);
+        assert_eq!(checksum(&summed), 0);
+        assert_eq!(packet[40..], bytes(right)[40..]);
+        for wrong in [0, 9, 21, u32::MAX] {
+            kept[0] = wrong;
+            assert!(whole(&kept).is_none());
+        }
     }
 
     #[test]

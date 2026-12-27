@@ -238,6 +238,8 @@ fn in_words(event: &Value) -> Option<String> {
     let text = |key: &str| event[key].as_str().unwrap_or_default();
     let gib = |bytes: f64| bytes / f64::from(1 << 30);
     Some(match text("event") {
+        // The agent finds the disk once more when it begins to copy.
+        "found" if event["server"].is_null() => return None,
         "found" => {
             let of = |key: &str| event["server"][key].as_str().unwrap_or("?");
             format!(
@@ -400,8 +402,7 @@ async fn found(options: &Options, agent: &[u8], fitter: &[u8]) -> Result<Value> 
 
 async fn check(options: &Options) -> Result<()> {
     let (agent, fitter) = tokio::try_join!(options.part("touchdown-agent"), options.part("touchdown-fitter"))?;
-    let found = found(options, &agent, &fitter).await?;
-    options.say(&found);
+    options.say(&found(options, &agent, &fitter).await?);
     Ok(())
 }
 
@@ -439,6 +440,7 @@ async fn approach(options: &Options) -> Result<()> {
     let (fitter, boot) = tokio::try_join!(options.part("touchdown-fitter"), options.part("touchdown-boot.img"))?;
     let client = Client::from_env().await?;
     let found = found(options, &agent, &fitter).await?;
+    options.say(&found);
     let plan = Plan {
         name: options.name.clone(),
         size: found["size"].as_u64().context("the agent did not say how large the disk is")?,
@@ -887,6 +889,7 @@ mod tests {
     fn a_landing_that_did_not_hold_is_said_to_be_void() {
         assert!(in_words(&json!({"event": "thawed", "held": false})).unwrap().contains("not its last state"));
         assert!(in_words(&json!({"event": "round"})).is_none());
+        assert!(in_words(&json!({"event": "found", "disk": "vda", "size": 5368709120_u64})).is_none());
     }
 
     #[test]

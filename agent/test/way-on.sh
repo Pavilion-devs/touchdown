@@ -4,9 +4,10 @@
 say "== the way on"
 OLD=203.0.113.10; VISITOR=198.51.100.7; NEW=192.0.2.20
 on(){ sudo ip netns exec "$@"; }
-sudo ip tuntap add td0 mode tap user "$(id -un)"; sudo ip addr add 203.0.113.1/24 dev td0; sudo ip link set td0 up
 place(){ sudo ip netns add "$1"; sudo ip -n "$1" link set lo up; sudo ip link add "$1-0" type veth peer name eth0 netns "$1"; sudo ip addr add "$3/24" dev "$1-0"; sudo ip link set "$1-0" up
   sudo ip -n "$1" addr add "$2/24" dev eth0; sudo ip -n "$1" link set eth0 up; sudo ip -n "$1" route add default via "$3"; }
+for name in visitor new box; do sudo ip netns del $name; sudo ip link del $name-0; done 2> /dev/null; sudo ip link del td0 2> /dev/null # of an earlier run on this machine
+sudo ip tuntap add td0 mode tap user "$(id -un)"; sudo ip addr add 203.0.113.1/24 dev td0; sudo ip link set td0 up
 place visitor $VISITOR 198.51.100.1; place new $NEW 192.0.2.1
 sudo sysctl -qw net.ipv4.ip_forward=1; sudo iptables -I FORWARD -j ACCEPT; sudo modprobe wireguard; which wg > /dev/null || sudo apt-get install -y -qq wireguard-tools > /dev/null
 sudo ip netns add box; sudo ip -n box link set lo up; sudo ip -n new link add box0 type veth peer name eth0 netns box; sudo ip -n new addr add 172.30.0.1/24 dev box0; sudo ip -n new link set box0 up
@@ -74,11 +75,13 @@ echo thaw >&3; event thawed 10 > /dev/null || fail "thaw"; soon is old || fail "
 ok "called off: the old server serves as before, and nothing is left of the way on"
 
 on visitor python3 "$W/wait.py" $OLD 80 > "$O/wait.txt" & soon grep -q held "$O/wait.txt" || fail "a connection that waits"
-echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; visit 80 30 > "$W/during" & DURING=$!; sleep 1
+# This one knocks after 0, 1, 3 and 7 s by itself. The way opens after 3.5 s, and then nobody should have to wait for the next time.
+echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; (visit 80 30; date +%s.%N > "$W/served") > "$W/during" & DURING=$!; sleep 3.5
 echo commit >&3; event fenced 10 > /dev/null || fail "commit"; event left 20 > /dev/null || fail "leaving"; visit 80 1 && fail "somebody answers before the new server is open"
-echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
+OPENS=$(date +%s.%N); echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
 is new || fail "people do not get to the new server, or it does not see who they are: $(visit) $(stops 2>&1 | tee "$O/stops.txt")"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
+SOON=$(echo "$(cat "$W/served") - $OPENS" | bc); [ "$(echo "$SOON < 1.5" | bc)" = 1 ] && ok "they are served $(printf %.2f "$SOON") s after the way is opened, as the old server kept their first packet and knocks for them" || fail "who came during the pause waits $SOON s more"
 soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "connections from before were ended ($(of "$E" ended)), so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
 is box 81 || fail "a container is not reached: $(visit 81)"; for port in 80 81; do [ "$(blob $port)" = "$SUM" ] || fail "20 MB from port $port"; [ "$(give $port)" = "$SUM" ] || fail "20 MB to port $port"; done; ok "a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways"
 on new python3 -c "

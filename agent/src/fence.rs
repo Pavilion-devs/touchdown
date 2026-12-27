@@ -228,7 +228,7 @@ fn unpin() -> Result<()> {
     if way::there() {
         way::remove()?;
     }
-    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", "OPEN", "PASSED"] {
+    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", "KNOCKS", "OPEN", "PASSED"] {
         let _ = fs::remove_file(Path::new(PINS).join(name));
     }
     match fs::remove_dir(PINS) {

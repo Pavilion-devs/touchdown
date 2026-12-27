@@ -6,9 +6,10 @@
 
 use std::convert::Infallible;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,12 +26,15 @@ const OF_THE_KERNEL: [(&str, &str); 3] = [("proc", "/proc"), ("sysfs", "/sys"), 
 /// How much memory is taken at once.
 const PIECE: u64 = 16 << 20;
 /// People are still served meanwhile, but whoever asked for the landing waits.
-const LONGEST: Duration = Duration::from_secs(20);
+const LONGEST: Duration = Duration::from_secs(40);
 
-/// Writes to all memory that is free, and gives it back. A machine gets its memory from its host page by page, each at the
+/// Writes to all memory that is free, says so, and keeps it until its input ends. A machine gets its memory from its host page by page, each at the
 /// moment when it is first used, and that takes far longer than the use itself. So a server that starts, and above all
 /// a database that reads its pages again, would wait for that once more for each of them.
-pub fn warm() -> Result<Value> {
+///
+/// The machine tells its host which memory it no longer uses, from 2 seconds after that, and the host takes it away again.
+/// So it has to be given back at the last moment, when the server is about to use it.
+pub fn warm() -> Result<()> {
     let began = Instant::now();
     // Should it be too much after all, only this program is ended, and not the first one, without which nothing goes on.
     fs::write("/proc/self/oom_score_adj", "1000")?;
@@ -47,15 +51,28 @@ pub fn warm() -> Result<Value> {
         }
         held
     };
-    let pieces: usize = thread::scope(|scope| {
+    let held: Vec<_> = thread::scope(|scope| {
         let each = thread::available_parallelism().map_or(1, usize::from);
         let each: Vec<_> = (0..each).map(|_| scope.spawn(some)).collect();
-        // Nothing is given back before all is taken, or the same memory would come again.
-        let held: Vec<_> = each.into_iter().filter_map(|one| one.join().ok()).collect();
-        held.iter().map(Vec::len).sum()
+        each.into_iter().filter_map(|one| one.join().ok()).collect()
     });
-    let seconds = began.elapsed().as_secs_f32();
-    Ok(json!({"event": "warmed", "mib": pieces as u64 * (PIECE >> 20), "of": free >> 20, "seconds": seconds}))
+    let mib = held.iter().map(Vec::len).sum::<usize>() as u64 * (PIECE >> 20);
+    println!("{}", json!({"event": "warmed", "mib": mib, "of": free >> 20, "seconds": began.elapsed().as_secs_f32()}));
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    drop(std::hint::black_box(held));
+    Ok(())
+}
+
+/// Has another program do so, and gives what holds the memory until it is ended.
+fn warmed() -> Result<Child> {
+    let mut held = Command::new("/proc/self/exe").arg("warm").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut said = String::new();
+    BufReader::new(held.stdout.take().context("its output")?).read_line(&mut said)?;
+    // Nothing is said when it was too much, and it was ended for that.
+    if let Ok(warmed) = serde_json::from_str::<Value>(&said) {
+        serial::say(&warmed)?;
+    }
+    Ok(held)
 }
 
 /// Does not come back.
@@ -77,11 +94,7 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
     for module in ["virtio_pci", "virtio_blk", "virtio_net", "ext4"] {
         let _ = modprobe.map(|path| Command::new(path).args(["-q", module]).stderr(Stdio::null()).status());
     }
-    if let Ok(ran) = Command::new("/proc/self/exe").arg("warm").stdin(Stdio::null()).output()
-        && let Ok(warmed) = serde_json::from_slice::<Value>(&ran.stdout)
-    {
-        serial::say(&warmed)?;
-    }
+    let held = warmed();
     let mut said = None;
     while fit::came(DISK)?.is_none() {
         if said.is_none_or(|said: Instant| said.elapsed() > Duration::from_secs(2)) {
@@ -91,6 +104,11 @@ fn wait_and_fit(words: &[String]) -> Result<Infallible> {
         thread::sleep(Duration::from_millis(5));
     }
     let began = Instant::now();
+    if let Ok(mut held) = held {
+        let _ = held.kill();
+        // Giving it back takes a moment, for which nobody has to wait.
+        thread::spawn(move || held.wait());
+    }
     let order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
     if !fit::is_fitted(DISK, &order)? {
