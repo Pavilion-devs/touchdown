@@ -76,10 +76,9 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
             let state = output(&["systemctl", "is-system-running"]);
             // A service that ends right after it was started, or is started again and again, takes a moment to show it.
             if !["starting", "initializing", ""].contains(&state.trim()) {
-                let now = (state, units(&BTreeSet::new()), open().len());
+                let now = (state, units(&BTreeSet::new()), wanted.intersection(&open()).count());
                 let since = last.as_ref().filter(|(before, _)| *before == now).map(|(_, since)| *since);
-                let failed = |name: &str| now.1.iter().any(|unit| unit.name == name && unit.state == State::Failed);
-                let over = ready.is_none() || compare::needed(old).any(|unit| failed(&unit.name));
+                let over = ready.is_none() || compare::is_lost(old, now.0.trim(), &now.1);
                 if since.is_some_and(|since| over || since.elapsed() > LATE) {
                     break;
                 }

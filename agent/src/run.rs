@@ -264,6 +264,16 @@ impl Orders {
         }
     }
 
+    /// Whether nothing else was asked for meanwhile, which calls a landing off. An order to stop still counts after that.
+    fn none(&mut self) -> Result<()> {
+        let heard = self.next(Duration::ZERO);
+        if heard.as_deref() == Some("stop") {
+            self.early.push_front("stop".into());
+        }
+        ensure!(heard.is_none(), "told to go around");
+        Ok(())
+    }
+
     /// Waits for one order, and answers whether it came before the one to stop.
     fn wait_for(&mut self, order: &str) -> bool {
         loop {
@@ -415,14 +425,15 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         self.nearly()?;
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
-        let built = self.before().and_then(|()| Fence::build(&ssh, &self.receiver)).and_then(|fence| {
+        let wanted = self.orders.none().and_then(|()| self.before());
+        let built = wanted.and_then(|()| Fence::build(&ssh, &self.receiver)).and_then(|fence| {
             // This goes through it too.
             say(json!({"event": "fence"}));
             fence.prove()?;
             // Written before the server is held, so the copy has it too, where the fitter takes it away.
             fence::keep(&ssh)?;
             // The user may have thought better of it, and then nobody has to wait at all.
-            ensure!(self.orders.next(Duration::ZERO).is_none(), "told to go around");
+            self.orders.none()?;
             Ok(fence)
         });
         let ended = match built {

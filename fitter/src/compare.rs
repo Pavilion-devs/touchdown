@@ -63,6 +63,13 @@ pub fn needed(old: &Facts) -> impl Iterator<Item = &Unit> {
     old.units.iter().filter(|unit| unit.state == State::Runs && !unit.once && !passes_by(&unit.name))
 }
 
+/// Whether no more waiting makes this copy what the old server is: it stopped in the middle, or something fails that did not.
+pub fn is_lost(old: &Facts, state: &str, units: &[Unit]) -> bool {
+    let fails = |units: &[Unit], name: &str| units.iter().any(|unit| unit.name == name && unit.state == State::Failed);
+    let new = |unit: &&Unit| !passes_by(&unit.name) && !fails(&old.units, &unit.name);
+    state == "maintenance" || units.iter().filter(new).any(|unit| unit.state == State::Failed)
+}
+
 /// Bad things first, and the ones that explain others before those.
 pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
     let mut found = Vec::new();
@@ -274,6 +281,19 @@ mod tests {
         let found = compare(&old, &new);
         assert!(passes(&found), "{found:?}");
         assert_eq!(found.len(), 1, "what fails on both is told: {found:?}");
+    }
+
+    #[test]
+    fn waiting_ends_when_something_fails_that_did_not() {
+        let old = server();
+        let mut units = old.units.clone();
+        units.remove(0);
+        assert!(!is_lost(&old, "running", &units), "one that is not there yet may come, and one failed before");
+        assert!(is_lost(&old, "maintenance", &units));
+        units.push(unit("google-guest-agent.service", State::Failed, Started::Boot));
+        assert!(!is_lost(&old, "degraded", &units), "nobody misses that one");
+        units.push(unit("data.mount", State::Failed, Started::Boot));
+        assert!(is_lost(&old, "degraded", &units));
     }
 
     #[test]
