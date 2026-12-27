@@ -88,7 +88,8 @@ for n in $(seq 0 "$ROUNDS"); do
     stays) serves || fail "round $n, $what after $delay ms: it stays, and does not serve"; X=$(remains); [ -z "$X" ] || fail "round $n, $what after $delay ms: it stays, and something is left: $X";;
     moved | unsure) [ -z "$(order 1)" ] || fail "round $n, $what after $delay ms: it is said to be $how, and serves"; most=$(tail -1 "$O/told.txt")
       if [ $how = moved ]; then # the copy takes its place, so it has to have all that anybody was told
-        L=$(sudo losetup -fP --show "$W/copy.raw"); for p in "$L"p1; do sudo mount "$p" "$W/mnt" || fail "round $n: the copy cannot be read"; done; has=$(($(sudo stat -c %s "$W/mnt/srv/orders") / 9)); sudo umount "$W/mnt"; sudo losetup -d "$L"
+        # by its place, as not every kernel makes a device of each partition
+        at=$(sfdisk -J "$W/copy.raw" | python3 -c 'import json,sys; print(next(p["start"] for p in json.load(sys.stdin)["partitiontable"]["partitions"] if p["node"].endswith("raw1")) * 512)'); sudo mount -o "loop,offset=$at" "$W/copy.raw" "$W/mnt" || fail "round $n: the copy cannot be read"; has=$(($(sudo stat -c %s "$W/mnt/srv/orders") / 9)); sudo umount "$W/mnt"
         [ "$has" -ge "$most" ] || fail "round $n, $what after $delay ms: the copy has $has orders, and people were told of $most"; fi
       [ "$(old '/root/touchdown-agent settle alone' | grep -c stays)" = 1 ] && serves || fail "round $n: it cannot be taken back";;
     *) fail "round $n: it says '$how'";;
