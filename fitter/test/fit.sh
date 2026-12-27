@@ -29,6 +29,9 @@ vm -machine q35 -serial "file:$O/serial-old.txt" -drive if=none,id=d,file="$W/ol
   -netdev "user,id=n,net=192.0.2.0/24,host=192.0.2.2,dns=192.0.2.3,dhcpstart=$OLD,hostfwd=tcp:127.0.0.1:$P-$OLD:22" -device e1000e,netdev=n,mac=$MAC,bus=pcie.0,addr=7
 for _ in $(seq 120); do $S true 2>/dev/null && break; sleep 1; done
 $S bash -s "$D" "$OLD" "$MAC" > "$O/prepare.txt" 2>&1 < "$H/stubborn.sh" || { tail -20 "$O/prepare.txt"; fail "making the server stubborn"; }
+# Runs for a while before it opens its port, as a big program does that comes from a disk that was never read.
+$S 'printf "[Service]\nExecStart=/bin/sh -c \"sleep 7; exec python3 -m http.server 3002\"\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/late.service; systemctl daemon-reload
+  systemctl enable -q --now late.service; for _ in $(seq 40); do ss -ltn | grep -q :3002 && exit; sleep .5; done; exit 1' || fail "the late service"
 grep -E '^card|virtio_blk' "$O/prepare.txt" | sed "s/^/$D:       /"
 $S 'cat > /dev/shm/fitter; chmod 700 /dev/shm/fitter; /dev/shm/fitter look; rm /dev/shm/fitter' < "$BIN/touchdown-fitter" > "$O/seen.txt" || fail "looking at the server"
 jq -e .facts "$O/seen.txt" > "$O/old.json" || fail "no facts"
@@ -71,7 +74,8 @@ say "      it spoke $((T / 1000)) s after it got its disk: $(jq -r '.facts|"UEFI
 jq -r '.found[]|(if .bad then "bad   " else "note  " end)+.what' "$O/found-fitted.json" | sed "s/^/$D:         /" | tee -a "$R"
 bad=$(jq -r '[.found[]|select(.bad)|.what]|sort|join("|")' "$O/found-fitted.json")
 [[ $(jq '[.found[]|select(.bad)]|length' "$O/found-fitted.json") = 2 && $bad == *"port 3000: python3 was started by hand"* && $bad == *"worker.service was started by hand"* ]] || fail "it should lack just the two things that were started by hand"
-ok "all is there but the two things that somebody started by hand, and it says so"
+jq -e '.facts.ports[]|select(.port == 3002)' "$O/found-fitted.json" > /dev/null || fail "it did not wait for the service that opens its port late"
+ok "all is there but the two things that somebody started by hand, and it says so. It waited for a port that opens 7 s after its program starts"
 [ "$(jq '.facts.chain|length' "$O/found-fitted.json")" -gt 0 ] && ok "it waited longest for $(jq -r '.facts.chain|map("\(.name) \(.seconds*10|round/10) s")|join(", ")' "$O/found-fitted.json")" || fail "it does not say what it waited for"
 [ "$(jq -r .facts.card.name "$O/found-fitted.json")" = "$(jq -r .card.name "$O/old.json")" ] && ok "the card kept its name" || fail "the card has another name"
 [ "$(curl -s -m 5 "http://127.0.0.1:$((P + 1))/")" = "the shop is open" ] && ok "the shop, which waits on the old address only, answers on the new one" || fail "the shop does not answer: $($S 'ip a; nft list ruleset; iptables -t nat -S; systemctl status touchdown-redirect-0' 2>&1 | tail -40)"

@@ -49,9 +49,12 @@ pub fn look(checks: &[String]) -> Facts {
 /// is what it is when it has started as far as it will, and does not change any more.
 pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce(&Facts)) -> Facts {
     const PAUSE: Duration = Duration::from_millis(1500);
+    /// For how long nothing may change while something is still missing and nothing failed. A program can run for some
+    /// seconds before it opens its port, as all that it reads comes from a disk that was never read before.
+    const LATE: Duration = Duration::from_secs(10);
     let wanted: BTreeSet<(bool, u16)> = compare::expected(old);
     let began = Instant::now();
-    let (mut ready, mut last, mut looked) = (Some(ready), None, Instant::now());
+    let (mut ready, mut last, mut looked) = (Some(ready), None::<(_, Instant)>, Instant::now());
     let (mut until, mut glanced) = (u64::MAX, None);
     while began.elapsed() < most {
         // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
@@ -59,7 +62,6 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
         let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > Duration::from_millis(100));
         if ready.is_some() && rested && wanted.is_subset(&open()) {
             let mut now = glance();
-            glanced = Some(Instant::now());
             if ["starting", "initializing"].contains(&now.state.as_str()) {
                 now.state = "far enough".into();
             }
@@ -67,6 +69,7 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
                 until = up();
                 ready.take().into_iter().for_each(|ready| ready(&now));
             }
+            glanced = Some(Instant::now());
         }
         if looked.elapsed() > PAUSE {
             looked = Instant::now();
@@ -74,10 +77,13 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
             // A service that ends right after it was started, or is started again and again, takes a moment to show it.
             if !["starting", "initializing", ""].contains(&state.trim()) {
                 let now = (state, units(&BTreeSet::new()), open().len());
-                if last.as_ref() == Some(&now) {
+                let since = last.as_ref().filter(|(before, _)| *before == now).map(|(_, since)| *since);
+                let failed = |name: &str| now.1.iter().any(|unit| unit.name == name && unit.state == State::Failed);
+                let over = ready.is_none() || compare::needed(old).any(|unit| failed(&unit.name));
+                if since.is_some_and(|since| over || since.elapsed() > LATE) {
                     break;
                 }
-                last = Some(now);
+                last = Some((now, since.unwrap_or(looked)));
             }
         }
         thread::sleep(Duration::from_millis(20));
