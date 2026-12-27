@@ -1,0 +1,312 @@
+//! Looks at the server that this runs on, and changes nothing.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use touchdown_fitter::facts::{Card, Check, Facts, Mount, Port, Started, State, Unit, Wanted};
+
+/// What a command wrote, whether it succeeded or not. Nothing when there is no such command.
+fn output(words: &[&str]) -> String {
+    let ran = Command::new(words[0]).args(&words[1..]).env("LC_ALL", "C").env("SYSTEMD_COLORS", "0").output();
+    ran.map(|ran| String::from_utf8_lossy(&ran.stdout).into_owned()).unwrap_or_default()
+}
+
+fn read(path: impl AsRef<Path>) -> String {
+    fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
+}
+
+pub fn look(checks: &[String]) -> Facts {
+    let release = read("/etc/os-release");
+    let system = release.lines().find_map(|line| line.strip_prefix("PRETTY_NAME=")).unwrap_or_default();
+    let memory = read("/proc/meminfo");
+    let memory = memory.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix("kB"));
+    Facts {
+        system: system.trim_matches('"').to_owned(),
+        kernel: read("/proc/sys/kernel/osrelease").trim().to_owned(),
+        host: read("/proc/sys/kernel/hostname").trim().to_owned(),
+        efi: Path::new("/sys/firmware/efi").exists(),
+        cpus: thread::available_parallelism().map_or(1, |cpus| cpus.get() as u32),
+        memory: memory.and_then(|kib| kib.trim().parse::<u64>().ok()).unwrap_or(0) << 10,
+        state: output(&["systemctl", "is-system-running"]).trim().to_owned(),
+        card: card(),
+        units: units(),
+        ports: ports(),
+        mounts: mounts(&read("/proc/self/mounts")),
+        fstab: fstab(&read("/etc/fstab")),
+        checks: checks.iter().map(|command| check(command)).collect(),
+    }
+}
+
+/// Waits until the server has started, as far as it will, and then for as long as it still changes.
+pub fn settled(most: Duration) {
+    let began = Instant::now();
+    let left = || most.saturating_sub(began.elapsed());
+    let mut last = None;
+    while !left().is_zero() {
+        let state = output(&["systemctl", "is-system-running"]);
+        // A service that ends right after it was started, or is started again and again, takes a moment to show it.
+        if !["starting", "initializing", ""].contains(&state.trim()) {
+            let now = (state, units(), ports().len());
+            if last.as_ref() == Some(&now) {
+                return;
+            }
+            last = Some(now);
+        }
+        thread::sleep(Duration::from_millis(1500).min(left()));
+    }
+}
+
+fn check(command: &str) -> Check {
+    let ran = Command::new("/bin/sh").args(["-c", command]).output();
+    let (passed, said) = match ran {
+        Ok(ran) => (ran.status.success(), String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned()),
+        Err(why) => (false, why.to_string()),
+    };
+    Check { command: command.to_owned(), passed, said: short(said.trim().lines().last().unwrap_or_default()) }
+}
+
+fn short(line: &str) -> String {
+    line.trim().chars().take(240).collect()
+}
+
+/// The card that the default route goes through.
+fn card() -> Option<Card> {
+    let routes = read("/proc/net/route");
+    let name = routes
+        .lines()
+        .skip(1)
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|route| route.len() > 7 && route[1] == "00000000" && route[7] == "00000000")
+        .min_by_key(|route| route[6].parse::<u32>().unwrap_or(u32::MAX))
+        .map(|route| route[0].to_owned());
+    // Without a way out, the first card with an address, as there is one on a network without a way out too.
+    let all: Value = serde_json::from_str(&output(&["ip", "-j", "address", "show"])).unwrap_or_default();
+    let addresses = |card: &Value| -> Vec<String> {
+        let all = card["addr_info"].as_array().into_iter().flatten();
+        let fixed = all.filter(|at| at["family"] == "inet" && at["scope"] == "global");
+        fixed.filter_map(|at| at["local"].as_str().map(str::to_owned)).collect()
+    };
+    let real = |name: &str| Path::new("/sys/class/net").join(name).join("device").exists();
+    let is_it = |card: &&Value| match (&name, card["ifname"].as_str()) {
+        (Some(name), at) => at == Some(name),
+        (None, at) => at.is_some_and(real) && !addresses(card).is_empty(),
+    };
+    let card = all.as_array()?.iter().find(is_it)?;
+    let name = card["ifname"].as_str()?;
+    Some(Card {
+        name: name.to_owned(),
+        hardware: card["address"].as_str().unwrap_or_default().to_owned(),
+        addresses: addresses(card),
+        real: real(name),
+    })
+}
+
+fn units() -> Vec<Unit> {
+    const ASKED: &str = "--property=Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy,NRestarts,Result";
+    let all = output(&["systemctl", "show", ASKED, "*.service", "*.mount", "*.swap", "*.socket"]);
+    let at_boot = output(&["systemctl", "list-dependencies", "--plain", "--no-pager", "default.target"]);
+    let at_boot: BTreeSet<&str> = at_boot.lines().map(str::trim).collect();
+    let mut units = Vec::new();
+    for unit in all.split("\n\n") {
+        let unit: BTreeMap<&str, &str> = unit.lines().filter_map(|line| line.split_once('=')).collect();
+        let is = |name: &str| unit.get(name).copied().unwrap_or_default();
+        let name = is("Id");
+        let service = name.ends_with(".service");
+        let restarts = is("NRestarts").parse().unwrap_or(0) > 0;
+        let state = match (is("ActiveState"), is("SubState")) {
+            ("failed", _) | ("activating", "auto-restart") => State::Failed,
+            // It runs for now, but not for long.
+            ("active", "running") if restarts && !matches!(is("Result"), "" | "success") => State::Failed,
+            ("active", "running") if service => State::Runs,
+            _ => State::Other,
+        };
+        if state == State::Other {
+            continue;
+        }
+        units.push(Unit {
+            name: name.to_owned(),
+            state,
+            once: is("Type") == "oneshot",
+            started: match is("UnitFileState") {
+                _ if at_boot.contains(name) => Started::Boot,
+                "disabled" | "transient" if is("TriggeredBy").is_empty() && is("Type") != "dbus" => Started::Hand,
+                _ => Started::Need,
+            },
+            why: if state == State::Failed { why(name) } else { String::new() },
+        });
+    }
+    units
+}
+
+/// The most telling of the last lines that a unit wrote.
+fn why(unit: &str) -> String {
+    let own = format!("_SYSTEMD_UNIT={unit}");
+    let own = output(&["journalctl", "--boot", "--no-pager", "--output=cat", "--lines=12", &own]);
+    let about = output(&["journalctl", "--boot", "--no-pager", "--output=cat", "--lines=6", "--unit", unit]);
+    let telling = |line: &&str| {
+        let line = line.to_lowercase();
+        ["error", "fail", "cannot", "can't", "could not", "denied", "refused", "not found", "no such", "emerg", "fatal"]
+            .iter()
+            .any(|word| line.contains(word))
+    };
+    let last = |text: &str| {
+        let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+        lines.iter().rfind(|line| telling(line)).or(lines.last()).map(|line| short(line))
+    };
+    last(&own).or_else(|| last(&about)).unwrap_or_default()
+}
+
+fn ports() -> Vec<Port> {
+    let owners = owners();
+    let mut ports = Vec::new();
+    for (table, udp) in [("tcp", false), ("tcp6", false), ("udp", true), ("udp6", true)] {
+        for line in read(format!("/proc/net/{table}")).lines().skip(1) {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            // 0A is listening. A UDP port that waits for anyone has no other side.
+            let waits = |state: &str, other: &str| if udp { other.ends_with(":0000") } else { state == "0A" };
+            let [_, own, other, state, _, _, _, _, _, inode, ..] = words[..] else {
+                continue;
+            };
+            let Some((address, port)) = own.split_once(':').filter(|_| waits(state, other)) else {
+                continue;
+            };
+            let (program, unit) = owners.get(inode).cloned().unwrap_or_default();
+            ports.push(Port {
+                udp,
+                address: address_of(address),
+                port: u16::from_str_radix(port, 16).unwrap_or(0),
+                program,
+                unit,
+            });
+        }
+    }
+    ports.sort_by(|a, b| (a.udp, a.port, &a.address).cmp(&(b.udp, b.port, &b.address)));
+    ports.dedup();
+    ports
+}
+
+/// The kernel writes each four bytes of an address as a number of this machine.
+fn address_of(hex: &str) -> String {
+    let words: Vec<[u8; 4]> = (0..hex.len() / 8)
+        .filter_map(|at| u32::from_str_radix(&hex[8 * at..8 * at + 8], 16).ok().map(u32::to_ne_bytes))
+        .collect();
+    match <[u8; 16]>::try_from(words.concat()) {
+        Ok(bytes) => Ipv6Addr::from(bytes).to_string(),
+        Err(_) => words.first().map_or_else(String::new, |bytes| Ipv4Addr::from(*bytes).to_string()),
+    }
+}
+
+/// The program and the unit of systemd of each open socket, by its number.
+fn owners() -> BTreeMap<String, (String, String)> {
+    let mut owners = BTreeMap::new();
+    for process in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let at = process.path();
+        if !process.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let mut who = None;
+        for file in fs::read_dir(at.join("fd")).into_iter().flatten().flatten() {
+            let to = fs::read_link(file.path()).unwrap_or_default();
+            let Some(inode) = to.to_str().and_then(|to| to.strip_prefix("socket:[")?.strip_suffix(']')) else {
+                continue;
+            };
+            let who = who.get_or_insert_with(|| {
+                let group = read(at.join("cgroup"));
+                let group = group
+                    .lines()
+                    .find_map(|line| line.strip_prefix("0::").or(line.split_once("name=systemd:").map(|(_, at)| at)));
+                let mut parts = group.unwrap_or_default().split('/');
+                let unit = parts
+                    .find(|part| part.ends_with(".scope") || part.ends_with(".service") && !part.starts_with("user@"));
+                (read(at.join("comm")).trim().to_owned(), unit.unwrap_or_default().to_owned())
+            });
+            // systemd holds the sockets of what it starts, and what it started says more.
+            if who.0 != "systemd" || !owners.contains_key(inode) {
+                owners.insert(inode.to_owned(), who.clone());
+            }
+        }
+    }
+    owners
+}
+
+fn mounts(table: &str) -> Vec<Mount> {
+    let passing = ["/run/", "/snap/", "/var/snap/", "/var/lib/docker/", "/var/lib/containers/", "/proc/", "/sys/"];
+    let mut mounts: Vec<Mount> = Vec::new();
+    for line in table.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [what, at, kind, ..] = words[..] else {
+            continue;
+        };
+        let on_a_disk = what.starts_with("/dev/") && !what.starts_with("/dev/loop");
+        let on_the_network = what.contains(":/") || what.starts_with("//");
+        if !on_a_disk && !on_the_network || passing.iter().any(|part| at.starts_with(part)) {
+            continue;
+        }
+        let what = if on_a_disk { device(what) } else { what.to_owned() };
+        mounts.push(Mount { at: at.replace("\\040", " "), kind: kind.to_owned(), what });
+    }
+    mounts
+}
+
+/// The kernel's name of a device, such as `sda1`, or nothing when there is none.
+fn device(what: &str) -> String {
+    let path = match what.split_once('=') {
+        Some((kind, name)) => format!("/dev/disk/by-{}/{}", kind.to_lowercase(), name.trim_matches('"')),
+        None => what.to_owned(),
+    };
+    let real = fs::canonicalize(path).ok();
+    real.and_then(|real| Some(real.strip_prefix("/dev").ok()?.to_str()?.to_owned())).unwrap_or_default()
+}
+
+fn fstab(text: &str) -> Vec<Wanted> {
+    let mut all = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if let [what, at, kind, options, ..] = words[..]
+            && !what.starts_with('#')
+            && (what.starts_with("/dev/") || what.contains('='))
+            && kind != "swap"
+            && !options.split(',').any(|option| option == "noauto")
+        {
+            all.push(Wanted { what: what.replace('"', ""), at: at.to_owned(), device: device(what) });
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_read_as_the_kernel_writes_them() {
+        assert_eq!(address_of("0100007F"), "127.0.0.1");
+        assert_eq!(address_of("00000000000000000000000001000000"), "::1");
+    }
+
+    #[test]
+    fn only_disks_and_shares_are_told_as_mounted() {
+        let table = "/dev/none /  ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/loop3 /snap/core/1 squashfs ro 0 0\n\
+                     nas:/export /nas nfs4 rw 0 0\noverlay /var/lib/docker/x overlay rw 0 0\n";
+        let at: Vec<String> = mounts(table).into_iter().map(|mount| mount.at).collect();
+        assert_eq!(at, ["/", "/nas"]);
+    }
+
+    /// Whatever machine this is, it has a kernel and this program's own socket.
+    #[test]
+    fn this_machine_can_be_looked_at() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let facts = look(&["echo no; exit 3".into()]);
+        assert!(!facts.kernel.is_empty() && facts.memory > 0);
+        let own = facts.ports.iter().find(|port| port.port == socket.local_addr().unwrap().port()).unwrap();
+        assert_eq!((own.address.as_str(), own.udp), ("127.0.0.1", false));
+        assert!(!own.program.is_empty());
+        assert_eq!(facts.checks, [Check { command: "echo no; exit 3".into(), passed: false, said: "no".into() }]);
+    }
+}

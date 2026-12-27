@@ -1,0 +1,349 @@
+//! Changes to a server's settings, as text in and text out.
+//!
+//! Each answers what it changed in words for the user, and the text as it was when there was nothing to change.
+
+use anyhow::{Context, Result, ensure};
+use yaml_rust2::yaml::Hash;
+use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
+
+/// Where a device of `/etc/fstab` is, as seen from the copy.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// On the disk that was copied, and found by the name it has there.
+    Here,
+    /// On the disk that was copied, but found only by this name from now on.
+    Renamed(String),
+    /// Not on the disk that was copied.
+    Gone,
+}
+
+/// What a missing disk is waited for: hardly at all, and never so that the start fails.
+const OPTIONAL: &str = "nofail,x-systemd.device-timeout=1s";
+
+/// Lets the server start without the disks that did not come along.
+pub fn fstab(text: &str, place: impl Fn(&str) -> Place) -> (String, Vec<String>) {
+    let mut changes = Vec::new();
+    let lines = text.split_inclusive('\n').map(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [what, at, _, options, ..] = words[..] else {
+            return line.to_owned();
+        };
+        let named = ["UUID=", "LABEL=", "PARTUUID=", "PARTLABEL=", "/dev/"].iter().any(|name| what.starts_with(name));
+        if what.starts_with('#') || !named {
+            return line.to_owned();
+        }
+        match place(&what.replace('"', "")) {
+            Place::Here => line.to_owned(),
+            Place::Renamed(name) => {
+                changes.push(format!("{at} is found as {name}, as {what} is a name that this disk no longer has"));
+                line.replacen(what, &name, 1)
+            }
+            Place::Gone if options.split(',').any(|option| option == "nofail" || option == "noauto") => line.to_owned(),
+            Place::Gone => {
+                changes.push(format!("{at} is no longer needed to start, as {what} is a disk that is not here"));
+                // Only the fourth word, as the third may read the same.
+                let options_at = words[3].as_ptr() as usize - line.as_ptr() as usize;
+                format!("{}{options},{OPTIONAL}{}", &line[..options_at], &line[options_at + options.len()..])
+            }
+        }
+    });
+    let lines = lines.collect();
+    (lines, changes)
+}
+
+/// Has netplan ask for an address on the card `card`, and leaves its other settings. None when the text says nothing
+/// about that card.
+pub fn netplan(text: &str, card: &str, hardware: &str) -> Result<Option<String>> {
+    let mut all = YamlLoader::load_from_str(text).context("netplan's settings")?;
+    let before = all.clone();
+    let Some(Yaml::Hash(top)) = all.first_mut() else {
+        return Ok(None);
+    };
+    let Some(Yaml::Hash(network)) = top.get_mut(&key("network")) else {
+        return Ok(None);
+    };
+    let Some(Yaml::Hash(cards)) = network.get_mut(&key("ethernets")) else {
+        return Ok(None);
+    };
+    let is_it = |id: &str, set: &Hash| {
+        let text = |set: &Hash, name: &str| set.get(&key(name)).and_then(Yaml::as_str).unwrap_or_default().to_owned();
+        match set.get(&key("match")) {
+            Some(Yaml::Hash(by)) => {
+                let (mac, name) = (text(by, "macaddress"), text(by, "name"));
+                text(set, "set-name") == card
+                    || !mac.is_empty() && mac.eq_ignore_ascii_case(hardware)
+                    || mac.is_empty() && !name.is_empty() && fits(&name, card)
+            }
+            _ => id == card,
+        }
+    };
+    let mut found = false;
+    for (id, set) in cards.iter_mut() {
+        let id = id.as_str().context("a card without a name in netplan's settings")?.to_owned();
+        if matches!(set, Yaml::Null) {
+            *set = Yaml::Hash(Hash::new());
+        }
+        let Yaml::Hash(set) = set else {
+            continue;
+        };
+        if is_it(&id, set) {
+            found = true;
+            // The rest goes with the old address, or names the old card.
+            for old in ["match", "set-name", "macaddress", "addresses", "gateway4", "gateway6", "routes", "dhcp6"] {
+                set.remove(&key(old));
+            }
+            if let Some(Yaml::Hash(names)) = set.get_mut(&key("nameservers")) {
+                names.remove(&key("addresses"));
+                if names.is_empty() {
+                    set.remove(&key("nameservers"));
+                }
+            }
+            if id != card {
+                let by = Hash::from_iter([(key("name"), key(card))]);
+                set.insert(key("match"), Yaml::Hash(by));
+            }
+            set.insert(key("dhcp4"), Yaml::Boolean(true));
+        } else {
+            // It stayed behind, so the start does not wait for it.
+            set.insert(key("optional"), Yaml::Boolean(true));
+        }
+    }
+    if !found {
+        return Ok(None);
+    }
+    if all == before {
+        return Ok(Some(text.to_owned()));
+    }
+    let mut out = String::new();
+    YamlEmitter::new(&mut out).dump(&all[0]).context("writing netplan's settings")?;
+    Ok(Some(out + "\n"))
+}
+
+fn key(name: &str) -> Yaml {
+    Yaml::String(name.to_owned())
+}
+
+/// Whether a pattern with `*` in it, as netplan and systemd take them, fits a name.
+fn fits(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((start, rest)) => {
+            name.strip_prefix(start).is_some_and(|name| (0..=name.len()).any(|skip| fits(rest, &name[skip..])))
+        }
+    }
+}
+
+/// Has `ifup` ask for an address on the card, in the text of `/etc/network/interfaces` or a file beside it. None when
+/// that says nothing about the card.
+pub fn interfaces(text: &str, card: &str) -> Option<String> {
+    #[derive(PartialEq)]
+    enum In {
+        Other,
+        Kept,
+        Dropped,
+    }
+    const FIXED: [&str; 10] = [
+        "address",
+        "netmask",
+        "broadcast",
+        "network",
+        "gateway",
+        "pointopoint",
+        "metric",
+        "hwaddress",
+        "dns-nameservers",
+        "dns-nameserver",
+    ];
+    let (mut inside, mut found) = (In::Other, false);
+    let mut out = String::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let starts = |word: &str| ["iface", "auto", "mapping", "source", "source-directory"].contains(&word);
+        let mut keep = match words[..] {
+            ["iface", name, "inet", "static" | "dhcp", ..] if name == card && !found => {
+                (inside, found) = (In::Kept, true);
+                out += &format!("iface {card} inet dhcp\n");
+                continue;
+            }
+            // More addresses of the same card, or one of the next kind.
+            ["iface", name, ..] if name == card || name.split(':').next() == Some(card) => {
+                inside = In::Dropped;
+                false
+            }
+            ["auto" | "allow-hotplug", name] if name != card && name.split(':').next() == Some(card) => {
+                inside = In::Other;
+                false
+            }
+            [word, ..] if starts(word) || word.starts_with("allow-") => {
+                inside = In::Other;
+                true
+            }
+            [word, ..] => match inside {
+                In::Other => true,
+                In::Kept => !FIXED.contains(&word),
+                In::Dropped => false,
+            },
+            [] => true,
+        };
+        keep |= words.first().is_some_and(|word| word.starts_with('#'));
+        out += &format!("{}{line}\n", if keep { "" } else { "# touchdown: " });
+    }
+    found.then_some(out)
+}
+
+/// Has a kernel command line name the root by what the disk still has, in a boot menu that names it by its place.
+pub fn menu(text: &str, place: impl Fn(&str) -> Place) -> (String, Vec<String>) {
+    let mut changes = Vec::new();
+    let mut out = text.to_owned();
+    for word in text.split_whitespace().filter_map(|word| word.strip_prefix("root=/dev/")) {
+        if let Place::Renamed(name) = place(&format!("/dev/{word}")) {
+            let (old, new) = (format!("root=/dev/{word}"), format!("root={name}"));
+            if out.contains(&old) {
+                changes.push(format!("the boot menu finds the root as {name}, and no longer as /dev/{word}"));
+            }
+            out = out.replace(&old, &new);
+        }
+    }
+    (out, changes)
+}
+
+/// Where a text names an address, by line. Not where it is only part of a longer one.
+pub fn names(text: &str, address: &str) -> Vec<usize> {
+    let part = |c: char| c.is_ascii_digit() || c == '.';
+    let named = |line: &str| {
+        line.match_indices(address).any(|(at, _)| {
+            let after = &line[at + address.len()..];
+            // A dot after it may end a sentence.
+            let goes_on = after.starts_with(|c: char| c.is_ascii_digit())
+                || after.strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+            !line[..at].ends_with(part) && !goes_on
+        })
+    };
+    let lines = text.lines().enumerate();
+    lines.filter(|(_, line)| !line.trim_start().starts_with(['#', ';']) && named(line)).map(|(at, _)| at + 1).collect()
+}
+
+/// The rules by which what comes to the new address reaches programs that wait on the old one only.
+pub fn redirect(card: &str, old: &str, ports: &[u16], nft: bool) -> Result<String> {
+    ensure!(!ports.is_empty(), "no ports");
+    let list: Vec<String> = ports.iter().map(u16::to_string).collect();
+    Ok(if nft {
+        format!(
+            "table ip touchdown {{\n  chain prerouting {{\n    type nat hook prerouting priority -100;\n    \
+             iifname \"{card}\" tcp dport {{ {} }} dnat to {old}\n  }}\n}}\n",
+            list.join(", ")
+        )
+    } else {
+        let rule = |port| {
+            format!("iptables -t nat -A PREROUTING -i {card} -p tcp --dport {port} -j DNAT --to-destination {old}\n")
+        };
+        list.iter().map(rule).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed(what: &str) -> Place {
+        match what {
+            "UUID=4f1c" | "UUID=F8D3-1A0C" | "PARTUUID=9e02-01" => Place::Here,
+            "/dev/sda2" => Place::Renamed("UUID=77aa".into()),
+            _ => Place::Gone,
+        }
+    }
+
+    #[test]
+    fn a_server_starts_without_the_disks_that_did_not_come_along() {
+        let text = "# <file system> <mount point>\nUUID=4f1c  / ext4 rw,errors=remount-ro 0 1\n\
+                    UUID=\"F8D3-1A0C\" /boot/efi vfat umask=0077 0 1\n/dev/sda2 /home ext4 defaults 0 2\n\
+                    /dev/xvdf1\t/ext4 ext4 ext4 0 2\nUUID=dead /old ext4 defaults,nofail 0 2\nLABEL=x /y ext4 noauto 0 0\n\
+                    /swapfile none swap sw 0 0\nnas:/export /nas nfs defaults 0 0\ntmpfs /tmp tmpfs defaults 0 0\nbroken";
+        let (new, changes) = fstab(text, placed);
+        let expected = text
+            .replace("/dev/sda2 /home", "UUID=77aa /home")
+            .replace("/ext4 ext4 ext4 0", "/ext4 ext4 ext4,nofail,x-systemd.device-timeout=1s 0");
+        assert_eq!(new, expected);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(fstab(&new, |what| if what == "UUID=77aa" { Place::Here } else { placed(what) }), (new, vec![]));
+    }
+
+    /// Reads netplan's settings of the card `name` out of what `netplan` answered.
+    fn card(text: &str, name: &str) -> Yaml {
+        YamlLoader::load_from_str(text).unwrap()[0]["network"]["ethernets"][name].clone()
+    }
+
+    #[test]
+    fn netplan_asks_for_an_address() {
+        // As cloud-init writes it, and as people do.
+        let cloud = "network:\n    version: 2\n    ethernets:\n        eth0:\n            dhcp4: true\n            \
+                     match:\n                macaddress: 52:54:00:12:34:56\n            set-name: ens3\n";
+        let new = netplan(cloud, "ens3", "52:54:00:12:34:56").unwrap().unwrap();
+        assert_eq!(card(&new, "eth0")["match"]["name"].as_str(), Some("ens3"));
+        assert!(card(&new, "eth0")["match"]["macaddress"].is_badvalue(), "{new}");
+
+        let fixed = "network:\n  version: 2\n  renderer: networkd\n  ethernets:\n    ens3:\n      addresses: [192.0.2.10/24]\n      \
+                     mtu: 1400\n      routes:\n        - {to: default, via: 192.0.2.1}\n      nameservers:\n        \
+                     addresses: [192.0.2.1]\n        search: [corp.example]\n    ens4:\n      addresses: [10.0.0.5/24]\n";
+        let new = netplan(fixed, "ens3", "").unwrap().unwrap();
+        let main = card(&new, "ens3");
+        assert_eq!((main["dhcp4"].as_bool(), main["mtu"].as_i64()), (Some(true), Some(1400)));
+        assert!(!new.contains("192.0.2"), "{new}");
+        assert_eq!(main["nameservers"]["search"][0].as_str(), Some("corp.example"));
+        assert_eq!(card(&new, "ens4")["optional"].as_bool(), Some(true));
+        assert!(new.contains("renderer: networkd") && new.contains("10.0.0.5/24"), "{new}");
+        assert_eq!(netplan(&new, "ens3", "").unwrap().unwrap(), new, "done twice it is another");
+
+        let pattern = "network: {version: 2, ethernets: {any: {match: {name: \"en*\"}, dhcp4: true}}}";
+        assert!(netplan(pattern, "ens3", "").unwrap().is_some());
+        assert!(netplan(pattern, "eth0", "").unwrap().is_none());
+        assert!(netplan("network: {version: 2}", "ens3", "").unwrap().is_none());
+        assert!(netplan("", "ens3", "").unwrap().is_none());
+        assert!(netplan("a: [", "ens3", "").is_err());
+        let already = "network: {version: 2, ethernets: {ens3: {dhcp4: true}}} # mine\n";
+        assert_eq!(netplan(already, "ens3", "").unwrap().as_deref(), Some(already));
+    }
+
+    #[test]
+    fn ifup_asks_for_an_address() {
+        let text = "source /etc/network/interfaces.d/*\nauto lo\niface lo inet loopback\n\n# the way out\nauto ens3\n\
+                    iface ens3 inet static\n\taddress 192.0.2.10/24\n\tgateway 192.0.2.1\n\tdns-search corp.example\n\
+                    \tpost-up /usr/local/bin/tell\niface ens3 inet6 static\n    address 2001:db8::1/64\nauto ens3:1\n\
+                    iface ens3:1 inet static\n    address 192.0.2.11/24\nauto ens4\niface ens4 inet static\n  address 10.0.0.5/24\n";
+        let new = interfaces(text, "ens3").unwrap();
+        let live: Vec<&str> =
+            new.lines().filter(|line| !line.starts_with('#') && !line.is_empty()).map(str::trim).collect();
+        let expected = "source /etc/network/interfaces.d/*|auto lo|iface lo inet loopback|auto ens3|iface ens3 inet dhcp|\
+                        dns-search corp.example|post-up /usr/local/bin/tell|auto ens4|iface ens4 inet static|address 10.0.0.5/24";
+        assert_eq!(live.join("|"), expected);
+        assert!(new.contains("# touchdown: \taddress 192.0.2.10/24"), "{new}");
+        assert_eq!(interfaces(&new, "ens3").unwrap(), new, "done twice it is another");
+        assert!(interfaces(text, "eth0").is_none());
+    }
+
+    #[test]
+    fn the_boot_menu_finds_the_root() {
+        let text =
+            "linux /boot/vmlinuz root=/dev/sda2 ro quiet\nlinux /boot/old root=/dev/sda2 ro\nlinux /x root=UUID=4f1c\n";
+        let (new, changes) = menu(text, placed);
+        assert_eq!(new, text.replace("/dev/sda2", "UUID=77aa"));
+        assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn an_address_is_found_whole() {
+        let text = "listen 192.0.2.10:80;\nlisten 192.0.2.100;\n# 192.0.2.10\nat 1192.0.2.10\nIt is 192.0.2.10.\n192.0.2.10.5\n";
+        assert_eq!(names(text, "192.0.2.10"), [1, 5]);
+    }
+
+    #[test]
+    fn what_comes_to_the_new_address_reaches_the_old() {
+        assert!(
+            redirect("ens3", "192.0.2.10", &[80, 443], true)
+                .unwrap()
+                .contains("tcp dport { 80, 443 } dnat to 192.0.2.10")
+        );
+        assert_eq!(redirect("ens3", "192.0.2.10", &[80, 443], false).unwrap().lines().count(), 2);
+        assert!(redirect("ens3", "192.0.2.10", &[], true).is_err());
+    }
+}
