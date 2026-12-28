@@ -1,0 +1,26 @@
+debian-13: the old server: Debian GNU/Linux 13 (trixie), 6.12.122+deb13-amd64, UEFI false, enp0s7 192.0.2.10, state running, 23 units, 14 ports
+debian-13: ok    without the fitter it does not start: ALERT!  PARTUUID=599eef9f-1a8f-454a-ab06-83ca0a8abc05 does not exist.  Dropping to a shell!
+debian-13:       prepared in 8.6 s, and again in 0.7 s:
+debian-13:         /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+debian-13:         the network card is called enp0s7, as before
+debian-13:         enp0s7 asks for its address, as Virtax gives one
+debian-13:         the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+debian-13:         what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+debian-13:         cloud-init is off, as it would set the server up again as a new one
+debian-13:         the start-up image of 6.12.122+deb13-amd64 was made again, as it lacked the drivers of Virtax's disks
+debian-13:         ran `echo fixed > /srv/shop/fixed`
+debian-13:       the server's kernel waits for its disk 410/10 s after the machine was asked for
+debian-13: ok    with the disk plugged in it was fitted in 0.49 s, with the same changes
+debian-13: ok    it used 1024 of its 1187 MiB of free memory once in 24.3 s before that
+debian-13:       it spoke 24 s after it got its disk: UEFI true, enp0s7 10.64.2.15, state running, and found:
+debian-13:         bad   worker.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable worker.service` there
+debian-13:         bad   nothing answers on port 3000: python3 was started by hand on the old server, and nothing starts it when the server starts
+debian-13: ok    all is there but the two things that somebody started by hand, and it says so. It waited for a port that opens 7 s after its program starts
+debian-13: ok    it waited longest for networking.service 0.6 s, apparmor.service 0.6 s, ssh.service 0.4 s, boot-efi.mount 0.3 s
+debian-13: ok    the card kept its name
+debian-13: ok    the shop, which waits on the old address only, answers on the new one
+debian-13: ok    it is still the same server to those who know its keys
+debian-13: ok    the user's fix is made, and the fitter is gone from it
+debian-13: ok    started again, it comes up by its own boot menu, and the shop is open
+debian-13: ok    the old disk was not touched
+debian-13: PASSED
