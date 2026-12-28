@@ -1,0 +1,10 @@
+== a disk of 12 GiB with 5 GiB on it, to which 5 MiB are written each second
+      shop: first round: 3100 MiB in 90.6 s
+      200 MiB each second: it writes about as fast as its line to Virtax can carry, and nobody would be served for more than 63 s. Land when it writes less, or let --pause allow for more
+ok    it was not held for a landing that would have taken too long. Meanwhile the clients never went longer than 1.9 s without an order
+      nobody was served for 4.1 s: copy 0.02, fence 0.02, fit 0.35, last blocks 0.13, open 0.02, plug 0, reach 0.04, start 3.48 s
+ok    all 75106 orders that the old server confirmed are on the new one, which confirmed 177 more. No number was given twice, and the clients went 4.5 s without an order
+      53 rounds after the first one sent 3134 MiB of what had changed meanwhile
+ok    all 1 GiB are on the new server as they were on the old one
+ok    the program that writes goes on there
+PASSED
