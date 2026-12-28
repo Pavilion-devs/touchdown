@@ -44,6 +44,12 @@ One server had nearly everything that a small company keeps on one machine: Mari
 
 A rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, three times, while eight clients ordered from it by its public address. The copy took four to five minutes, and about 200 orders a second came in all the time. At the landing the clients went 5.5, 5.3 and 5.6 s without an order, and then on at the same address. None of the 274,323 confirmed orders was lost ([first](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt), [second](results/20261228T0121-boxd-internet-ubuntu-24.04/results.txt) and [third](results/20261228T0207-boxd-internet-ubuntu-24.04/results.txt) time). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
 
+## The landing in the video
+
+The move in our video is a real one, filmed on 28 December 2026 with Virtax 0.1.25, and it isn't counted in the tables above. A rented server in Amsterdam (Ubuntu 24.04, 2 processors, 2 GB of memory, a 12 GB disk) ran a test shop of ours on PostgreSQL. Five customers, which are a script in a real browser, ordered from it over the internet without a pause. The page went 7.8 s without an order; Touchdown itself counted 7.5 s, as it cannot see the way to the customers. All 5,896 orders that the page had seen confirmed were in the new server's database, each once. [This is all that Touchdown wrote](docs/video-landing.txt).
+
+Two addresses in the picture look like those of a lab, and here is why. The host in Amsterdam keeps its servers behind a shared address, so 10.3.245.3 is what the server itself is called there. Our Virtax runs in a machine that we rent in Frankfurt and that has no public address, so its own address is from the range for examples (203.0.113.1), and a WireGuard link joins the two. In the scene where Touchdown is killed you see another run from the same day, and the time between the kill and the next order is played three times slower.
+
 ## Run them yourself
 
 **The tables, without a server.** Both tables above, and the one in the README, are written by a script from `site/tests.json`, which holds what every run wrote down. `git diff` should come back empty.

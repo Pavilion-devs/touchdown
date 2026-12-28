@@ -1,0 +1,38 @@
+What Touchdown wrote during the move that our video shows, on 28 December 2026. In front: seconds since it began. Left out: the lines that count the copy's percents.
+
+    4.6  $ touchdown approach bakery --name bakery --open 80
+    7.2  vda can be moved while it runs: 12.0 GiB, Ubuntu 24.04.3 LTS, Linux 6.8.0-71-generic, starts by BIOS
+   16.3  the receiver runs on Virtax, at 203.0.113.1:31933. The new server will be at 203.0.113.1:32685 for port 80
+   17.2  the agent sees every write from now on
+  255.0  first round done: 2.8 GiB in 238 s
+  256.9  rehearse
+  269.6  still catching up: 1 MiB had changed on the old server, and sending that took 12 s
+  270.0  rehearsing: the copy is fitted and started, which takes a minute or so
+  383.0    changed: the network card is called ens3, as before
+  383.0    changed: ens3 asks for its address, as Virtax gives one
+  383.0    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+  383.0    changed: cloud-init is off, as it would set the server up again as a new one
+  383.0    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  383.0    ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+  383.0  rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+  387.2  fix systemctl enable reports.service
+  388.2  rehearse
+  388.9  rehearsing: the copy is fitted and started, which takes a minute or so
+  479.3    changed: the network card is called ens3, as before
+  479.3    changed: ens3 asks for its address, as Virtax gives one
+  479.3    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+  479.3    changed: cloud-init is off, as it would set the server up again as a new one
+  479.3    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  479.3    changed: ran `systemctl enable reports.service`
+  479.3  rehearsal passed: 10.3 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@16-main.service 3.1 s, apparmor.service 2.6 s, multipathd.service 0.5 s
+  479.3    PostgreSQL starts faster when it writes out what it has right before each cut: before su postgres -c 'psql -qc checkpoint'
+  484.0  land
+  484.5  landing: a machine starts on Virtax, and waits for the server's last state
+  550.3  it waits. Now a fence is put in place around the old server, still open
+  551.5  the old server is held, and nobody is served from now on
+  558.9  landed: bakery serves on Virtax, and the old server is fenced. Nobody was served for 7.5 s
+  558.9    in seconds: copy 0.0, fence 0.0, fit 1.0, last blocks 0.1, open 0.0, plug 0.0, reach 0.0, start 6.3
+  558.9    port 80 is at 203.0.113.1:32685
+  559.0  who still comes to the old address is passed on to the new server. 5 connections with the old server were ended, so that they come again
+  559.4  removed 10 things from Virtax
+  559.7  $
