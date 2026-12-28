@@ -62,6 +62,13 @@ IS=; for _ in $(seq 40); do IS=$(in_world curl -s -m 2 -o /dev/null -D - "http:/
 [ -n "$IS" ] && [ "$IS" != "$WAS" ] && [ "$(of "$V" met)" = true ] && ok "Touchdown starts another, and who comes to the old address is served by the new server" || fail "the old address leads to '$IS': $V"
 M=$(vx machine list --label touchdown-server=fourth --json | jq -r '.. | .id? // empty'); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null; tm settle root@203.0.113.2 --name fourth --take-back > "$O/take-back.txt" 2>&1 || fail "taking back: $(cat "$O/take-back.txt")"
 
+say "== the old server is told, and touchdown is killed before it lets anybody to the new one"
+rm -f "$W/cut"; LINE="python3 $H/cut.py $W/cut ssh"; approach fifth --open 80 --open 22; LINE=
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+echo land >&3; for _ in $(seq 4000); do [ -e "$W/cut" ] && break; sleep .05; done; sleep 1; kill -9 $T; [ "$(old '[ -e /etc/touchdown-fence/committed ] && echo fenced')" = fenced ] || fail "the old server is not fenced for good"
+S=$(tm settle root@203.0.113.2 --name fifth --take-back | grep settled) && [ "$(of "$S" server)" = old ] && [ "$(left fifth)" = 0 ] || fail "taking back: $S"; sudo pkill -f test/client.py; clients; unharmed "taken back at once"
+ok "with --take-back the old server serves again, and the new one, which nobody had reached, is gone"
+
 say "== told to stop in the middle of a rehearsal"
 approach third; echo rehearse >&3; event rehearsing 120 > /dev/null || fail "the rehearsal"; sleep 12; t=$(now); echo stop >&3; wait $T || fail "touchdown did not end well"
 [ "$(left third)" = 0 ] && ok "all is gone from Virtax $(since "$t") s later" || fail "$(left third) things are left: $(vx machine list; vx disk list; vx network list)"; unharmed "stopped"

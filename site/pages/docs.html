@@ -113,7 +113,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
           <li>A copy has no way out, and that can’t be changed. It has all of your server’s keys and open connections, so anything it sent would look like your server.</li>
           <li>Only the ports that you name with <code>--open</code> lead to it, and everyone may reach those.</li>
           <li>All copies begin in the same state, also that of their random numbers. Don’t make a key or a password on one that you mean to use elsewhere.</li>
-          <li>Your server stands still while Virtax takes that moment. How long depends on the cluster’s disks and on how much memory the server uses.</li>
+          <li>Your server stands still while Virtax takes that moment. On our small test machine that was 9 to 24 seconds, far more than for a landing. Try it at a quiet hour first.</li>
           <li>Each copy may use as much memory as the server has, so the cluster needs that much free for each.</li>
         </ul>
         <p>This removes all of its copies, and leaves the server alone:</p>
@@ -125,6 +125,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <dl>
           <div><dt>Touchdown was killed, or your connection broke, in the middle of a landing</dt><dd><copy>touchdown settle root@old.example.com --name shop</copy><p class="note">It asks the old server how the landing ended, and brings both sides to that end. You can run it again at any time.</p></dd></div>
           <div><dt>The new server is gone for good, and the old one has to come back</dt><dd><copy>touchdown settle root@old.example.com --name shop --take-back</copy><p class="note">The old server serves again, as it was when you landed. What people did on the new one since then is not on it. The public ports of the new one are given back.</p></dd></div>
+          <div><dt>The whole cluster is gone, and the old server has to come back</dt><dd><copy>ssh root@old.example.com /etc/touchdown-fence/agent settle alone</copy><p class="note">This asks nobody, so be sure that the new server is nowhere else. The old one serves again at once.</p></dd></div>
           <div><dt>It says that Virtax does not get the image</dt><dd><copy>touchdown approach root@old.example.com --name shop --image public.ecr.aws/docker/library/busybox:1.37</copy><p class="note">Touchdown’s machines on Virtax start from a small image, which comes from Docker Hub. That gives each address only so many downloads. Touchdown waits for a minute, tells you what the registry answered, and takes back what it had made. Your server serves all the time. This gets the image from another registry, or you try again later.</p></dd></div>
           <div><dt>You gave up on a move, and want its things off your cluster</dt><dd><copy>touchdown abort shop</copy><p class="note">It refuses if that would remove a server that may be the only one left.</p></dd></div>
         </dl>

@@ -67,7 +67,7 @@ fi; if [ -z "$ONLY" ]; then
 
 agent; echo 'leave 60' >&3; event landed 60 > /dev/null || fail "leaving"; again power; fenced "after a loss of power"
 S=$(settle); fenced "unsure"; [ "$S" = unsure ] && old '/root/touchdown-agent check /' > "$O/check.txt" 2>&1; grep -q 'this server is fenced' "$O/check.txt" || fail "it should not know how the landing ended: $S $(cat "$O/check.txt")"
-[ "$(settle alone)" = stays ] && free "taken back" && ok "it loses its power in the middle: it comes back fenced, says that it does not know how it ended, and serves again once told" || fail "taking the fence away"
+S=$(old '/etc/touchdown-fence/agent settle alone'); [ "$(of "$S" how)" = stays ] && free "taken back" && ok "it loses its power in the middle: it comes back fenced, says that it does not know how it ended, and serves again once told, by the program that it kept" || fail "taking the fence away"
 
 # Somebody else comes by SSH from the same place, as the user does who asks how it ended.
 agent; knock; mkfifo "$W/second"; $SSH -p 2222 root@127.0.0.1 'read -r x; echo "still $x"' < "$W/second" > "$W/said" & SECOND=$!; exec 6> "$W/second"; sleep .5

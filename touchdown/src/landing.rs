@@ -472,15 +472,16 @@ pub async fn settle(
         bail!("the old server was closed by the move called {by}, so `--name {by}` finds out how that ended");
     }
     let there = !client.machines().list().label(site::LANDING, name).await?.is_empty();
+    let mut things = 0;
     match how {
         How::Stays => {}
-        How::Moved(_) if there => {
+        How::Moved(_) if there && !take_back => {
             let machine = site::server(client, site::LANDING, name).await?.context("the new server is gone")?;
             return landed(machine).await;
         }
-        How::Unsure(_) if there => {
+        How::Moved(_) | How::Unsure(_) if there => {
             // It never served, as that would show on it. Once it is gone it never will.
-            site::clear(client, name).await?;
+            things += site::clear(client, name).await?;
             // Unless the `touchdown` that landed it goes on, and was quicker.
             site::none_serves(client, name).await?;
             how_it_ended(way, program, true).await?;
@@ -494,7 +495,7 @@ pub async fn settle(
             how_it_ended(way, program, true).await?;
         }
     }
-    let mut things = site::clear(client, name).await?;
+    things += site::clear(client, name).await?;
     let mut kept = Vec::new();
     if take_back {
         // The old server serves already, so that something cannot be removed is only told.

@@ -558,7 +558,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             let _one = fence::only_one()?;
             let fence = Fence::build(&ssh, &self.receiver, far, Some(&own))?;
             // This goes through it too.
-            let of = format!("{own} {name}");
+            let of = format!("{own} {name}").trim_end().to_owned();
             say(json!({"event": "fence", "of": of}));
             fence.prove()?;
             if let Some(end) = end {
@@ -624,7 +624,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 Some("stop") => return Ok(Left::Stopped),
                 Some(other) => say(json!({"event": "ignored", "order": other, "waiting_for": "commit"})),
                 // The one who would tell may be gone without a word, and somebody else may have called it off.
-                None if !self.freezer.held()? || self.freezer.fence.as_ref().is_none_or(Fence::decided) => {
+                None if !self.freezer.held()? || self.freezer.fence.as_ref().is_some_and(Fence::called_off) => {
                     return Ok(Left::TooLate);
                 }
                 None => {}

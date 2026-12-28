@@ -1,0 +1,2 @@
+Six rounds were asked for, and three are written down. In the fourth, Touchdown's connection to the old server was killed, it went around, and
+the old server served, as it should. But the test wrote to Touchdown just after that had ended, and was itself ended for it.

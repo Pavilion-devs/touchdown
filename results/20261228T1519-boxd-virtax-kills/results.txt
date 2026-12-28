@@ -1,0 +1,5 @@
+      shop1: first round: 1557 MiB in 79.3 s
+      shop2: first round: 1567 MiB in 53.0 s
+ok    all 30634 orders that the old server confirmed are on the new one, which confirmed 482 more. No number was given twice, and the clients went 5.4 s without an order
+      shop3: first round: 1577 MiB in 80.1 s
+      shop4: first round: 1577 MiB in 72.7 s

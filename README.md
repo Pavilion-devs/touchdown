@@ -38,7 +38,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
 - **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. [In one test](results/20261228T1447-boxd-forks-3/results.txt) three copies ran 0.4 s after that moment was kept. Keeping it took 9.8 s on our small test machine, and people waited meanwhile.
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. In our tests the copies ran less than a second after that moment was kept. But the server stands still while Virtax keeps it, and on our small test machine that took [9](results/20261228T1447-boxd-forks-3/results.txt) to [24 s](results/20261228T1522-boxd-forks-2/results.txt).
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
 
 ## What's hard about it
@@ -126,7 +126,7 @@ The diagram is a real Excalidraw file: open [`site/drawings/parts.excalidraw`](s
 - **The old server can't reach Virtax any more:** within 20 seconds the landing is called off, and the old server goes on.
 - **The new server doesn't come up as it did in the rehearsal:** the old one goes on, and you're told why. A landing that isn't through after 60 seconds, or what you set with `--pause`, is called off.
 - **The old server loses its power halfway:** it comes back closed, as it can't know whether the new one serves. Touchdown does know, and opens it again. If Touchdown is gone too, `touchdown settle` does that.
-- **The new server is lost for good later on:** `touchdown settle --take-back` has the old one serve again, as it was when you landed.
+- **The new server is lost for good later on:** `touchdown settle --take-back` has the old one serve again, as it was when you landed. If the whole cluster is gone, `/etc/touchdown-fence/agent settle alone` does that on the old server itself.
 - **Docker Hub refuses the small image our machines start from:** Touchdown says so after a minute, cleans up, and names another registry.
 
 ## Tests

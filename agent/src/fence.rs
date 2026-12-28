@@ -232,9 +232,10 @@ impl Fence {
         matches!(self.decision.get(&0, 0), Err(MapError::KeyNotFound))
     }
 
-    /// Whether somebody has decided. The agent hears of it from nobody else, and must not hold the server any longer then.
-    pub fn decided(&self) -> bool {
-        !self.undecided()
+    /// Whether somebody has called the landing off. The agent hears of it from nobody else, and must not hold the server
+    /// any longer then.
+    pub fn called_off(&self) -> bool {
+        self.decision.get(&0, 0).is_ok_and(|how| how == Decision::CalledOff as u32)
     }
 
     /// Whether it was put up at the server's start, and nobody has decided since.
