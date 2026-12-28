@@ -1,0 +1,2 @@
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+failed: Virtax does not get the image docker.io/library/busybox:1.37: the registry of docker.io/library/busybox:1.37 answered: Get "https://index.docker.io/v2/": dial tcp 203.0.114.9:443: connect: connection refused; asked 6 times since 05:27 UTC, again in 32s. `--image` takes one from elsewhere, such as public.ecr.aws/docker/library/busybox:1.37

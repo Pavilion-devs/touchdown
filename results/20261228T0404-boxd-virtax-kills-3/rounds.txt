@@ -1,0 +1,10 @@
+1 receiver 4977 ms, after 'holding', and 1.0 s later touchdown had ended: new
+2 machine 7813 ms, after 'removed', and 0.0 s later touchdown had ended: new
+3 machine 6575 ms, after 'removed', and 0.0 s later touchdown had ended: new
+4 receiver 972 ms, after 'holding', and 4.7 s later touchdown had ended: new
+5 touchdown 1872 ms, after 'holding', and 0.0 s later touchdown had ended: old
+6 receiver 1832 ms, after 'holding', and 4.1 s later touchdown had ended: new
+7 touchdown 585 ms, after 'fence', and 0.1 s later touchdown had ended: old
+8 touchdown 1316 ms, after 'holding', and 0.0 s later touchdown had ended: old
+9 machine 3186 ms, after 'holding', and 28.4 s later touchdown had ended: old
+10 power 4039 ms, after 'holding', and 27.7 s later touchdown had ended: old

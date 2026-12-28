@@ -1,0 +1,12 @@
+1 touchdown 3612 ms, after 'holding', and 0.1 s later touchdown had ended: old
+2 connection 3522 ms, after 'holding', and 3.0 s later touchdown had ended: old
+3 touchdown 2905 ms, after 'holding', and 0.0 s later touchdown had ended: old
+4 touchdown 7321 ms, after 'removed', and 0.0 s later touchdown had ended: new
+5 connection 7110 ms, after 'removed', and 0.1 s later touchdown had ended: new
+6 touchdown 5961 ms, after 'removed', and 0.0 s later touchdown had ended: new
+7 touchdown 1695 ms, after 'holding', and 0.0 s later touchdown had ended: old
+8 power 5295 ms, after 'left', and 27.6 s later touchdown had ended: new
+9 receiver 3336 ms, after 'holding', and 2.5 s later touchdown had ended: new
+10 power 5387 ms, after 'holding', and 26.3 s later touchdown had ended: old
+11 touchdown 3429 ms, after 'holding', and 0.0 s later touchdown had ended: old
+12 receiver 7987 ms, after 'removed', and 0.0 s later touchdown had ended: new

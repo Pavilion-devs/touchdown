@@ -69,7 +69,9 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
     kills = [line.split(" ", 1)[1] for line in (file.parent / "rounds.txt").read_text().splitlines()] if (file.parent / "rounds.txt").exists() else []
-    tests.append({**({"run": int(number)} if top == folder else {}), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks, **({"pauses": pauses} if pauses else {}), **({"kills": kills} if kills else {})})
+    # What was found out about a test later, in words. Its results stay as they were written.
+    note = " ".join((file.parent / "correction.txt").read_text().split()) if (file.parent / "correction.txt").exists() else ""
+    tests.append({**({"run": int(number)} if top == folder else {}), "of": run["name"], "at": run["at"], "commit": run["commit"][:7], "name": name, **({"part": part} if part else {}), "checks": checks, **({"pauses": pauses} if pauses else {}), **({"kills": kills} if kills else {}), **({"note": note} if note else {})})
 tests.sort(key=lambda test: (test["at"], test["name"], test.get("part", "")), reverse=True)
 (HERE / "tests.json").write_text(json.dumps(tests, ensure_ascii=False, separators=(",", ":")))
 print(f"{len(runs)} runs, {len(tests)} tests, {count[True]} checks passed and {count[False]} failed; {sum(not t['checks'] for t in tests)} tests without any")

@@ -1,0 +1,1 @@
+A mistake of the test. It sent Virtax to an address that is not public for the image, which Virtax refuses at once, while a registry that refuses is asked again and again. So this was not what it was meant to be. The next run does it right. The version it ran with was not kept either: that one only said that it takes long.

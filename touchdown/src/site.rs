@@ -11,8 +11,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use touchdown_wire::tunnel;
 use virtax::{
-    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, Phase, PortProtocol, Ports,
-    PublicPort, RangeUse, Size, Target, WhenItEnds,
+    Arrival, Block, Bytes, Client, Disk, DiskId, DiskState, Egress, Machine, MachineId, Net, Network, Phase,
+    PortProtocol, Ports, PublicPort, RangeUse, Size, Target, WhenItEnds,
 };
 
 /// On what a move needs until it is over.
@@ -33,6 +33,8 @@ const PORT: u16 = 9000;
 /// The receiver is sent into the running machine, so it does not have to be in an image or in a registry.
 const RECEIVER: &str = "/touchdown-receiver";
 const KEY: &str = "/touchdown-key";
+/// An image with a shell in a registry other than Docker's.
+const ELSEWHERE: &str = "public.ecr.aws/docker/library/busybox:1.37";
 
 pub struct Plan {
     pub name: String,
@@ -122,7 +124,7 @@ impl Site {
             .context("the cluster has no such range of public ports")?;
 
         let network = client.networks().create().name(format!("{name}-move")).label(PART_OF, name).await?;
-        let boot = client.disks().from_image(&plan.image).name(format!("{name}-receiver")).label(PART_OF, name).wait();
+        let boot = from_image(client, name, &plan.image, format!("{name}-receiver"));
         let replica = client
             .disks()
             .create(Bytes::mib(plan.size.div_ceil(1 << 20)))
@@ -138,7 +140,7 @@ impl Site {
         let machine = client
             .machines()
             // It keeps 17 bytes for each chunk of 64 KiB.
-            .create_oci(&boot.id, Size::new(2, Bytes::mib(384 + (plan.size >> 31))))
+            .create_oci(&boot, Size::new(2, Bytes::mib(384 + (plan.size >> 31))))
             .name(format!("{name}-receiver"))
             .label(PART_OF, name)
             .command(["/bin/sh", "-c", &wait_for_it])
@@ -210,6 +212,27 @@ impl Site {
         }
         Ok(said)
     }
+}
+
+/// A disk of the move that a machine can start from. Virtax asks a registry that refuses, as Docker Hub does after many
+/// downloads, for as long as it takes. A person can do better than wait for that, if they are told why.
+pub async fn from_image(client: &Client, of: &str, image: &str, name: String) -> Result<DiskId> {
+    const PATIENCE: Duration = Duration::from_secs(60);
+    let id = client.disks().from_image(image).name(name).label(PART_OF, of).await?.id;
+    let disk = client.disk(&id);
+    let why = loop {
+        let state = match tokio::time::timeout(PATIENCE, disk.ready()).await {
+            Ok(made) => made?.state,
+            Err(_) => disk.get().await?.state,
+        };
+        match state {
+            DiskState::Ready => return Ok(id),
+            DiskState::Failed { why } | DiskState::Making { waiting: Some(why) } => break why,
+            // It is still on its way here.
+            DiskState::Making { waiting: None } => {}
+        }
+    };
+    bail!("Virtax does not get the image {image}: {why}. `--image` takes one from elsewhere, such as {ELSEWHERE}")
 }
 
 /// The machine that was waited for, if it runs.

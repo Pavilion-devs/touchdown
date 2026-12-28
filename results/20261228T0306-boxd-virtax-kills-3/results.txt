@@ -1,0 +1,22 @@
+      shop1: first round: 1556 MiB in 74.7 s
+ok    all 39224 orders that the old server confirmed are on the new one, which confirmed 422 more. No number was given twice, and the clients went 4.6 s without an order
+      shop2: first round: 1560 MiB in 47.9 s
+      shop3: first round: 1571 MiB in 51.1 s
+ok    all 35294 orders that the old server confirmed are on the new one, which confirmed 295 more. No number was given twice, and the clients went 30.9 s without an order
+      shop4: first round: 1583 MiB in 57.1 s
+      shop5: first round: 1586 MiB in 50.6 s
+      shop6: first round: 1589 MiB in 64.8 s
+      shop7: first round: 1592 MiB in 49.1 s
+ok    all 37717 orders that the old server confirmed are on the new one, which confirmed 338 more. No number was given twice, and the clients went 4.9 s without an order
+      shop8: first round: 1596 MiB in 68.5 s
+ok    all 25148 orders that the old server confirmed are on the new one, which confirmed 509 more. No number was given twice, and the clients went 4.4 s without an order
+      shop9: first round: 1600 MiB in 77.4 s
+ok    all 27824 orders that the old server confirmed are on the new one, which confirmed 471 more. No number was given twice, and the clients went 4.5 s without an order
+      shop10: first round: 1603 MiB in 95.9 s
+ok    all 31788 orders that the old server confirmed are on the new one, which confirmed 671 more. No number was given twice, and the clients went 4.4 s without an order
+      shop11: first round: 1605 MiB in 95.4 s
+      shop12: first round: 1609 MiB in 57.7 s
+ok    all 26793 orders that the old server confirmed are on the new one, which confirmed 503 more. No number was given twice, and the clients went 4.5 s without an order
+ok    12 times something was killed in the middle of a landing (connection 3, power 1, touchdown 4, machine 4), in 3319 s
+ok    5 times the old server served in the end, with nothing left on it, and 7 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

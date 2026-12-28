@@ -113,7 +113,7 @@ impl Hangar {
         let network = client.networks().create().name(name).label(PART_OF, name).await?;
         let disks = client.disks();
         let named = |what: &str| format!("{name}-{what}-{number}");
-        let system = disks.from_image(image).name(named("fitter")).label(PART_OF, name).wait();
+        let system = site::from_image(client, name, image, named("fitter"));
         let start = disks.create(Bytes::mib(512)).name(named("start")).label(PART_OF, name).wait();
         let images = disks.create(Bytes::gib(4)).name(named("images")).label(PART_OF, name).wait();
         // All to their end, as what is still being made cannot be found and removed.
@@ -121,7 +121,7 @@ impl Hangar {
         let (system, start, images) = (system?, start?, images?);
         let helper = client
             .machines()
-            .create_oci(&system.id, Size::new(2, Bytes::mib(1024)))
+            .create_oci(&system, Size::new(2, Bytes::mib(1024)))
             .name(named("fitter"))
             .label(PART_OF, name)
             .command(["/bin/sh", "-c", "while :; do sleep 3600; done"])

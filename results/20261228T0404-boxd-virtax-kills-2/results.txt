@@ -1,0 +1,23 @@
+      shop1: first round: 1559 MiB in 76.9 s
+      shop2: first round: 1548 MiB in 49.6 s
+ok    all 36032 orders that the old server confirmed are on the new one, which confirmed 471 more. No number was given twice, and the clients went 10.3 s without an order
+      shop3: first round: 1555 MiB in 45.3 s
+ok    all 32740 orders that the old server confirmed are on the new one, which confirmed 564 more. No number was given twice, and the clients went 4.4 s without an order
+      shop4: first round: 1566 MiB in 60.4 s
+ok    all 37064 orders that the old server confirmed are on the new one, which confirmed 390 more. No number was given twice, and the clients went 4.6 s without an order
+      shop5: first round: 1574 MiB in 46.0 s
+ok    all 32702 orders that the old server confirmed are on the new one, which confirmed 121 more. No number was given twice, and the clients went 8.1 s without an order
+      shop6: first round: 1578 MiB in 65.7 s
+ok    all 23315 orders that the old server confirmed are on the new one, which confirmed 875 more. No number was given twice, and the clients went 4.9 s without an order
+      shop7: first round: 1581 MiB in 51.8 s
+ok    all 35161 orders that the old server confirmed are on the new one, which confirmed 449 more. No number was given twice, and the clients went 4.4 s without an order
+      shop8: first round: 1584 MiB in 67.1 s
+      shop9: first round: 1585 MiB in 43.9 s
+ok    all 34281 orders that the old server confirmed are on the new one, which confirmed 403 more. No number was given twice, and the clients went 4.7 s without an order
+      shop10: first round: 1590 MiB in 95.5 s
+      shop11: first round: 1593 MiB in 64.0 s
+      shop12: first round: 1604 MiB in 68.3 s
+ok    all 39542 orders that the old server confirmed are on the new one, which confirmed 440 more. No number was given twice, and the clients went 4.0 s without an order
+ok    12 times something was killed in the middle of a landing (connection 2, power 2, touchdown 5, machine 1, receiver 2), in 3605 s
+ok    4 times the old server served in the end, with nothing left on it, and 8 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

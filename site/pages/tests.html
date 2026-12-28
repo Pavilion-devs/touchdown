@@ -23,11 +23,13 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 .runs { display: flex; flex-wrap: wrap; gap: 4px; align-content: start; }
 .runs button { width: 28px; height: 28px; padding: 0; border-radius: 8px; background: #dcebfd; display: grid; place-items: center; transition: translate 0.2s var(--ease); }
 .runs button:hover { translate: 0 -2px; }
+.runs button.none { background: #e4e8ec; }
 .runs button.bad { background: #a5282d; color: #fff; }
 .runs button[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 1px; }
 .runs small { flex-basis: 100%; color: var(--text-soft); margin-bottom: 4px; font-size: 0.96rem; }
 .one { grid-column: 1 / -1; background: var(--calm); border-radius: 20px; padding: 20px 24px; }
 .one h3 { font-size: 1.05rem; font-weight: 600; }
+.one .note { margin-top: 12px; max-width: 72ch; text-wrap: pretty; }
 .one ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .one li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
 .one li svg { margin-top: 5px; }
@@ -35,7 +37,7 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 @media (max-width: 900px) { .sum { grid-template-columns: 1fr 1fr; gap: 16px 24px; } .kind { grid-template-columns: minmax(0, 1fr); } .runs button { width: 32px; height: 32px; } }
 </style>
 <div class="wide">
-  <div class="start"><h1>Every test, and those that failed too</h1><p>Each mark is one test that ran, in the order they ran. Pick one to read what it checked. In the red ones something was wrong, with Touchdown or with the test itself. Much of what Touchdown does today is there because of one of them.</p></div>
+  <div class="start"><h1>Every test, and those that failed too</h1><p>Each mark is one test that ran, in the order they ran. Pick one to read what it checked. In the red ones something was wrong, with Touchdown or with the test itself. The grey ones only measured something, or were stopped before their first check. Much of what Touchdown does today is there because of one of them.</p></div>
   <div class="sum" id="sum" aria-live="polite"></div>
   <section class="sheet" id="kills" hidden>
     <h2>Killed at a moment nobody chose</h2>
@@ -48,7 +50,7 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 </div>
 <script>
 const KINDS = [
-  ["Landings on real Virtax", /^(into-virtax|go-around|rehearse|pause|words|agent|company|lvm|big|internet|forks)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
+  ["Landings on real Virtax", /^(into-virtax|go-around|rehearse|pause|words|agent|company|lvm|big|internet|forks|refused|too-much)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
   ["The old address after a landing", /^(old-address|way-on)/, "People who know nothing but the old address have to reach the new server, which has to see who they are."],
   ["Copying a server while it runs", /^live-server/, "Debian 12, Ubuntu 22.04 and Ubuntu 24.04 copy their own boot disk while a database writes to it. Since 27 December this includes the fence and the old address."],
   ["Disks that never stand still", /^busy-disk/, "Programs write to a disk as fast as they can, the link breaks, and the agent is killed. The copy has to be the same, bit for bit."],
@@ -60,7 +62,7 @@ const ENDS = { stays: ["The old server serves, and nothing is left on it", "#3f7
 const WHO = { agent: "The program on it", watchdog: "Its watchdog", connection: "The connection", receiver: "The receiver", power: "Its power", late: "Answer too late" };
 const $ = (id) => document.getElementById(id), number = (n) => n.toLocaleString("en-US"), safe = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const dot = (end, x = 7, y = 7, r = 5) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${ENDS[end][1]}" stroke="${end === "unsure" ? "#262f2e" : ENDS[end][1]}" stroke-width="1.600" fill-opacity="${end === "unsure" ? 1 : 0.82}"/>`;
-const YES = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.500l3.200 3.200L13 4.500"/></svg>', NO = YES.replace("M3 8.500l3.200 3.200L13 4.500", "M4 4l8 8M12 4l-8 8");
+const YES = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.500l3.200 3.200L13 4.500"/></svg>', NO = YES.replace("M3 8.500l3.200 3.200L13 4.500", "M4 4l8 8M12 4l-8 8"), DASH = YES.replace("M3 8.500l3.200 3.200L13 4.500", "M4 8h8");
 const when = (at) => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
 
 function plot(kills) {
@@ -74,13 +76,14 @@ function plot(kills) {
 function open(kind, tests, at) {
   const box = kind.querySelector(".one") || kind.appendChild(Object.assign(document.createElement("div"), { className: "one" })), test = tests[at];
   kind.querySelectorAll(".runs button").forEach((b, i) => b.setAttribute("aria-pressed", i === at));
-  box.innerHTML = `<h3>${safe(test.name.replace(/-/g, " "))}, ${when(test.at)}</h3><p>${test.run ? `<a href="https://github.com/Pavilion-devs/touchdown/actions/runs/${test.run}">Run ${test.run} on GitHub</a>, version ${test.commit}` : `On our own machine at ${test.of}`}</p><ul>` +
-    test.checks.map((c) => `<li>${c.ok ? YES : NO}<span>${c.on ? safe(c.on) + ": " : ""}${c.ok ? "" : "<strong>Failed.</strong> "}${safe(c.what)}</span></li>`).join("") + (test.kills || []).map((k) => `<li><span></span><code>${safe(k)}</code></li>`).join("") + "</ul>";
+  const note = test.note ? `<p class="note"><strong>What we found:</strong> ${safe(test.note)}</p>` : "";
+  box.innerHTML = `<h3>${safe(test.name.replace(/-/g, " "))}, ${when(test.at)}</h3><p>${test.run ? `<a href="https://github.com/Pavilion-devs/touchdown/actions/runs/${test.run}">Run ${test.run} on GitHub</a>, version ${test.commit}` : `On our own machine at ${test.of}`}</p>${note}<ul>` +
+    (test.checks.length ? "" : `<li>${DASH}<span>It only measured something, or was stopped before its first check.</span></li>`) + test.checks.map((c) => `<li>${c.ok ? YES : NO}<span>${c.on ? safe(c.on) + ": " : ""}${c.ok ? "" : "<strong>Failed.</strong> "}${safe(c.what)}</span></li>`).join("") + (test.kills || []).map((k) => `<li><span></span><code>${safe(k)}</code></li>`).join("") + "</ul>";
 }
 fetch("/tests.json").then((r) => r.json()).then((all) => {
   // Each kill was judged when it was written down, also in the runs that were stopped before their end.
   const rounds = all.flatMap((t) => t.kills || []);
-  all = all.filter((t) => t.checks.length).reverse();
+  all.reverse();
   const checks = all.flatMap((t) => t.checks), bad = checks.filter((c) => !c.ok).length;
   const kills = rounds.map((k) => /^(\w+) (\d+) ms: .*?(\w+)$/.exec(k)).filter((m) => m && WHO[m[1]] && ENDS[m[3]]).map((m) => ({ who: m[1], ms: +m[2], end: m[3] }));
   $("sum").innerHTML = [[all.length, "tests ran"], [checks.length - bad, "checks passed"], [bad, "checks failed"]].map(([n, what]) => `<p><b>${number(n)}</b><span>${what}</span></p>`).join("");
@@ -89,8 +92,8 @@ fetch("/tests.json").then((r) => r.json()).then((all) => {
   if (wrong.length) { $("wrong").hidden = false; $("wrong").innerHTML = `<h3>${number(wrong.reduce((n, [, all]) => n + all.length, 0))} more did not end as they should</h3><ul>` + wrong.map(([why, all]) => `<li>${safe(why)} It happened ${["", "once", "twice"][all.length] || all.length + " times"}.</li>`).join("") + "</ul>"; }
   for (const [title, which, about] of KINDS) {
     const tests = all.filter((t) => which.test(t.name)), kind = document.createElement("div"); if (!tests.length) continue;
-    const well = tests.filter((t) => t.checks.every((c) => c.ok)).length; kind.className = "kind";
-    kind.innerHTML = `<div><h2>${title}</h2><p>${about}</p></div><div class="runs"><small>${number(tests.length)} ran, ${number(well)} passed</small>${tests.map((t) => { const fine = t.checks.every((c) => c.ok); return `<button type="button" aria-pressed="false" class="${fine ? "" : "bad"}" aria-label="${safe(t.name.replace(/-/g, " "))}, ${when(t.at)}: ${fine ? "passed" : "failed"}">${fine ? YES : NO}</button>`; }).join("")}</div>`;
+    const none = tests.filter((t) => !t.checks.length).length, well = tests.filter((t) => t.checks.length && t.checks.every((c) => c.ok)).length; kind.className = "kind";
+    kind.innerHTML = `<div><h2>${title}</h2><p>${about}</p></div><div class="runs"><small>${number(tests.length)} ran, ${number(well)} passed${none ? `, ${number(none)} checked nothing` : ""}</small>${tests.map((t) => { const how = !t.checks.length ? "none" : t.checks.every((c) => c.ok) ? "" : "bad"; return `<button type="button" aria-pressed="false" class="${how}" aria-label="${safe(t.name.replace(/-/g, " "))}, ${when(t.at)}: ${{ none: "checked nothing", bad: "failed", "": "passed" }[how]}">${{ none: DASH, bad: NO, "": YES }[how]}</button>`; }).join("")}</div>`;
     kind.querySelectorAll(".runs button").forEach((b, i) => (b.onclick = () => open(kind, tests, i)));
     $("kinds").append(kind);
   }

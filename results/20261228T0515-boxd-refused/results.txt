@@ -1,0 +1,7 @@
+ok    it gave up after 61.4 s, and told what the registry had answered
+ok    nothing is left on Virtax
+ok    nothing is left on the old server, which serves
+      elsewhere: first round: 1567 MiB in 88.8 s
+ok    with an image from another registry the copy was made, while Docker Hub still refused
+ok    and the rehearsal passed, for which a second machine starts from that image
+PASSED
