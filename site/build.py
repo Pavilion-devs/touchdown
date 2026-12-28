@@ -39,11 +39,12 @@ for folder in ("fonts", "drawings"):
     shutil.copytree(HERE / folder, OUT / folder)
 for name in ("style.css", "scene.js", "tests.json", "replays.json"):
     shutil.copy(HERE / name, OUT)
+shutil.copy(HERE.parent / "release/install.sh", OUT)
 for page in sorted((HERE / "pages").glob("*.html")):
     head, body = page.read_text().split("\n---\n", 1)
     about = dict(line.split(": ", 1) for line in head.splitlines())
-    # A command to copy: <copy>words</copy>
-    body = re.sub(r"<copy>(.*?)</copy>", lambda m: f'<div class="command"><code>{m[1]}</code><button type="button" class="copy">{COPY}<span>Copy</span></button></div>', body, flags=re.S)
+    # A command to copy: <copy>words</copy>, or a sentence, which can be read whole: <copy whole>words</copy>
+    body = re.sub(r"<copy( whole)?>(.*?)</copy>", lambda m: f'<div class="command{m[1] or ""}"><code>{m[2]}</code><button type="button" class="copy">{COPY}<span>Copy</span></button></div>', body, flags=re.S)
     body = re.sub(r"<recorded( short)?>(.*?)</recorded>", lambda m: recorded(m[2], m[1]), body).replace("<usage/>", usage())
     where = "" if page.stem in ("home", "404") else page.stem
     menu = "".join(f'<a href="/{to}/"{" aria-current=page" if to == page.stem else ""}>{word}</a>' for to, word in MENU)

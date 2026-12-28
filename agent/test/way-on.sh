@@ -9,6 +9,7 @@ on(){ sudo ip netns exec "$@"; }
 place(){ sudo ip netns add "$1"; sudo ip -n "$1" link set lo up; sudo ip link add "$1-0" type veth peer name eth0 netns "$1"; sudo ip addr add "$3/24" dev "$1-0"; sudo ip link set "$1-0" up
   sudo ip -n "$1" addr add "$2/24" dev eth0; sudo ip -n "$1" link set eth0 up; sudo ip -n "$1" route add default via "$3"; }
 for name in visitor new box; do sudo ip netns del $name; sudo ip link del $name-0; done 2> /dev/null; sudo ip link del td0 2> /dev/null; sudo ip link del tdroad 2> /dev/null # of an earlier run on this machine
+trap 'sudo ip link del tdroad 2> /dev/null' EXIT # other tests here use its address too
 sudo ip tuntap add td0 mode tap user "$(id -un)"; sudo ip addr add 203.0.113.1/24 dev td0; sudo ip link set td0 up
 place visitor $VISITOR 198.51.100.1; place new $NEW 192.0.2.1
 sudo sysctl -qw net.ipv4.ip_forward=1; sudo iptables -I FORWARD -j ACCEPT; sudo modprobe wireguard; which wg > /dev/null || sudo apt-get install -y -qq wireguard-tools > /dev/null

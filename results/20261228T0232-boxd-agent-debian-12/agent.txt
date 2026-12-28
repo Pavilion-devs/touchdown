@@ -1,0 +1,264 @@
+> newest nobody check {"server": "old-server"}
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+> newest nobody approach {"server": "old-server", "name": "shop", "open": ["80"]}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30498. The new server will be at 203.0.113.1:31640 for port 80
+the agent sees every write from now on
+   80% copied
+first round done: 1.5 GiB in 25 s
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30498. The new server will be at 203.0.113.1:31640 for port 80
+the agent sees every write from now on
+   80% copied
+first round done: 1.5 GiB in 25 s
+> handshake nobody moves
+shop, from old-server: The copy is kept up to date. The next step is a rehearsal.
+> newest nobody approach {"server": "old-server", "name": "shop"}
+shop is still going on: `stop` ends it, and `moves` tells where it stands
+> newest yes land {"name": "shop"}
+a landing needs a rehearsal that passed, with all fixes in it
+> newest nobody rehearse {"name": "shop"}
+A rehearsal goes on. Call `wait` for more.
+
+Since the last order:
+still catching up: 14 MiB had changed on the old server, and sending that took 5 s
+rehearsing: the copy is fitted and started, which takes a minute or so
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+still catching up: 14 MiB had changed on the old server, and sending that took 5 s
+rehearsing: the copy is fitted and started, which takes a minute or so
+  changed: the network card is called ens3, as before
+  changed: ens3 asks for its address, as Virtax gives one
+  changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+  changed: cloud-init is off, as it would set the server up again as a new one
+  changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+> newest yes land {"name": "shop"}
+a landing needs a rehearsal that passed, with all fixes in it
+> newest nobody fix {"name": "shop", "command": "systemctl enable reports.service"}
+Every copy from now on has this done to it before it starts. The next step is a rehearsal.
+> newest nobody fix {"name": "shop", "command": "true\nland"}
+command: this has to be one line, without characters that cannot be seen
+> handshake nobody rehearse {"name": "shop"}
+A rehearsal goes on. Call `wait` for more.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+> handshake nobody wait {"name": "shop"}
+The copy is kept up to date, and the last rehearsal passed: it can land.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+  changed: the network card is called ens3, as before
+  changed: ens3 asks for its address, as Virtax gives one
+  changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+  changed: cloud-init is off, as it would set the server up again as a new one
+  changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  changed: ran `systemctl enable reports.service`
+rehearsal passed: 3.7 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@15-main.service 0.8 s
+> newest nobody land {"name": "shop"}
+Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a terminal of their own:
+
+touchdown tell shop land
+
+Leave that to them. What they have to know:
+Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+Changed on the copy by: systemctl enable reports.service
+Ports that everyone can reach then: 80
+> newest no land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+Nothing was done: the person did not allow it. Ask them what they want instead of calling this again.
+> newest other land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+Nothing was done: the person has to type shop to allow it, and typed something else.
+> handshake nobody land {"name": "shop"}
+Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a terminal of their own:
+
+touchdown tell shop land
+
+Leave that to them. What they have to know:
+Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+Changed on the copy by: systemctl enable reports.service
+Ports that everyone can reach then: 80
+> handshake no land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+Nothing was done: the person did not allow it. Ask them what they want instead of calling this again.
+> handshake other land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+Nothing was done: the person has to type shop to allow it, and typed something else.
+no
+Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+Changed on the copy by: systemctl enable reports.service
+Ports that everyone can reach then: 80
+
+Type shop to land:
+touchdown: nothing was done
+no
+Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+Changed on the copy by: systemctl enable reports.service
+Ports that everyone can reach then: 80
+
+Type shop to land:
+touchdown: nothing was done
+no
+Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+Changed on the copy by: systemctl enable reports.service
+Ports that everyone can reach then: 80
+
+Type shop to land:
+touchdown: nothing was done
+> newest late land {"name": "shop"}
+> newest nobody fix {"name": "shop", "command": "true"}
+Every copy from now on has this done to it before it starts. The next step is a rehearsal.
+> newest nobody rehearse {"name": "shop"}
+A rehearsal goes on. Call `wait` for more.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date, and the last rehearsal passed: it can land.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+  changed: the network card is called ens3, as before
+  changed: ens3 asks for its address, as Virtax gives one
+  changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+  changed: cloud-init is off, as it would set the server up again as a new one
+  changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  changed: ran `systemctl enable reports.service`
+  changed: ran `true`
+rehearsal passed: 3.9 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@15-main.service 0.9 s
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 2 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 3 passed: the copy had all that the old server has, 3.9 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Changed on the copy by: true
+? Ports that everyone can reach then: 80
+Nothing was done: the person did not allow it. Ask them what they want instead of calling this again.
+> handshake yes land {"name": "shop"}
+> newest nobody around {"name": "shop"}
+The copy is kept up to date, and the last rehearsal passed: it can land.
+
+Since the last order:
+went around, and the old server goes on: told to go around
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 3 passed: the copy had all that the old server has, 3.9 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Changed on the copy by: true
+? Ports that everyone can reach then: 80
+The copy is kept up to date, and the last rehearsal passed: it can land.
+
+Since the last order:
+went around, and the old server goes on: told to go around
+> newest yes land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 3 passed: the copy had all that the old server has, 3.9 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Changed on the copy by: true
+? Ports that everyone can reach then: 80
+It ended in the middle of a landing. `settle` finds out which server serves.
+
+Since the last order:
+landing: a machine starts on Virtax, and waits for the server's last state
+it waits. Now a fence is put in place around the old server, still open
+the old server is held, and nobody is served from now on
+> newest nobody wait {"name": "shop"}
+It ended in the middle of a landing. `settle` finds out which server serves.
+
+Since the last order:
+landing: a machine starts on Virtax, and waits for the server's last state
+it waits. Now a fence is put in place around the old server, still open
+the old server is held, and nobody is served from now on
+> newest nobody settle {"server": "old-server", "name": "shop"}
+Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a terminal of their own:
+
+touchdown settle old-server --name shop
+
+Leave that to them. What they have to know:
+End the landing of shop, from old-server? If the old server was closed for good, the new one serves. If not, the old one does, and the new one is removed. A landing that goes on now is called off.
+> newest yes settle {"server": "old-server", "name": "shop"}
+? End the landing of shop, from old-server? If the old server was closed for good, the new one serves. If not, the old one does, and the new one is removed. A landing that goes on now is called off.
+The old server serves, and nothing of the move is left.
+
+Since the last order:
+the landing was called off: the old server serves
+> handshake nobody approach {"server": "old-server", "name": "shop", "open": ["80"]}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30681. The new server will be at 203.0.113.1:31684 for port 80
+the agent sees every write from now on
+   94% copied
+first round done: 1.5 GiB in 27 s
+> handshake nobody wait {"name": "shop"}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30681. The new server will be at 203.0.113.1:31684 for port 80
+the agent sees every write from now on
+   94% copied
+first round done: 1.5 GiB in 27 s
+> newest nobody fix {"name": "shop", "command": "systemctl enable reports.service"}
+Every copy from now on has this done to it before it starts. The next step is a rehearsal.
+> newest nobody rehearse {"name": "shop"}
+A rehearsal goes on. Call `wait` for more.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date, and the last rehearsal passed: it can land.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+  changed: the network card is called ens3, as before
+  changed: ens3 asks for its address, as Virtax gives one
+  changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+  changed: cloud-init is off, as it would set the server up again as a new one
+  changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  changed: ran `systemctl enable reports.service`
+rehearsal passed: 3.7 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@15-main.service 0.9 s
+> newest yes land {"name": "shop"}
+? Land shop? old-server is closed, and its copy on Virtax takes its place. People wait for some seconds meanwhile. Rehearsal 1 passed: the copy had all that the old server has, 3.7 s after it got its disk.
+? Changed on the copy by: systemctl enable reports.service
+? Ports that everyone can reach then: 80
+It is landing. Call `wait` for more.
+
+Since the last order:
+landing: a machine starts on Virtax, and waits for the server's last state
+it waits. Now a fence is put in place around the old server, still open
+the old server is held, and nobody is served from now on
+> newest nobody wait {"name": "shop"}
+It has landed: the new server serves.
+
+Since the last order:
+landing: a machine starts on Virtax, and waits for the server's last state
+it waits. Now a fence is put in place around the old server, still open
+the old server is held, and nobody is served from now on
+landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 4.0 s
+  in seconds: copy 0.0, fence 0.0, fit 0.4, last blocks 0.1, open 0.0, plug 0.0, reach 0.0, start 3.4
+  port 80 is at 203.0.113.1:31684
+who still comes to the old address is passed on to the new server. 9 connections with the old server were ended, so that they come again
+removed 10 things from Virtax
+> newest nobody visitors {"server": "old-server"}
+187 connections came by the old address since the old server last started, the last one 0 s ago
+  187 from 192.0.2.7, the last one 0 s ago
+  once nobody of these matters to you, the old server can be turned off

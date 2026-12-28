@@ -12,7 +12,20 @@ env:
   LINKER: https://github.com/aya-rs/bpf-linker/releases/download/v0.13.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
   LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
 jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          cargo "+$RUST" build --release --locked -p touchdown
+          strip target/release/touchdown; target/release/touchdown moves
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: target/release/touchdown, retention-days: 1 }
   release:
+    needs: mac
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -29,15 +42,22 @@ jobs:
           for try in 1 2 3; do get update && get install -y musl-tools mtools dosfstools fdisk grub-efi-amd64-bin grub-common && break; done
           wait $a
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' agent/ebpf/rust-toolchain.toml)" --profile minimal --component rust-src --no-self-update
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: mac }
       - name: Build
+        env: { MAC: mac/touchdown }
         run: |
           cargo +$RUST build --release --locked --target $TARGET
           release/pack.sh "target/$TARGET/release" out "$TARGET" "+$RUST"
       - name: What was packed runs
         run: tar -C /tmp -xzf out/touchdown.tar.gz; cd /tmp/touchdown; ./touchdown 2>&1 | grep -q "touchdown check SERVER"
+      - name: It installs
+        run: release/install-test.sh out/touchdown.tar.gz && tar -tzf out/touchdown-mac.tar.gz | sort | diff - <(tar -tzf out/touchdown.tar.gz | sort)
       - uses: actions/upload-artifact@v4
         with: { name: release, path: out/, retention-days: 3 }
       - name: Release
         if: github.ref_type == 'tag'
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Touchdown ${GITHUB_REF_NAME#v}" --notes "Download touchdown.tar.gz, and go on with https://usetouchdown.xyz/docs/"
+        run: |
+          [[ $GITHUB_REF_NAME != *-* ]] || early=--prerelease # install.sh takes the newest that is none of these
+          gh release create "$GITHUB_REF_NAME" ${early:-} out/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Touchdown ${GITHUB_REF_NAME#v}" --notes "curl -fsSL https://usetouchdown.xyz/install.sh | sh, and then https://usetouchdown.xyz/docs/"

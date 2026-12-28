@@ -20,6 +20,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
 .docs p code, .docs li code, .docs dt code, .docs dd code { background: var(--calm); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
 .command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; background: var(--calm); border-radius: 16px; padding: 4px 8px 4px 20px; min-height: 52px; }
 .command code { overflow-x: auto; white-space: pre; padding: 8px 0; }
+.command.whole code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 0; }
 .copy:not(.dark) { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: none; font-weight: 500; }
 .copy:not(.dark):hover { background: var(--surface-blue); }
 .steps { display: grid; gap: 12px; counter-reset: step; }
@@ -42,22 +43,24 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
 }
 </style>
 <div class="wide">
-  <div class="start"><h1>How to move a server</h1><div><p>It is all on this page, and most people only need the first part. Would you rather leave it to your coding agent? Hand it these docs.</p><button type="button" class="dark copy" data-from="#docs"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg><span>Copy for your agent</span></button></div></div>
+  <div class="start"><h1>How to move a server</h1><div><p>It is all on this page, and most people only need the first part. Would you rather leave it to your coding agent? <a href="#agents">Add Touchdown to it</a>, or hand it these docs.</p><button type="button" class="dark copy" data-from="#docs"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg><span>Copy for your agent</span></button></div></div>
   <div class="docs">
-    <nav class="menu" aria-label="On this page"><a href="#start">Start</a><a href="#rehearse">Rehearse</a><a href="#land">Land</a><a href="#around">Call it off</a><a href="#old-address">The old address</a><a href="#breaks">When it breaks</a><a href="#databases">Databases</a><a href="#command">The command</a><a href="#cannot">What it can’t do</a></nav>
+    <nav class="menu" aria-label="On this page"><a href="#start">Start</a><a href="#rehearse">Rehearse</a><a href="#land">Land</a><a href="#around">Call it off</a><a href="#old-address">The old address</a><a href="#breaks">When it breaks</a><a href="#databases">Databases</a><a href="#agents">Coding agents</a><a href="#command">The command</a><a href="#cannot">What it can’t do</a></nav>
     <div class="sheet" id="docs">
       <section id="start">
         <h2>Start</h2>
-        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on any x86-64 Linux machine that reaches both. Nothing gets installed on the old server. Swap has to be off there while it is copied: <code>swapoff -a</code>.</p>
-        <copy>curl -fsSL https://github.com/Pavilion-devs/touchdown/releases/latest/download/touchdown.tar.gz | tar xz && cd touchdown</copy>
+        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor, on any machine that reaches both. Nothing gets installed on the old server. Swap has to be off there while it is copied: <code>swapoff -a</code>.</p>
+        <p>Install it for yourself. This needs no password, checks that the download arrived whole, and renews an older one:</p>
+        <copy>curl -fsSL https://usetouchdown.xyz/install.sh | sh</copy>
+        <p class="note">It goes to <code>~/.local/share/touchdown</code>, with a link in <code>~/.local/bin</code>. To remove it, delete both. You can <a href="/install.sh">read the script</a> first.</p>
         <p>Say where your cluster is, and give its key:</p>
         <copy>export VIRTAX_API=192.0.2.1 VIRTAX_API_KEY=…</copy>
         <p>Ask whether your server can move. This changes nothing on it:</p>
-        <copy>./touchdown check root@old.example.com</copy>
+        <copy>touchdown check root@old.example.com</copy>
         <p>Then begin. Name the ports that people use:</p>
-        <copy>./touchdown approach root@old.example.com --name shop --open 80 --open 443</copy>
+        <copy>touchdown approach root@old.example.com --name shop --open 80 --open 443</copy>
         <ol class="steps"><li>The whole disk is copied while people go on using the server. From then on only what changes is sent.</li><li>Type <code>rehearse</code>. The copy starts on a network with no way out, and Touchdown says what it lacks.</li><li>Put that right and rehearse again, as often as you like, until it passes.</li><li>Type <code>land</code>. The new server takes over, and the old one is closed.</li></ol>
-        <p>Between those steps you can wait for hours or days. The copy stays up to date for as long as the command runs.</p>
+        <p>Between those steps you can wait for hours or days. The copy stays up to date for as long as the command runs. A laptop that goes to sleep ends it, so use a machine that stays on for a move that takes longer.</p>
         <h3>The way to your cluster</h3>
         <p>The old server sends its disk to your cluster by itself, encrypted, so it has to reach the cluster’s address. If that one isn’t public, a WireGuard link between the two will do. Touchdown sees that your server goes by one, and leaves it open after the landing. A VPN that a program on the old server keeps open, such as OpenVPN, won’t do: it would be cut off with everything else in the moment when the server is held. Touchdown refuses that at the start.</p>
         <p>The copy takes as much of the line as it gets. With <code>--at-most 50</code> it takes no more than 50 Mbit/s while your server serves. In the few seconds in which people wait, it takes all of it.</p>
@@ -104,9 +107,9 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <h2>When it breaks</h2>
         <p>One of the two servers serves, never both. Whatever ends too early, these commands find out where things stand and finish the job.</p>
         <dl>
-          <div><dt>Touchdown was killed, or your connection broke, in the middle of a landing</dt><dd><copy>./touchdown settle root@old.example.com --name shop</copy><p class="note">It asks the old server how the landing ended, and brings both sides to that end. You can run it again at any time.</p></dd></div>
-          <div><dt>The new server is gone for good, and the old one has to come back</dt><dd><copy>./touchdown settle root@old.example.com --name shop --take-back</copy><p class="note">The old server serves again, as it was when you landed. What people did on the new one since then is not on it.</p></dd></div>
-          <div><dt>You gave up on a move, and want its things off your cluster</dt><dd><copy>./touchdown abort shop</copy><p class="note">It refuses if that would remove a server that may be the only one left.</p></dd></div>
+          <div><dt>Touchdown was killed, or your connection broke, in the middle of a landing</dt><dd><copy>touchdown settle root@old.example.com --name shop</copy><p class="note">It asks the old server how the landing ended, and brings both sides to that end. You can run it again at any time.</p></dd></div>
+          <div><dt>The new server is gone for good, and the old one has to come back</dt><dd><copy>touchdown settle root@old.example.com --name shop --take-back</copy><p class="note">The old server serves again, as it was when you landed. What people did on the new one since then is not on it.</p></dd></div>
+          <div><dt>You gave up on a move, and want its things off your cluster</dt><dd><copy>touchdown abort shop</copy><p class="note">It refuses if that would remove a server that may be the only one left.</p></dd></div>
         </dl>
       </section>
       <section id="databases">
@@ -115,6 +118,40 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <p>Have it write everything out just before each cut, while people are still served. Type this before you rehearse:</p>
         <copy>before su postgres -c 'psql -qc checkpoint'</copy>
         <p>When a rehearsal sees that the copy waited for PostgreSQL, it tells you so, with this very line.</p>
+      </section>
+      <section id="agents">
+        <h2>Coding agents</h2>
+        <p>Touchdown is also an MCP server, so a coding agent such as Claude Code, Codex or Cursor can prepare the whole move: check the server, copy it, rehearse, put right what the copy lacks, and rehearse again. Your old server serves people all the while.</p>
+        <p>The landing is yours. Touchdown asks you itself, not through the agent, and only lands once you have typed the name of the move.</p>
+        <h3>Install it</h3>
+        <p>Install Touchdown as <a href="#start">above</a>, and set <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code>. Then add it to Claude Code:</p>
+        <copy>claude mcp add touchdown -e VIRTAX_API="$VIRTAX_API" -e VIRTAX_API_KEY="$VIRTAX_API_KEY" -- touchdown mcp</copy>
+        <p>Or to Codex:</p>
+        <copy>codex mcp add touchdown --env VIRTAX_API="$VIRTAX_API" --env VIRTAX_API_KEY="$VIRTAX_API_KEY" -- touchdown mcp</copy>
+        <p>Cursor and most others take this in their configuration, such as <code>~/.cursor/mcp.json</code>:</p>
+        <copy>{
+  "mcpServers": {
+    "touchdown": {
+      "command": "/home/you/.local/bin/touchdown",
+      "args": ["mcp"],
+      "env": { "VIRTAX_API": "192.0.2.1", "VIRTAX_API_KEY": "…" }
+    }
+  }
+}</copy>
+        <p class="note">Each of them keeps your cluster’s key in its own configuration. SSH has to work without a password, by a key or an SSH agent. Options such as <code>--ssh</code> or <code>--at</code> go after <code>mcp</code>, and only you can set those.</p>
+        <h3>Then say what you want</h3>
+        <copy whole>Move root@old.example.com into Virtax with touchdown. Call it shop, and open ports 80 and 443. Rehearse until it passes, and tell me what you changed.</copy>
+        <h3>What it can do</h3>
+        <dl class="tools">
+          <div><dt>By itself</dt><dd><code>check</code>, <code>approach</code>, <code>wait</code>, <code>moves</code>, <code>rehearse</code>, <code>fix</code>, <code>checkpoint</code>, <code>around</code>, <code>stop</code>, <code>visitors</code> and <code>abort</code>. None of these closes the old server. <code>fix</code> only changes the copy, and <code>checkpoint</code> has PostgreSQL write out what it has.</dd></div>
+          <div><dt>Only when you allow it</dt><dd><code>land</code> and <code>settle</code>. You are told what the last rehearsal said, everything that was changed on the copy, and which ports will be open to everyone. If any of that changes while you think, you are asked again.</dd></div>
+        </dl>
+        <p>This holds back an agent that uses these tools. An agent that may also run any command on your computer has your SSH key and your cluster’s key within reach, so read what it wants to run before you allow it.</p>
+        <h3>When the agent is gone</h3>
+        <p>The copying goes on when the agent’s session ends, and the next one finds it again. So can you:</p>
+        <copy>touchdown moves</copy>
+        <p>You can also give the orders yourself. This is how you allow a landing when your agent’s program can’t show you a question:</p>
+        <copy>touchdown tell shop land</copy>
       </section>
       <section id="command">
         <h2>The command</h2>

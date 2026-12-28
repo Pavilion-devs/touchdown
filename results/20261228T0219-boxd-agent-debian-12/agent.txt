@@ -1,0 +1,49 @@
+> newest nobody check {"server": "old-server"}
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+> newest nobody approach {"server": "old-server", "name": "shop", "open": ["80"]}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30546. The new server will be at 203.0.113.1:30223 for port 80
+the agent sees every write from now on
+   84% copied
+first round done: 1.5 GiB in 25 s
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+vda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-cloud-amd64, starts by BIOS
+the receiver runs on Virtax, at 203.0.113.1:30546. The new server will be at 203.0.113.1:30223 for port 80
+the agent sees every write from now on
+   84% copied
+first round done: 1.5 GiB in 25 s
+> handshake nobody moves
+shop, from old-server: The copy is kept up to date. The next step is a rehearsal.
+> newest nobody approach {"server": "old-server", "name": "shop"}
+shop is still going on: `stop` ends it, and `moves` tells where it stands
+> newest yes land {"name": "shop"}
+a landing needs a rehearsal that passed, with all fixes in it
+> newest nobody rehearse {"name": "shop"}
+A rehearsal goes on. This goes on: call `wait`.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+> newest nobody wait {"name": "shop"}
+The copy is kept up to date. The next step is a rehearsal.
+
+Since the last order:
+rehearsing: the copy is fitted and started, which takes a minute or so
+  changed: the network card is called ens3, as before
+  changed: ens3 asks for its address, as Virtax gives one
+  changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+  changed: cloud-init is off, as it would set the server up again as a new one
+  changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+> newest yes land {"name": "shop"}
+a landing needs a rehearsal that passed, with all fixes in it
+> newest nobody fix {"name": "shop", "command": "systemctl enable reports.service"}
+Every copy from now on has this done to it before it starts. The next step is a rehearsal.
+> newest nobody fix {"name": "shop", "command": "true\\nland"}
+Every copy from now on has this done to it before it starts. The next step is a rehearsal.

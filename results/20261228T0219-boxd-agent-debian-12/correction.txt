@@ -1,0 +1,1 @@
+A mistake of the test, not of Touchdown. It meant to give a command with a line break in it, which has to be refused, but gave one with a backslash and an n, which is one line and may be given.

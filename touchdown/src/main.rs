@@ -4,10 +4,15 @@
 
 mod hangar;
 mod landing;
+mod mcp;
+mod moves;
 mod rehearsal;
 mod site;
 mod source;
+mod tools;
+mod words;
 
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -25,9 +30,11 @@ use virtax::{Client, DiskId};
 
 use hangar::{Found, Hangar, Wishes};
 use landing::{Ended, Landing};
+use moves::Move;
 use rehearsal::{Passed, Rehearsed};
 use site::{Opening, Plan, REPLICA, Site};
 use source::{Agent, Way};
+use words::in_words;
 
 const USAGE: &str = "usage:
   touchdown check SERVER
@@ -53,6 +60,14 @@ const USAGE: &str = "usage:
       who still came to the old address of a server that has landed, and was passed on
   touchdown abort NAME
       removes what a move left on Virtax
+  touchdown mcp [OPTIONS]
+      serves a coding agent, by the Model Context Protocol on standard input and output. It can do all of the above, but
+      a landing has to be allowed by you. The options go along with all that it does
+  touchdown moves
+      the moves that an agent began on this computer, and where each stands
+  touchdown tell NAME ORDER
+      gives a line, such as `rehearse`, `around` or `stop`, to a move that an agent began. With `land` it asks you first,
+      and tells what comes of it
 
 SERVER is what ssh takes: USER@HOST, or a name from your ssh configuration. The user is root, or may use sudo without
 a password. The cluster is the one that VIRTAX_API and VIRTAX_API_KEY name.
@@ -95,6 +110,21 @@ fn main() -> ExitCode {
 
 async fn run() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
+    let agents = match &words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["mcp", ..] => Some(mcp(&words[1..]).await),
+        ["moves"] => Some(moves()),
+        ["tell", name, order @ ..] if !order.is_empty() => Some(tell(name, &order.join(" ")).await),
+        _ => None,
+    };
+    if let Some(ended) = agents {
+        return match ended {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("touchdown: {why:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let options = match Options::read(&words) {
         Ok(options) => options,
         Err(why) => {
@@ -116,6 +146,77 @@ async fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A connection of its own, which is given up after half a minute without an answer.
+const SSH: &str = "ssh -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none";
+
+async fn mcp(options: &[String]) -> Result<()> {
+    let own = ["--json", "--brief", "--name", "--take-back"];
+    ensure!(
+        !options.iter().any(|option| own.contains(&option.as_str())),
+        "the agent says that itself: {}",
+        own.join(", ")
+    );
+    let mut options = options.to_vec();
+    if !options.iter().any(|option| option == "--ssh") {
+        // Nobody is there to type a password.
+        options.extend(["--ssh".into(), format!("{SSH} -o BatchMode=yes")]);
+    }
+    let words: Vec<_> = ["check".into(), "server".into()].into_iter().chain(options.iter().cloned()).collect();
+    Options::read(&words)?;
+    mcp::serve(options).await
+}
+
+fn moves() -> Result<()> {
+    let all = Move::all()?;
+    for one in &all {
+        let stand = one.stand()?;
+        println!("{}, from {}: {}", one.name, stand.server, stand.in_words());
+    }
+    if all.is_empty() {
+        println!("no agent began a move on this computer");
+    }
+    Ok(())
+}
+
+/// Gives an order to a move that an agent began, and tells what comes of it.
+async fn tell(name: &str, order: &str) -> Result<()> {
+    let one = Move::named(name)?;
+    let order = order.trim();
+    if order == "land" {
+        let question = one.before_landing()?;
+        ensure!(std::io::stdin().is_terminal(), "a landing is allowed by a person, at a terminal");
+        println!("{question}\n\nType {name} to land:");
+        let mut typed = String::new();
+        std::io::stdin().read_line(&mut typed)?;
+        ensure!(typed.trim() == name, "nothing was done");
+        ensure!(
+            one.before_landing()? == question,
+            "nothing was done, as the move has changed meanwhile: see `touchdown moves`"
+        );
+    }
+    one.order(order).await?;
+    let mut told = 0;
+    loop {
+        let stand = one.stand()?;
+        for line in stand.since.iter().skip(told) {
+            println!("{line}");
+        }
+        told = told.max(stand.since.len());
+        if !stand.busy() {
+            println!("{}", stand.in_words());
+            return Ok(());
+        }
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(300)) => {}
+            _ = tokio::signal::ctrl_c(), if stand.landing => {
+                println!("calling the landing off");
+                one.order("around").await?;
+                told = 0;
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Options {
     command: String,
@@ -130,6 +231,8 @@ struct Options {
     image: String,
     parts: Option<PathBuf>,
     json: bool,
+    /// Without those events of which there is one every second.
+    brief: bool,
     wishes: Wishes,
     open: Vec<Opening>,
     pause: Duration,
@@ -154,8 +257,7 @@ impl Options {
             command: command.clone(),
             of: of.clone(),
             name: String::new(),
-            // A connection that stands still is given up after half a minute.
-            ssh: ["ssh", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"].map(String::from).into(),
+            ssh: SSH.split(' ').map(String::from).collect(),
             path: "/".into(),
             range: None,
             from: vec![],
@@ -163,6 +265,7 @@ impl Options {
             image: "docker.io/library/busybox:1.37".into(),
             parts: None,
             json: false,
+            brief: false,
             wishes: Wishes::default(),
             open: vec![],
             pause: Duration::from_secs(60),
@@ -175,11 +278,12 @@ impl Options {
         while let Some(word) = rest.next() {
             match word.as_str() {
                 "--json" => options.json = true,
+                "--brief" => options.brief = true,
                 "--take-back" => options.take_back = true,
                 "--no-way-on" => options.way_on = false,
                 _ => {}
             }
-            if ["--json", "--take-back", "--no-way-on"].contains(&word.as_str()) {
+            if ["--json", "--brief", "--take-back", "--no-way-on"].contains(&word.as_str()) {
                 continue;
             }
             let value = rest.next().cloned().with_context(|| format!("{word} needs a value, or does not exist"))?;
@@ -230,204 +334,24 @@ impl Options {
     async fn part(&self, name: &str) -> Result<Vec<u8>> {
         let folder = match &self.parts {
             Some(folder) => folder.clone(),
-            None => std::env::current_exe()?.parent().context("this program is in no folder")?.into(),
+            // What was started may be a link to it.
+            None => std::env::current_exe()?.canonicalize()?.parent().context("this program is in no folder")?.into(),
         };
         let path = folder.join(name);
         tokio::fs::read(&path).await.with_context(|| format!("reading {}", path.display()))
     }
 
     fn say(&self, event: &Value) {
-        if self.json {
-            println!("{event}");
-        } else if let Some(line) = in_words(event) {
-            println!("{line}");
+        let line = match self.json {
+            true if self.brief && event["event"] == "round" => None,
+            true => Some(event.to_string()),
+            false => in_words(event),
+        };
+        // If nobody listens any more, or the disk is full, a landing must not end over it.
+        if let Some(line) = line {
+            let _ = writeln!(std::io::stdout(), "{line}");
         }
     }
-}
-
-/// What a person wants to know of an event, if anything.
-fn in_words(event: &Value) -> Option<String> {
-    let number = |key: &str| event[key].as_f64().unwrap_or_default();
-    let text = |key: &str| event[key].as_str().unwrap_or_default();
-    let gib = |bytes: f64| bytes / f64::from(1 << 30);
-    Some(match text("event") {
-        // The agent finds the disk once more when it begins to copy.
-        "found" if event["server"].is_null() => return None,
-        "found" => {
-            let of = |key: &str| event["server"][key].as_str().unwrap_or("?");
-            format!(
-                "{} can be moved while it runs: {:.1} GiB, {}, Linux {}, starts by {}",
-                text("disk"),
-                gib(number("size")),
-                of("system"),
-                of("kernel"),
-                of("starts_by")
-            )
-        }
-        "ready" => {
-            let open =
-                list(&event["open"], ", ", |open| Some(format!("{} for port {}", open["at"].as_str()?, open["port"])));
-            let open = if open.is_empty() { open } else { format!(". The new server will be at {open}") };
-            format!("the receiver runs on Virtax, at {}{open}", text("receiver"))
-        }
-        "tracking" => "the agent sees every write from now on".into(),
-        "progress" => format!("  {:3.0}% copied", 100.0 * number("done") / number("of").max(1.0)),
-        "copied" => format!("first round done: {:.1} GiB in {:.0} s", gib(number("sent")), number("seconds")),
-        "cut" => format!(
-            "{}: a whole copy, checked, as disk {}. Writes were held for {:.0} ms",
-            text("name"),
-            text("disk"),
-            number("frozen_ms")
-        ),
-        "held" => format!("{}: a whole copy, checked, as disk {}. Writes are held", text("name"), text("disk")),
-        "landing" => "landing: a machine starts on Virtax, and waits for the server's last state".into(),
-        "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
-        "holding" => "the old server is held, and nobody is served from now on".into(),
-        "catching_up" => format!(
-            "still catching up: {:.0} MiB had changed on the old server, and sending that took {:.0} s",
-            number("changed") / f64::from(1 << 20),
-            number("seconds")
-        ),
-        "much_left" => format!(
-            "this server writes about as fast as its line to Virtax can carry. So nobody will be served for about {:.0} s \
-             while its last blocks are sent, and then until the new one has started",
-            number("seconds")
-        ),
-        "link_lost" => format!(
-            "the old server does not reach the receiver on Virtax ({}), and tries for {:.0} s",
-            text("why"),
-            number("seconds")
-        ),
-        "link_back" => format!("the old server reaches the receiver on Virtax again, after {:.0} s", number("seconds")),
-        "unheard" => format!("the old server did not answer ({}), and is asked again", text("why")),
-        "landed" => {
-            let steps = event["steps"].as_object().into_iter().flatten();
-            let steps = steps.map(|(step, ms)| {
-                format!(
-                    "{} {:.1}",
-                    step.trim_end_matches("_ms").replace('_', " "),
-                    ms.as_f64().unwrap_or_default() / 1e3
-                )
-            });
-            let open = list(&event["open"], "", |open| {
-                Some(format!("\n  port {} is at {}", open["port"], open["at"].as_str()?))
-            });
-            format!(
-                "landed: {} serves on Virtax, and the old server is fenced. Nobody was served for {:.1} s\n  in seconds: {}{open}",
-                text("name"),
-                number("pause_ms") / 1e3,
-                steps.collect::<Vec<_>>().join(", ")
-            )
-        }
-        "way_on" => {
-            let ended = match event["ended"].as_u64() {
-                None | Some(0) => String::new(),
-                Some(ended) => format!(". {ended} connections with the old server were ended, so that they come again"),
-            };
-            match (event["wanted"] == true, event["met"] == true) {
-                (false, _) => format!("nobody is passed on who still comes to the old server{ended}"),
-                (true, true) => format!("who still comes to the old address is passed on to the new server{ended}"),
-                (true, false) => format!(
-                    "who still comes to the old address reaches nobody yet, as the new server does not answer the old one: \
-                     may that send UDP to {}? It goes on trying{ended}",
-                    text("to")
-                ),
-            }
-        }
-        "no_way_on" => format!("who still comes to the old address reaches nobody: {}", text("why")),
-        "visitors" => {
-            let ago = event["seconds_ago"].as_u64();
-            let last = ago.map_or_else(String::new, |ago| format!(", the last one {}", since(ago)));
-            let tunnel = if event["met"] == true { "" } else { ". The new server does not answer the old one" };
-            let who = list(&event["who"], "", |who| {
-                let ago = since(who["seconds_ago"].as_u64()?);
-                Some(format!("\n  {} from {}, the last one {ago}", who["connections"], who["from"].as_str()?))
-            });
-            let others = event["others"].as_u64().filter(|others| *others > 0);
-            let others = others.map_or_else(String::new, |others| format!("\n  and from {others} more"));
-            let end = if who.is_empty() {
-                ""
-            } else {
-                "\n  once nobody of these matters to you, the old server can be turned off"
-            };
-            format!(
-                "{} connections came by the old address since the old server last started{last}{tunnel}{who}{others}{end}",
-                event["number"]
-            )
-        }
-        "went_around" => format!("went around, and the old server goes on: {}", text("why")),
-        "unsettled" => format!(
-            "nobody serves now. It is not known whether the landing was done: {}\n  nothing was thrown away. `touchdown \
-             settle` finds out from the old server, and ends it either way",
-            text("why")
-        ),
-        "started_again" => "the new server did not run, and was started again".into(),
-        "settled" if text("server") == "new" => "the landing was done: the new server serves".into(),
-        "settled" => "the landing was called off: the old server serves".into(),
-        "thawed" if event["held"] == true => "the old server goes on".into(),
-        "thawed" => "the old server had been let go before, so what landed is not its last state".into(),
-        "rehearsing" => "rehearsing: the copy is fitted and started, which takes a minute or so".into(),
-        "rehearsed" => rehearsed_in_words(event),
-        "before" => format!("what is to run before a cut took {:.1} s", number("seconds")),
-        "unable" => format!("no copy was made: {}", text("why")),
-        "removed" => format!("removed {} things from Virtax", number("things")),
-        "failed" => format!("failed: {}", text("why")),
-        _ => return None,
-    })
-}
-
-/// How long ago something was, as people say it.
-fn since(seconds: u64) -> String {
-    match seconds {
-        0..=119 => format!("{seconds} s ago"),
-        120..=7199 => format!("{} minutes ago", seconds / 60),
-        7200..=172_799 => format!("{} hours ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86400),
-    }
-}
-
-fn list(all: &Value, between: &str, words: impl Fn(&Value) -> Option<String>) -> String {
-    all.as_array().into_iter().flatten().filter_map(words).collect::<Vec<_>>().join(between)
-}
-
-fn rehearsed_in_words(event: &Value) -> String {
-    let mut lines = Vec::new();
-    for change in event["changes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        lines.push(format!("  changed: {change}"));
-    }
-    if let Some(why) = event["why"].as_str() {
-        lines.push(format!("  the rehearsal could not be done: {why}"));
-    }
-    for finding in event["found"].as_array().into_iter().flatten() {
-        let sign = if finding["bad"] == true { "  ✗" } else { "  note:" };
-        lines.push(format!("{sign} {}", finding["what"].as_str().unwrap_or_default()));
-    }
-    lines.push(if event["passed"] == true {
-        let up = event["up_seconds"].as_f64().unwrap_or_default();
-        let slow = list(&event["waits_for"], ", ", |step| {
-            Some(format!("{} {:.1} s", step["name"].as_str()?, step["seconds"].as_f64()?))
-        });
-        let slow = if slow.is_empty() { slow } else { format!(". What it waited for longest: {slow}") };
-        let hint = if waits_for_postgresql(event) { format!("\n  {CHECKPOINT}") } else { String::new() };
-        format!(
-            "rehearsal passed: {up:.1} s after it got its disk the copy had all that the old server has{slow}{hint}"
-        )
-    } else {
-        "rehearsal failed: put this right, on the old server or with `fix`, and rehearse again".into()
-    });
-    lines.join("\n")
-}
-
-/// Such a database starts as after a loss of power, and goes through all that it had not written out yet.
-const CHECKPOINT: &str = "PostgreSQL starts faster when it writes out what it has right before each cut: \
-                          before su postgres -c 'psql -qc checkpoint'";
-
-fn waits_for_postgresql(event: &Value) -> bool {
-    let slow = |step: &Value| {
-        step["name"].as_str().is_some_and(|name| name.starts_with("postgresql@"))
-            && step["seconds"].as_f64() > Some(2.0)
-    };
-    event["waits_for"].as_array().is_some_and(|steps| steps.iter().any(slow))
 }
 
 /// Whether the server can be copied while it runs, and fitted afterwards.
@@ -509,7 +433,7 @@ async fn approach(options: &Options) -> Result<()> {
             site = &mut open => site?,
             _ = tokio::signal::ctrl_c() => {
                 // What is being made cannot be removed, so it is made first.
-                eprintln!("stopping, once Virtax has made what it was asked for");
+                let _ = writeln!(std::io::stderr(), "stopping, once Virtax has made what it was asked for");
                 open.await?;
                 site::clear(&client, &options.name).await?;
                 bail!("told to stop");
@@ -536,7 +460,7 @@ async fn approach(options: &Options) -> Result<()> {
     if flown.is_err()
         && let Ok(said) = site.receiver_said().await
     {
-        eprint!("the receiver's last words:\n{said}");
+        let _ = write!(std::io::stderr(), "the receiver's last words:\n{said}");
     }
     let things = site::clear(&client, &options.name).await.context("cleaning up, which `touchdown abort` tries again");
     options.say(&json!({"event": "removed", "things": things.as_ref().ok()}));
@@ -752,10 +676,12 @@ async fn fly(
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
                     [kind @ ("cut" | "hold"), name] if next.is_none() && !held => {
+                        options.say(&ordered(&order));
                         next = Some(Next::Disk(name.to_owned()));
                         agent.order(if kind == "cut" { "cut" } else { "land" }).await?;
                     }
                     ["land"] if next.is_none() && !held && rehearsals.now.is_none() => {
+                        options.say(&ordered(&order));
                         let ended = land(options, site, program, rehearsals, &mut agent, &mut orders, &mut stopping);
                         match ended.await? {
                             Ended::Landed(landed) => {
@@ -781,22 +707,30 @@ async fn fly(
                         }
                     }
                     ["rehearse"] if next.is_none() && !held && rehearsals.now.is_none() => {
+                        options.say(&ordered(&order));
                         next = Some(Next::Rehearsal(rehearsals.next()));
                         agent.order("cut").await?;
                     }
-                    ["fix", _, ..] => {
+                    // Not while a rehearsal goes on, which would pass without this in it.
+                    ["fix", _, ..] if next.is_none() && !held && rehearsals.now.is_none() => {
+                        options.say(&ordered(&order));
                         let fix = order.trim_start().trim_start_matches("fix").trim();
                         rehearsals.wishes.fixes.push(fix.to_owned());
                         // It was not there in the last rehearsal.
                         rehearsals.passed = None;
                     }
-                    ["before", ..] if !held => agent.order(order.trim()).await?,
+                    ["before", ..] if !held => {
+                        options.say(&ordered(&order));
+                        agent.order(order.trim()).await?;
+                    }
                     // Not before the copy is made, as the agent writes to the receiver's disk again after this.
                     ["thaw"] if held => {
+                        options.say(&ordered(&order));
                         held = false;
                         agent.order("thaw").await?;
                     }
                     ["stop"] => {
+                        options.say(&ordered(&order));
                         stopping = true;
                         agent.order("stop").await?;
                     }
@@ -810,6 +744,11 @@ async fn fly(
             }
         }
     }
+}
+
+/// That an order was taken on, which whoever gave it from elsewhere waits for.
+fn ordered(order: &str) -> Value {
+    json!({"event": "ordered", "order": order.trim()})
 }
 
 type Orders = Lines<BufReader<Stdin>>;
@@ -855,8 +794,12 @@ async fn land(
             _ = tokio::signal::ctrl_c(), if !*stopping => "stop".into(),
         };
         match order.trim() {
-            "around" => _ = call_off.send_replace(true),
+            "around" => {
+                options.say(&ordered(&order));
+                call_off.send_replace(true);
+            }
             "stop" => {
+                options.say(&ordered(&order));
                 *stopping = true;
                 call_off.send_replace(true);
             }
@@ -869,6 +812,7 @@ async fn land(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::rehearsed_in_words;
 
     fn read(line: &str) -> Result<Options> {
         Options::read(&line.split(' ').map(String::from).collect::<Vec<_>>())
