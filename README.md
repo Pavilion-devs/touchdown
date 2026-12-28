@@ -129,7 +129,7 @@ A server that takes orders all the time is moved into real Virtax, and every con
 | Killed on real Virtax | **123 of 126** kills at a random moment ended right, the last 73 in a row. The 3 others showed two mistakes, both mended. |
 | Killed in the lab | **1,540 of 1,544** ended right, the last 1,380 in a row. There the copy goes to a plain disk, so a round is quicker. |
 | The copy | **110 of 111** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 455 test runs, 2,847 checks passed and 119 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| Everything | 456 test runs, 2,854 checks passed and 119 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. After a loss of power, a person has to tell the old one.

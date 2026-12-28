@@ -7,7 +7,7 @@
 <link rel="icon" href="data:,">
 <style>
 @font-face { font-family: "Madefor"; src: url("/type.woff2") format("woff2"); font-weight: 400 800; }
-:root { --text: #10312c; --soft: #46605b; --bg: #e4f1ee; --surface: #fff; --before: #10312c; --after: #0b7f6b; --track: #d3e5e1; font: 18px/1.45 "Madefor", system-ui, sans-serif; color: var(--text); }
+:root { --text: #1c2a3a; --soft: #48586b; --bg: #eef5ff; --surface: #fff; --before: #2f6fbd; --after: #a9bf12; --here: #d4ee24; --track: #dcebfd; font: 18px/1.45 "Madefor", system-ui, sans-serif; color: var(--text); }
 * { box-sizing: border-box; margin: 0; }
 body { min-height: 100vh; background: var(--bg); padding: clamp(20px, 4vw, 48px); display: grid; align-content: start; gap: 32px; }
 h1 { font-size: 1.9rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
@@ -20,7 +20,9 @@ header p { color: var(--soft); margin-top: 6px; }
 dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 dt { color: var(--soft); font-size: 0.94rem; }
 dd { font-size: 1.45rem; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-dd.new { color: var(--after); }
+dd span { display: inline-block; border-radius: 10px; }
+dd.new span { background: var(--here); padding: 2px 12px; margin: -2px 0; }
+@media (max-width: 700px) { body { gap: 18px; padding: 24px 28px; } .count b { font-size: 6.2rem; } .strip { padding: 14px 18px; } .strip svg { height: 64px; } }
 @media (max-width: 560px) { dl { grid-template-columns: 1fr; gap: 14px; } }
 </style>
 </head>
@@ -28,12 +30,12 @@ dd.new { color: var(--after); }
 <header><h1>Harbour Bakery</h1><p>Five customers order rolls, one order after the other, all day long.</p></header>
 <main class="count"><b id="count">0</b><span>orders confirmed while you watch</span></main>
 <section class="strip" aria-label="Orders of the last minute"><svg id="strip" preserveAspectRatio="none"></svg><p><span>a minute ago</span><span id="gap"></span><span>now</span></p></section>
-<dl><div><dt>This server runs on</dt><dd id="machine">…</dd></div><div><dt>It started</dt><dd id="up">…</dd></div><div><dt>You reached it at</dt><dd id="at">…</dd></div></dl>
+<dl><div><dt>Served by</dt><dd id="machine"><span>…</span></dd></div><div><dt>It started</dt><dd id="up">…</dd></div><div><dt>You reached it at</dt><dd id="at">…</dd></div></dl>
 <script>
 const $ = (id) => document.getElementById(id), rest = (ms) => new Promise((done) => setTimeout(done, ms));
 const orders = [];
 let count = 0, first = null, last = null, came = performance.now(), longest = 0;
-const HOSTS = { QEMU: "its old host", virtax: "Virtax" };
+const HOSTS = { QEMU: "the old server", virtax: "Virtax" };
 const ago = (s) => s < 90 ? `${Math.round(s)} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : `${Math.round(s / 3600)} hours ago`;
 
 async function customer() {
@@ -63,7 +65,7 @@ function draw() {
   const quiet = now - came;
   $("gap").textContent = quiet > 700 ? `no order for ${(quiet / 1000).toFixed(1)} s` : longest > 1000 ? `longest time without an order: ${(longest / 1000).toFixed(1)} s` : "";
   if (last) {
-    $("machine").textContent = HOSTS[last.machine] ?? last.machine;
+    $("machine").firstChild.textContent = HOSTS[last.machine] ?? last.machine;
     $("machine").className = last.start !== first ? "new" : "";
     $("up").textContent = ago(last.up + quiet / 1000);
     $("at").textContent = last.at;
