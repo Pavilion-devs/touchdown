@@ -2,6 +2,7 @@
 # Lands a server, and then starts ten more from one moment of it, with its memory.   forks.sh BIN_DIR OUT_DIR [HOW_MANY]
 # Its old host could do nothing of the kind. None of the ten starts anew: each goes on where the server was at that moment, and
 # is a server of its own from then on. Meanwhile people order from the server that landed.
+# So many servers are promised more memory than a small machine has, so the cluster has to allow it: OVERCOMMIT=2.0 gate/install.sh
 MANY=${3:-10}; . "$(dirname "$0")/common.sh"
 old_server https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2 virtio-blk-pci \
   "user,model=virtio-net-pci,hostfwd=tcp:203.0.113.2:2222-:22,hostfwd=tcp:203.0.113.2:80-:80"

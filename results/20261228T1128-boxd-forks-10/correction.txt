@@ -1,0 +1,1 @@
+All ten servers ran after 2.1 s, but one of them did not answer within two minutes. Two other tests ran on the same rented machine at that time. Why it did not answer is not known. The next run, with nothing beside it, had all ten.

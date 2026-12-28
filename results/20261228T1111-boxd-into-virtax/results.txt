@@ -1,0 +1,7 @@
+== the old server: Debian 12, Linux 6.1.0-59-cloud-amd64, BIOS, 20.233 ms away
+== touchdown approach
+      receiver running in Virtax 13.6 s after asking, at 203.0.113.1:31545
+      first round: 1559 MiB in 63.4 s; 26471 orders confirmed so far
+      cut: writes held for 71 ms, 10 chunks left, try 1, disk copied in 36 ms
+      first: answers from the outside 57.4 s after asking for the machine; 6.1.0-59-cloud-amd64 kvm UEFI 
+FAILED: first: the copy has  of 26938 confirmed orders; psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is starting up

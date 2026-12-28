@@ -1,0 +1,1 @@
+The test machine installed updates of its system in the middle of the run, which restarted Virtax while it fetched the image. Now updates are off on our test machines.

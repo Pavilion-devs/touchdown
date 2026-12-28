@@ -49,7 +49,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
     <div class="sheet" id="docs">
       <section id="start">
         <h2>Start</h2>
-        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key, and a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor, on any machine that reaches both. You install nothing on the old server. Swap has to be off there while it is copied: <code>swapoff -a</code>.</p>
+        <p>You need a <a href="https://virtax.dev">Virtax</a> cluster and its key. While a server moves, the cluster needs as much free memory as that server has, and about 1.5 GB more. You also need a way to the old server over SSH, as root or as somebody who may use <code>sudo</code> without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor, on any machine that reaches both. You install nothing on the old server. Swap has to be off there while it is copied: <code>swapoff -a</code>.</p>
         <p>Install it for yourself. This needs no password, checks that the download arrived whole, and renews an older one:</p>
         <copy>curl -fsSL https://usetouchdown.xyz/install.sh | sh</copy>
         <p class="note">It goes to <code>~/.local/share/touchdown</code>, with a link in <code>~/.local/bin</code>. To remove it, delete both. You can <a href="/install.sh">read the script</a> first.</p>

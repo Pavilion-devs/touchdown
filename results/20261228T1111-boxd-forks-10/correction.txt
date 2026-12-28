@@ -1,0 +1,1 @@
+The first run on Virtax 0.1.25. Since that version, Virtax promises only as much memory as it has, unless told otherwise, and before it promised twice as much. So there was room for six of the ten servers on our small test machine, and Virtax said so for the others. The landing before that went well. The test's cluster now asks for the old promise.

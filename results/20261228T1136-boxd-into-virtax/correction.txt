@@ -1,0 +1,1 @@
+A mistake of the test. It cut the line for five seconds, and then gave the orders only three seconds to go on. TCP waits longer each time before it sends again, so they needed a little more. The copying itself went on. Now the test waits for up to twelve seconds.

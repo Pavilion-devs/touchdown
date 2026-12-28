@@ -1,0 +1,18 @@
+      shop: first round: 1557 MiB in 74.7 s
+      nobody was served for 4.4 s: copy 0.03, fence 0.02, fit 0.34, last blocks 0.12, open 0.02, plug 0.01, reach 0.03, start 3.86 s
+ok    all 36440 orders that the old server confirmed are on the new one, which confirmed 175 more. No number was given twice, and the clients went 4.7 s without an order
+      the server was captured in 14.9 s
+      the longest that its people went without an order meanwhile: 17.9 s, from 0.0 s after that began
+      the longest that the people of the first one went without an order while the 10 started: 35.2 s, from 3.3 s after that began
+      the last of them ran after 1.8 s, and took its first order after 32.5 s
+FAILED: not all 10 are as the server was (0b21f224-6de7-4a7c-a2bf-b0be2c95c20d, 36788 orders): 0.7 29.8 36827 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+0.7 31.0 36825 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+1.4 30.5 36824 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+1.8 32.1 36824 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+1.8 31.9 36825 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+1.1 32.5 36825 0b21f224-6de7-4a7c-a2bf-b0be2c95c20d 36788 
+{"failure":"exhausted","reason":"no worker has room for the machine","why":"every worker lacks memory it may still give: worker-0 has given 7.9 GiB (0.9 GiB of it the memory of the points its machines start from) of the 8.7 GiB it may give (8.7 GiB times 1) and the machine needs 1.0 GiB"}
+{"failure":"exhausted","reason":"no worker has room for the machine","why":"every worker lacks memory it may still give: worker-0 has given 7.9 GiB (0.9 GiB of it the memory of the points its machines start from) of the 8.7 GiB it may give (8.7 GiB times 1) and the machine needs 1.0 GiB"}
+{"failure":"exhausted","reason":"no worker has room for the machine","why":"every worker lacks memory it may still give: worker-0 has given 7.9 GiB (0.9 GiB of it the memory of the points its machines start from) of the 8.7 GiB it may give (8.7 GiB times 1) and the machine needs 1.0 GiB"}
+ok    the server itself goes on serving
+FAILED: not all of it went well

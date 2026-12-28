@@ -48,7 +48,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 
 The 2-minute path for judges is in [JUDGE.md](JUDGE.md).
 
-To move a server, you need a Virtax cluster and its key, and SSH to the server as root or as somebody who may use `sudo` without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor:
+To move a server, you need a Virtax cluster and its key, with as much free memory as the server has plus about 1.5 GB, and SSH to the server as root or as somebody who may use `sudo` without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor:
 
 ```bash
 curl -fsSL https://usetouchdown.xyz/install.sh | sh
@@ -122,14 +122,14 @@ A server that takes orders all the time is moved into real Virtax, and every con
 <!-- results -->
 | What | Result |
 |---|---|
-| Orders | **None lost** of 4,715,321 confirmed ones in 147 landings on real Virtax, and no number given twice. Eight clients order all the time. |
+| Orders | **None lost** of 4,898,820 confirmed ones in 153 landings on real Virtax, and no number given twice. Eight clients order all the time. |
 | Pause | The clients go **2.6 to 6.7 s** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
 | The worst pause | **41.1 s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server. |
 | Over the internet | A rented server in Amsterdam landed in Frankfurt three times: **5.3 to 5.6 s**, and none of 274,323 confirmed orders lost. |
 | Killed on real Virtax | **123 of 126** kills at a random moment ended right, the last 73 in a row. The 3 others showed two mistakes, both mended. |
 | Killed in the lab | **1,540 of 1,544** ended right, the last 1,380 in a row. There the copy goes to a plain disk, so a round is quicker. |
 | The copy | **110 of 111** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 446 test runs, 2,802 checks passed and 112 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| Everything | 455 test runs, 2,847 checks passed and 119 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. After a loss of power, a person has to tell the old one.

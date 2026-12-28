@@ -1,0 +1,1 @@
+A mistake of the test. The copy's database was still going through its log, as after a loss of power, when the test asked it for its orders. That had not happened in any run before. Now the test waits until all services of the copy are up.

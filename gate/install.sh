@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Installs a one-server Virtax cluster on this machine. Meant for a throwaway machine, such as a CI runner.
 set -euo pipefail
-V=${VIRTAX_VERSION:-0.1.22}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
+V=${VIRTAX_VERSION:-0.1.25}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
 mkdir -p "$D" "$HOME/.local/bin"; cd "$D"
+# An update in the middle of a test would restart Virtax.
+sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2> /dev/null || true
+# OVERCOMMIT=2.0 lets it promise twice the memory it has, as it did by itself before 0.1.25.
 # The card and address that the outside reaches the cluster at: this machine's own, unless CARD and ADDRESS say others.
 read -r NIC IP < <(ip route get 1.1.1.1 | sed -nE 's/.* dev ([^ ]+) .*src ([^ ]+).*/\1 \2/p')
 NIC=${CARD:-$NIC}; IP=${ADDRESS:-$IP}
@@ -41,6 +44,7 @@ use = "hosts"
 blocks = ["$IP/32"]
 [cluster.worker]
 outside = "$NIC"
+${OVERCOMMIT:+overcommit = $OVERCOMMIT}
 [[control]]
 name = "ctl-0"
 [[worker]]

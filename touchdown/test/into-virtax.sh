@@ -25,8 +25,9 @@ fly(){ # name disk before: starts a copy in Virtax, and looks into it from the o
   p=$(vx port allocate ports tcp --to "$m:eth0:22" --from 203.0.113.2/32 --json) || fail "$1: no port"; PORT=$(of "$p" port)
   for _ in $(seq 90); do new true 2>/dev/null && break; sleep .5; done; new true || { tail -c 1500 "$O/console-$1.txt"; fail "$1: the copy does not answer"; }
   say "      $1: answers from the outside $(since "$t") s after asking for the machine; $(new 'uname -r; systemd-detect-virt; [ -d /sys/firmware/efi ] && echo UEFI' | tr '\n' ' ')"
-  got=$(new "cd /; su postgres -c \"psql -qAt -c 'create extension amcheck' -c \\\"select bt_index_check('orders_pkey', true)\\\" -c 'select count(*) from orders where id <= $3'\"" 2> "$O/check.err" | tail -1)
+  # First, as the database goes through its log when it starts, and answers nobody before that is done.
   units=$(new 'timeout 60 systemctl is-system-running --wait; systemctl --failed --no-legend --plain' 2>/dev/null | tr '\n' ' ')
+  got=$(new "cd /; su postgres -c \"psql -qAt -c 'create extension amcheck' -c \\\"select bt_index_check('orders_pkey', true)\\\" -c 'select count(*) from orders where id <= $3'\"" 2> "$O/check.err" | tail -1)
   [ "$got" = "$3" ] || fail "$1: the copy has $got of $3 confirmed orders; $(cat "$O/check.err")"
   ok "$1: a second server in Virtax with all $3 confirmed orders, database sound, system $units"
   vx port release "$(of "$p" id)" > /dev/null; vx machine stop "$m" --force --wait > /dev/null; vx machine remove "$m" --disks all > /dev/null; }
@@ -35,7 +36,9 @@ say "      cut: writes held for $(ms "$E" frozen_ms) ms, $(of "$E" left) chunks 
 moving || fail "the old server stands still after a cut"; fly first "$(of "$E" disk)" "$before"
 
 say "== the way between them breaks for five seconds, and then the server is held"
-sudo ip link set wan0 down; sleep 5; sudo ip link set wan0 up; moving || fail "orders do not go on after the break"; sleep 3
+sudo ip link set wan0 down; sleep 5; sudo ip link set wan0 up
+# TCP waits longer each time before it sends again, so the orders may take some seconds more to go on.
+moving || moving || moving || moving || fail "orders do not go on after the break"; sleep 3
 before=$(confirmed); printf 'hold last\nthaw\n' >&3; E=$(event held 120) || fail "holding"
 grep -q '"event":"ignored","order":"thaw"' "$O/events.txt" && ok "a thaw that comes before the disk is copied is not listened to" || fail "an early thaw was not ignored"
 sum=$(sha256sum < "$W/old.raw" | cut -d' ' -f1); at=$(confirmed); sleep .3; [ "$(confirmed)" = "$at" ] || fail "orders came in while it was held"
