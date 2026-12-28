@@ -17,7 +17,7 @@
 use aya_ebpf::{
     Global,
     bindings::{TC_ACT_SHOT, TC_ACT_UNSPEC},
-    btf_maps::{Array, HashMap},
+    btf_maps::{Array, HashMap, LruHashMap},
     helpers::{bpf_ktime_get_boot_ns, bpf_redirect, bpf_redirect_neigh},
     macros::{btf_map, classifier},
     programs::TcContext,
@@ -69,6 +69,12 @@ static OPEN: Array<u32, 1> = Array::new();
 /// How many connections were passed on, and when the last one was, in nanoseconds since the server's start.
 #[btf_map]
 static PASSED: Array<u64, 2> = Array::new();
+/// The same for each address that they came from. When there is no more room, who has not come for the longest is forgotten.
+#[btf_map]
+static COMERS: LruHashMap<u32, [u64; 2], 1024> = LruHashMap::new();
+
+/// Whether there is an entry or not.
+const ANY: u64 = 0;
 
 const ETHERNET: usize = 14;
 const IPV4: u16 = 0x0800;
@@ -93,8 +99,8 @@ pub fn way_on(ctx: TcContext) -> i32 {
         }
         return TC_ACT_UNSPEC;
     }
-    if first {
-        count();
+    if let (true, Ok(from)) = (first, ctx.load(ETHERNET + 12)) {
+        count(from);
     }
     // SAFETY: plain numbers.
     unsafe { bpf_redirect(TUNNEL.load(), 0) as i32 }
@@ -122,11 +128,10 @@ fn knock(ctx: &TcContext) -> Option<()> {
         at += 1;
     }
     const NEW: u64 = 1;
-    const ANY: u64 = 0;
     let who = [start[3], start[4], start[5]];
     if KNOCKS.insert(&who, &kept, NEW).is_ok() {
         // The agent sends it past this program.
-        count();
+        count(who[0]);
         return Some(());
     }
     KNOCKS.insert(&who, &kept, ANY).ok()
@@ -206,12 +211,24 @@ fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
 
 /// Two processors may count two connections as one, which is as good for knowing whether people still come.
 #[inline(always)]
-fn count() {
-    if let (Some(number), Some(last)) = (PASSED.get_ptr_mut(0), PASSED.get_ptr_mut(1)) {
-        // SAFETY: the map gave both places.
+fn count(from: u32) {
+    // SAFETY: a plain question to the kernel.
+    let now = unsafe { bpf_ktime_get_boot_ns() };
+    let more = |number: *mut u64, last: *mut u64| {
+        // SAFETY: a map gave both places.
         unsafe {
             core::ptr::write_volatile(number, core::ptr::read_volatile(number) + 1);
-            core::ptr::write_volatile(last, bpf_ktime_get_boot_ns());
+            core::ptr::write_volatile(last, now);
+        }
+    };
+    if let (Some(number), Some(last)) = (PASSED.get_ptr_mut(0), PASSED.get_ptr_mut(1)) {
+        more(number, last);
+    }
+    match COMERS.get_ptr_mut(&from) {
+        // SAFETY: the map gave the place, which has both.
+        Some(theirs) => unsafe { more(&raw mut (*theirs)[0], &raw mut (*theirs)[1]) },
+        None => {
+            let _ = COMERS.insert(&from, &[1, now], ANY);
         }
     }
 }

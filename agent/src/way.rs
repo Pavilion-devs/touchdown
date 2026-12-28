@@ -78,6 +78,7 @@ fn make(end: &End, ssh: &str) -> Result<()> {
         .map_pin_path("KNOCKS", Path::new(PINS).join("KNOCKS"))
         .map_pin_path("OPEN", Path::new(PINS).join("OPEN"))
         .map_pin_path("PASSED", Path::new(PINS).join("PASSED"))
+        .map_pin_path("COMERS", Path::new(PINS).join("COMERS"))
         .load(PROGRAMS)
         .context("loading the way to the new server into the kernel")?;
     // The way back first, though nothing takes either of them yet.
@@ -198,15 +199,35 @@ fn checksum(bytes: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-/// How many came, and how many seconds ago the last one did.
-pub fn visitors() -> Result<(u64, Option<u64>)> {
+/// Who still came by the old address.
+pub struct Visitor {
+    pub from: Ipv4Addr,
+    pub connections: u64,
+    pub seconds_ago: u64,
+}
+
+/// How many connections came, how many seconds ago the last one did, and from where, with who came most often first.
+pub fn visitors() -> Result<(u64, Option<u64>, Vec<Visitor>)> {
     let passed = array::<u64>("PASSED")?;
     let (number, last) = (passed.get(&0, 0)?, passed.get(&1, 0)?);
+    let comers = Map::LruHashMap(MapData::from_pin(Path::new(PINS).join("COMERS")).context("COMERS")?);
+    let comers: aya::maps::HashMap<_, u32, [u64; 2]> = comers.try_into()?;
     let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: the time is written to where it says, which lives across the call.
     unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) };
-    let ago = (now.tv_sec as u64).saturating_sub(last / 1_000_000_000);
-    Ok((number, (number > 0).then_some(ago)))
+    let ago = |then: u64| (now.tv_sec as u64).saturating_sub(then / 1_000_000_000);
+    // One may be forgotten while they are read, and is not missed.
+    let mut all: Vec<Visitor> = comers
+        .iter()
+        .flatten()
+        .map(|(from, [connections, last])| Visitor {
+            from: from.to_ne_bytes().into(),
+            connections,
+            seconds_ago: ago(last),
+        })
+        .collect();
+    all.sort_by_key(|visitor| (std::cmp::Reverse(visitor.connections), visitor.seconds_ago));
+    Ok((number, (number > 0).then(|| ago(last)), all))
 }
 
 /// Takes all of it away. What is pinned goes with the fence.

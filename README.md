@@ -46,7 +46,7 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 1. **Copy.** A small program goes to the old server over SSH and runs from memory. It sends the whole disk to Virtax, and then again and again only what has changed meanwhile. eBPF programs in the kernel tell it which blocks were written.
 2. **Rehearse.** The old server's writes are held for about 0.1 s, so that the copy is whole. Virtax copies that disk in an instant, and the copy starts on a network with no way out. Touchdown compares it with the old server: services, ports, mounts, programs that somebody once started by hand. What is missing is said in one line each, and the copy is thrown away.
 3. **Land.** The new machine starts early and waits, without a disk. Then the old server is fenced and held, the last blocks go over, both sides compare hashes, and the disk is plugged into the waiting machine. When everything that ran on the old server runs on the new one, the old one is closed for good.
-4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you. `touchdown visitors` counts who still comes that way, so you know when the old server can be turned off.
+4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you. `touchdown visitors` lists who still comes that way, so you know when the old server can be turned off.
 5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second, and up to 20 seconds when Virtax cannot be reached any more. When something else hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise. The copy stays good, so you can land again.
 
 From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. None of them started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile.
@@ -78,7 +78,7 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 71 landings | 1,691,553 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 74 landings | 1,802,388 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
 | The same with a whole landing on real Virtax, and the new machine too | 28 kills | 27 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Since that is mended, 12 in a row were right |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
@@ -91,9 +91,11 @@ The longest that the clients went without an order, with a database that takes o
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
 | Debian 12 | 2.8, 3.0 s | 4.0 s |
+| Debian 13 |  | 6.4 s |
 | Ubuntu 22.04 |  | 5.5 s |
 | Ubuntu 24.04 | 4.7 s | 6.3, 7.4 s |
-| Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 6.0 s |
+| Ubuntu 26.04 |  | 8.9 s |
+| Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
 | Debian 12, the shop in containers |  | 7.7 s |
 | The company's server |  | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
@@ -104,7 +106,7 @@ The longest that the clients went without an order, with a database that takes o
 ## What it cannot do
 
 - **Memory does not come along.** Programs start again on the new server, as after a loss of power, and open connections end. A database that writes a lot needs longer for that. `before` can run a checkpoint right before the landing.
-- **Debian 12, Ubuntu 22.04 and 24.04 on x86-64, with ext4 on one disk**, on partitions or on LVM as the installer of Ubuntu Server sets it up. XFS, RAID, encrypted disks, and volumes of LVM that have a snapshot or lie on several disks are refused at the start, with the reason.
+- **Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04 on x86-64, with ext4 on one disk**, on partitions or on LVM as the installer of Ubuntu Server sets it up. XFS, RAID, encrypted disks, and volumes of LVM that have a snapshot or lie on several disks are refused at the start, with the reason.
 - **The old server has to stay on** for as long as people come to its address. They are led on by IPv4 only.
 - **Swap has to be off** while it is copied.
 - **Traffic that the old server only forwards for others**, such as virtual machines on it, does not go through the fence.

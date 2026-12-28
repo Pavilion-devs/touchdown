@@ -1,0 +1,2 @@
+A mistake of a version that nobody had yet. The kernel got one more table, for who still comes to the old address, and the agent did not remove that
+one when the server was let go. It said so and ended, and people were served. Since then it removes whatever is in its folder.

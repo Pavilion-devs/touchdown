@@ -249,8 +249,10 @@ fn unpin() -> Result<()> {
     if way::there() {
         way::remove()?;
     }
-    for name in ["fence_in", "fence_out", "RAISED", "SEEN", "DECISION", UNSAID, "KNOCKS", "OPEN", "PASSED"] {
-        let _ = fs::remove_file(Path::new(PINS).join(name));
+    let first = ["fence_in", "fence_out"].map(|name| Path::new(PINS).join(name));
+    let rest: Vec<_> = fs::read_dir(PINS).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    for path in first.iter().chain(&rest) {
+        let _ = fs::remove_file(path);
     }
     match fs::remove_dir(PINS) {
         Err(why) if Path::new(PINS).exists() => Err(why).context(PINS),

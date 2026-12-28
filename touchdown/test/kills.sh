@@ -13,7 +13,7 @@ for n in $(seq "$ROUNDS"); do
   what=${WHATS[RANDOM % ${#WHATS[@]}]}; what=${5:-$what}; N=shop$n; sudo pkill -f test/client.py; clients; WAS=$(who); [ -n "$WAS" ] || fail "round $n: the old server does not serve"
   approach "$N" --open 80 --open 22 --pause 30 > /dev/null; PORT=$(at 22); PORT=${PORT##*:}
   echo rehearse >&3; E=$(event rehearsed 500) || fail "round $n: the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "round $n: the rehearsal does not pass: $E"
-  delay=$((RANDOM % 6000)); delay=${6:-$delay}; RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
+  delay=$((RANDOM % 8000)); delay=${6:-$delay}; RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
   # From the moment on that the old server is about to be held, as before that there is nothing to break.
   echo land >&3; event waiting 200 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
   far=$(tail -1 "$O/events.txt" | jq -r .event); t=$(now)

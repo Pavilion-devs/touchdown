@@ -1,0 +1,5 @@
+== ubuntu-22.04, Linux 5.15.0-208-generic, root on /dev/sda1 ext4
+== the fence
+== the way on
+      it has: /usr/sbin/nft /usr/sbin/iptables /lib/modules/5.15.0-208-generic/kernel/drivers/net/wireguard/wireguard.ko 
+FAILED: thaw

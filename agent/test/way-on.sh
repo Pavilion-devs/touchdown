@@ -106,6 +106,7 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$NEW', 5353))
 while True: print(s.recv(100).decode())" > "$O/claims.txt" & sleep .5; for who in "$OLD the-old-server" "198.51.100.9 somebody"; do sudo python3 "$W/claim.py" ${who% *} $NEW 5353 "${who#* }"; done
 soon grep -q somebody "$O/claims.txt" && ! grep -q the-old-server "$O/claims.txt" && ok "a packet from outside that only claims to come from the old server is dropped" || fail "who claims to be the old server is listened to: $(cat "$O/claims.txt")"
 for _ in $(seq 40); do is new || fail "one of many was not served"; done; V=$(old '/root/touchdown-agent visitors'); [ "$(of "$V" number)" -ge 40 ] || fail "it does not count who comes: $V"
+[[ $(of "$V" who) == "[{"*"$VISITOR"* ]] || fail "it does not say who comes: $V"
 [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] && old true && ok "$(of "$V" number) connections were counted. The new address works beside it, and we still reach the old server ourselves" || fail "the new address, or the old server for us"
 
 again shutdown; soon is new || fail "after a restart of the old server people do not get to the new one: $(remains)"; ok "after a restart of the old server people are passed on again"

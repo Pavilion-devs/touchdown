@@ -50,7 +50,7 @@ const USAGE: &str = "usage:
   touchdown settle SERVER --name NAME
       after a landing that was cut off: finds out from SERVER how it ended, and brings it to that end
   touchdown visitors SERVER
-      how many still came to the old address of a server that has landed, and were passed on
+      who still came to the old address of a server that has landed, and was passed on
   touchdown abort NAME
       removes what a move left on Virtax
 
@@ -319,8 +319,19 @@ fn in_words(event: &Value) -> Option<String> {
             let ago = event["seconds_ago"].as_u64();
             let last = ago.map_or_else(String::new, |ago| format!(", the last one {}", since(ago)));
             let tunnel = if event["met"] == true { "" } else { ". The new server does not answer the old one" };
+            let who = list(&event["who"], "", |who| {
+                let ago = since(who["seconds_ago"].as_u64()?);
+                Some(format!("\n  {} from {}, the last one {ago}", who["connections"], who["from"].as_str()?))
+            });
+            let others = event["others"].as_u64().filter(|others| *others > 0);
+            let others = others.map_or_else(String::new, |others| format!("\n  and from {others} more"));
+            let end = if who.is_empty() {
+                ""
+            } else {
+                "\n  once nobody of these matters to you, the old server can be turned off"
+            };
             format!(
-                "{} connections came by the old address since the old server last started{last}{tunnel}",
+                "{} connections came by the old address since the old server last started{last}{tunnel}{who}{others}{end}",
                 event["number"]
             )
         }
@@ -901,8 +912,11 @@ mod tests {
         let not_yet =
             said(json!({"event": "way_on", "wanted": true, "met": false, "to": "192.0.2.1:30001", "ended": 0}));
         assert!(not_yet.contains("UDP to 192.0.2.1:30001") && !not_yet.contains("connections"), "{not_yet}");
-        let came = said(json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true}));
-        assert!(came.starts_with("12 connections") && came.ends_with("5 minutes ago"), "{came}");
+        let who = json!([{"from": "192.0.2.7", "connections": 11, "seconds_ago": 300}]);
+        let came = json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true, "who": who, "others": 1});
+        let came = said(came);
+        assert!(came.starts_with("12 connections") && came.contains("5 minutes ago\n  11 from 192.0.2.7, "), "{came}");
+        assert!(came.contains("and from 1 more\n  once nobody"), "{came}");
         assert!(!said(json!({"event": "visitors", "number": 0, "seconds_ago": null, "met": true})).contains("ago"));
         assert!(!read("approach old --name x --no-way-on --open 17462/udp").unwrap().way_on);
         assert!(read("approach old --name x --open 17462/udp").is_err());

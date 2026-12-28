@@ -156,9 +156,17 @@ fn moved() -> Result<()> {
 
 fn visitors() -> Result<()> {
     ensure!(way::there(), "this server passes nobody on");
-    let (number, last) = way::visitors()?;
+    /// More than that nobody reads. Every public address is looked at by strangers all the time.
+    const NAMED: usize = 20;
+    let (number, last, all) = way::visitors()?;
     let met = tunnel::state()?.unwrap_or_default().met;
-    say(json!({"event": "visitors", "number": number, "seconds_ago": last, "met": met}));
+    let who: Vec<Value> = all
+        .iter()
+        .take(NAMED)
+        .map(|who| json!({"from": who.from, "connections": who.connections, "seconds_ago": who.seconds_ago}))
+        .collect();
+    say(json!({"event": "visitors", "number": number, "seconds_ago": last, "met": met, "who": who,
+        "others": all.len().saturating_sub(NAMED)}));
     Ok(())
 }
 

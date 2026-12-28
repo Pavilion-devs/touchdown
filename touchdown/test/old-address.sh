@@ -20,6 +20,7 @@ ok "visitors who know only the old address are served by the new server. $(troub
 [ "$(old 'cat /proc/sys/kernel/random/boot_id')" = "$WAS" ] && ok "we still reach the old server by SSH" || fail "we do not reach the old server"
 [ "$(street ssh $KEY root@$OLD_AT 'cat /proc/sys/kernel/random/boot_id')" = "$IS" ] && ok "others who come by SSH get to the new server, though that port was not asked for by name" || bad "SSH from elsewhere gets to $(street ssh $KEY root@$OLD_AT hostname 2>&1 | tail -1)"
 S=$(tm visitors root@$OLD_AT) && [ "$(of "$S" number)" -gt 20 ] && ok "it counted $(of "$S" number) of them, the last one $(of "$S" seconds_ago) s ago" || bad "visitors: $S"
+[ "$(jq -r '.who[0].from' <<< "$S")" = $VISITOR ] && [ "$(jq '.who[0].connections' <<< "$S")" -gt 20 ] && ok "and says who still comes: $(jq -c .who <<< "$S")" || bad "it does not say that $VISITOR came: $S"
 
 say "== the old server is started again, and after that the new one"
 sudo pkill -9 -F "$W/old.pid"; sleep 2; sudo rm -f "$W/old.pid"; t=$(now); start_old virtio-blk-pci "$CARD"; flows 400 || fail "after a loss of power of the old server nobody is passed on"; ok "the old server lost its power and started again, and passes people on $(since "$t") s later"; [ "$(asks 5 Start)" = "$IS" ] || fail "the old server serves again itself"
