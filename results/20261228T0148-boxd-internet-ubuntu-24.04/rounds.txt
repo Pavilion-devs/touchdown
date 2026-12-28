@@ -1,2 +1,0 @@
-1 machine 7000 ms, after 'removed', and 0.0 s later touchdown had ended: new
-2 machine 7000 ms, after 'holding', and 25.7 s later touchdown had ended: old
