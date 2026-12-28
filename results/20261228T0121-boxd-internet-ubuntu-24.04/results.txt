@@ -1,0 +1,23 @@
+== Ubuntu 24.04.3 LTS, Linux 6.8.0-71-generic, 2 processors, 2090 MiB, 12G disk, 14.015 ms away
+vda can be moved while it runs: 12.0 GiB, Ubuntu 24.04.3 LTS, Linux 6.8.0-71-generic, starts by BIOS
+ok    a way to Virtax through a tunnel that a program holds is refused after 11.4 s, before anything is copied
+      shop: first round: 2390 MiB in 294.1 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      rehearsed: up 5.6 s after the copy got its disk
+      nobody was served for 5.1 s: copy 0.02, fence 0.02, fit 0.37, last blocks 0.16, open 0.01, plug 0, reach 0.01, start 4.54 s
+ok    visitors who know only the old address are served by the new server. 5 of their requests failed, and the longest wait was 5.3 s
+ok    whoever had asked something when it was held was told within 5.2 s to ask again
+ok    the new server sees who they are
+ok    all 96822 orders that the old server confirmed are on the new one, which confirmed 7744 more. No number was given twice, and the clients went 5.3 s without an order
+ok    it counted 7757 connections, 7757 of them ours
+ok    we still reach the old server by SSH
+      fitted: mount 0.12, network 0.03, old address 0, way in 0.01, old host 0.01, old start-up image 0, boot menu 0, fixes 0, report 0.01, unmount 0.03
+== the old server is started again
+ok    it is back and passes people on 39.0 s after it was told to
+== the new server is lost for good, and the old one takes over again
+ok    it serves by itself, and nothing is left on it
+PASSED

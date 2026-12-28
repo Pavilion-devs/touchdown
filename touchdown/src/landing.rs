@@ -368,9 +368,18 @@ pub async fn settle(
     say: &(dyn Fn(&Value) + Sync),
 ) -> Result<()> {
     let landed = async |machine| {
+        let runs = site::runs(client, &machine).await?;
+        // Only a person can have let the old one go since, by hand, and then both would serve. If it does not answer at all,
+        // it is fenced, as it was when this one was marked as the server.
+        if !runs && matches!(how_it_ended(way, program, false).await, Ok(How::Stays)) {
+            bail!(
+                "the new server does not run, and the old one serves again. Remove the new one if that is meant to be so"
+            );
+        }
         let open = site::open_up(client, name, &machine).await?;
         site::clear(client, name).await?;
-        if site::started(client, &machine).await? {
+        if !runs {
+            site::start(client, &machine).await?;
             say(&json!({"event": "started_again", "machine": machine.to_string()}));
         }
         say(&json!({"event": "settled", "server": "new", "machine": machine.to_string(), "open": open}));

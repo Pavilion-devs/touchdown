@@ -47,6 +47,9 @@ static CARD: Global<u32> = Global::new(0);
 /// The UDP port of a link of this server's own by which it reaches Virtax, or nought. The tunnel leads through that one.
 #[unsafe(no_mangle)]
 static CARRIER: Global<u16> = Global::new(0);
+/// Where that link leads. It may be made anew while this server passes people on, and then has another port, but not these.
+#[unsafe(no_mangle)]
+static HOPS: Global<[Friend; 4]> = Global::new([NOBODY; 4]);
 /// This server's addresses, as they are in a packet.
 #[unsafe(no_mangle)]
 static OWN: Global<[u32; 8]> = Global::new([0; 8]);
@@ -188,14 +191,14 @@ fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
     let from: [u8; 4] = ctx.load(ETHERNET + 12).ok()?;
     let is =
         |who: &Friend| who.version == 4 && from == [who.address[0], who.address[1], who.address[2], who.address[3]];
-    let (friend, far) = (FRIEND.load(), FAR.load());
+    let (friend, far, hops) = (FRIEND.load(), FAR.load(), HOPS.load());
     // The later parts of a packet that was cut do not say which port they are for.
     if u16::from_be(ctx.load(ETHERNET + 6).ok()?) & 0x1fff != 0 {
-        return Some((!(protocol == UDP && is(&far)), false));
+        return Some((!(protocol == UDP && (is(&far) || hops.iter().any(is))), false));
     }
     if protocol == ICMP {
         // It may be about a connection that this server still has.
-        return Some((!is(&friend) && !is(&far), false));
+        return Some((!is(&friend) && !is(&far) && !hops.iter().any(is), false));
     }
     if protocol != TCP && protocol != UDP {
         return Some((true, false));
@@ -204,7 +207,8 @@ fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
     let (source, target) = (u16::from_be_bytes([ports[0], ports[1]]), u16::from_be_bytes([ports[2], ports[3]]));
     if protocol == UDP {
         const DHCP: u16 = 68;
-        let kept = target == DHCP || target == CARRIER.load() || (is(&far) && source == far.port);
+        let from = |who: &Friend| is(who) && source == who.port;
+        let kept = target == DHCP || target == CARRIER.load() || from(&far) || hops.iter().any(from);
         return Some((!kept, false));
     }
     const SYN_AND_ACK: u8 = 0x12;

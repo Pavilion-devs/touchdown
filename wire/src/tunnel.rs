@@ -58,7 +58,7 @@ pub fn pair() -> std::io::Result<[End; 2]> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{State, listen, meet, port_of, remove, state};
+pub use linux::{State, ends_of, listen, meet, remove, state};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -126,9 +126,14 @@ mod linux {
             put(&mut say, device::PORT, &port.to_ne_bytes());
             put(&mut say, device::MARK, &mark.to_ne_bytes());
             Guard::open()?.ask(SET_DEVICE, false, &say)?;
-            let card = std::fs::read_to_string(format!("/sys/class/net/{}/mtu", end.card)).unwrap_or_default();
-            // A card that takes longer packets than the way to the other server is no help.
-            let longest = card.trim().parse().unwrap_or(1500u32).min(1500).saturating_sub(ADDS).max(1280);
+            let takes = |card: &str| {
+                let said = std::fs::read_to_string(format!("/sys/class/net/{card}/mtu")).unwrap_or_default();
+                said.trim().parse().unwrap_or(1500u32)
+            };
+            // A card that takes longer packets than the way to the other server is no help. A link that this one leads
+            // through takes shorter ones.
+            let carrier = end.carrier.as_deref().map_or(1500, takes);
+            let longest = takes(&end.card).min(carrier).min(1500).saturating_sub(ADDS).max(1280);
             ip(&["link", "set", "dev", NAME, "mtu", &longest.to_string(), "up"])
         })();
         if made.is_err() {
@@ -194,14 +199,29 @@ mod linux {
         Ok(Some(state))
     }
 
-    /// The UDP port at which any WireGuard link of this server waits, by its name.
-    pub fn port_of(link: &str) -> io::Result<u16> {
+    /// The UDP port at which any WireGuard link of this server waits, by its name, and where its other ends are, as far as
+    /// they are reached by IPv4.
+    pub fn ends_of(link: &str) -> io::Result<(u16, Vec<SocketAddr>)> {
         let mut say = Vec::new();
         put(&mut say, device::NAME, &[link.as_bytes(), &[0]].concat());
-        let answers = Guard::open()?.ask(GET_DEVICE, true, &say)?;
-        let port = answers.iter().flat_map(|answer| parts(answer)).find(|(kind, _)| *kind == device::PORT);
-        let port = port.and_then(|(_, bytes)| bytes.first_chunk()).map(|bytes| u16::from_ne_bytes(*bytes));
-        port.filter(|port| *port != 0).ok_or_else(|| io::Error::new(ErrorKind::NotFound, "it has no port yet"))
+        let (mut port, mut far) = (0, Vec::new());
+        for answer in Guard::open()?.ask(GET_DEVICE, true, &say)? {
+            for (kind, bytes) in parts(&answer) {
+                match kind {
+                    device::PORT => port = bytes.first_chunk().map_or(0, |bytes| u16::from_ne_bytes(*bytes)),
+                    device::PEERS => {
+                        let ends =
+                            parts(bytes).flat_map(|(_, one)| parts(one)).filter(|(kind, _)| *kind == peer::ENDPOINT);
+                        far.extend(ends.filter_map(|(_, at)| placed(at)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if port == 0 {
+            return Err(io::Error::new(ErrorKind::NotFound, "it has no port yet"));
+        }
+        Ok((port, far))
     }
 
     /// Takes this end away, if it is there.
@@ -224,6 +244,13 @@ mod linux {
 
     fn name() -> Vec<u8> {
         [NAME.as_bytes(), &[0]].concat()
+    }
+
+    /// The other way round, for one of IPv4.
+    fn placed(bytes: &[u8]) -> Option<SocketAddr> {
+        let [k0, k1, p0, p1, a, b, c, d] = *bytes.first_chunk()?;
+        (u16::from_ne_bytes([k0, k1]) == libc::AF_INET as u16)
+            .then(|| SocketAddr::from(([a, b, c, d], u16::from_be_bytes([p0, p1]))))
     }
 
     /// An address as the kernel has it.

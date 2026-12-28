@@ -27,7 +27,7 @@ def kills(where):
 
 
 agents, virtax = kills(False), kills(True)
-assert (agents[1], virtax[1]) == (4, 2), "another kill went wrong, and the words below do not tell of it"
+assert (agents[1], virtax[1]) == (4, 3), "another kill went wrong, and the words below do not tell of it"
 same = [ok for _, ok, _ in those(r"^landing: .* (?:are|is) the same: |^this check compared nothing")]
 cuts = [ok for _, ok, _ in those(r"the copy starts, has all \d+ confirmed orders, database sound")]
 clean = [ok for _, ok, _ in those(r"^cut \d+: both filesystems clean, all confirmed writes there")]
@@ -36,7 +36,7 @@ rows = [
     ("Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power", f"{agents[0] + agents[1]:,} kills",
      f"{agents[0]:,} times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, {agents[2]:,} in a row were right"),
     ("The same with a whole landing on real Virtax, and the new machine too", f"{virtax[0] + virtax[1]} kills",
-     f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Once the new server had been switched off right after the landing, and Touchdown said that it serves. " + (f"Since both are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "Both are mended")),
+     f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. " + (f"Since both are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "Both are mended")),
     ("The copy is compared with the disk byte by byte, while programs had written to it as fast as they could", f"{len(same)} times", f"{sum(same)} the same, {len(same) - sum(same)} not compared because of a mistake in our first test"),
     ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database"),
 ]

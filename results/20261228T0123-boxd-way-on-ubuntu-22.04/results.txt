@@ -1,0 +1,17 @@
+== ubuntu-22.04, Linux 5.15.0-208-generic, root on /dev/sda1 ext4
+== the fence
+== the way on, through a WireGuard link of the old server\'s own
+      it has: /usr/sbin/nft /usr/sbin/iptables /lib/modules/5.15.0-208-generic/kernel/drivers/net/wireguard/wireguard.ko 
+ok    called off: the old server serves as before, and nothing is left of the way on
+ok    committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error
+ok    they are served 0.03 s after the way is opened, as the old server kept their first packet and knocks for them
+ok    connections from before were ended (3), so nobody waits for an answer that never comes: ConnectionResetError 5.1 s
+ok    nor does the one who was connected only by their own account: they hear that it is over 0.05 s after the way is opened
+ok    neither does the one whom a program answered while nothing got out: that connection was reset after 5.105735 s
+ok    a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways
+ok    UDP and pings are passed on as well
+ok    a packet from outside that only claims to come from the old server is dropped
+ok    48 connections were counted. The new address works beside it, and we still reach the old server ourselves
+ok    after a restart of the old server people are passed on again
+ok    taken back for good, the old server serves again, and nothing is left
+PASSED

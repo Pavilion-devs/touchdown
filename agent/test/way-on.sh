@@ -1,12 +1,14 @@
 # Part of live-server.sh: who still comes to the old server's address after a landing is served by the new server.
 # The old server gets a second network card, and people reach it by that one, from a network of their own. The new server
 # is a third network, with a firewall that lets in only what the services need, and with a container.
-say "== the way on"
+# With `road` as the fifth word, the old server reaches the new one only by a WireGuard link of its own, which ends at this machine
+# and has another port after each start.
+ROAD=${5:-}; say "== the way on${ROAD:+, through a WireGuard link of the old server\'s own}"
 OLD=203.0.113.10; VISITOR=198.51.100.7; NEW=192.0.2.20
 on(){ sudo ip netns exec "$@"; }
 place(){ sudo ip netns add "$1"; sudo ip -n "$1" link set lo up; sudo ip link add "$1-0" type veth peer name eth0 netns "$1"; sudo ip addr add "$3/24" dev "$1-0"; sudo ip link set "$1-0" up
   sudo ip -n "$1" addr add "$2/24" dev eth0; sudo ip -n "$1" link set eth0 up; sudo ip -n "$1" route add default via "$3"; }
-for name in visitor new box; do sudo ip netns del $name; sudo ip link del $name-0; done 2> /dev/null; sudo ip link del td0 2> /dev/null # of an earlier run on this machine
+for name in visitor new box; do sudo ip netns del $name; sudo ip link del $name-0; done 2> /dev/null; sudo ip link del td0 2> /dev/null; sudo ip link del tdroad 2> /dev/null # of an earlier run on this machine
 sudo ip tuntap add td0 mode tap user "$(id -un)"; sudo ip addr add 203.0.113.1/24 dev td0; sudo ip link set td0 up
 place visitor $VISITOR 198.51.100.1; place new $NEW 192.0.2.1
 sudo sysctl -qw net.ipv4.ip_forward=1; sudo iptables -I FORWARD -j ACCEPT; sudo modprobe wireguard; which wg > /dev/null || sudo apt-get install -y -qq wireguard-tools > /dev/null
@@ -58,6 +60,17 @@ c=\$(basename \$(dirname \$(grep -l 52:54:00:aa:bb:cc /sys/class/net/*/address))
 T
 printf "[Unit]\nBefore=network.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh /root/net.sh\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/net2.service
 printf "[Service]\nExecStart=/usr/bin/python3 /root/serve.py old 0.0.0.0 80\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/shop.service; systemctl enable -q --now net2 shop; sync' < "$W/serve.py" || fail "the second card"
+if [ -n "$ROAD" ]; then
+  R1=$(wg genkey); R2=$(wg genkey); sudo mkdir -p /etc/wireguard; sudo install -m 600 /dev/stdin /etc/wireguard/tdroad <<< "$R1"; sudo ip link add tdroad type wireguard; sudo wg set tdroad listen-port 51871 private-key /etc/wireguard/tdroad peer "$(wg pubkey <<< "$R2")" allowed-ips 10.77.0.2/32 && sudo ip addr add 10.77.0.1/30 dev tdroad && sudo ip link set tdroad mtu 1420 up || fail "our end of the link"
+  old 'umask 77; which wg > /dev/null || apt-get install -y -qq wireguard-tools > /dev/null 2>&1; cat > /root/road.conf; echo "ip link add road type wireguard; wg setconf road /root/road.conf; ip addr add 10.77.0.2/30 dev road; ip link set road mtu 1420 up; ip route replace 192.0.2.20/32 dev road" >> /root/net.sh; sync; systemctl restart net2' <<< "[Interface]
+PrivateKey = $R2
+[Peer]
+PublicKey = $(wg pubkey <<< "$R1")
+Endpoint = 203.0.113.1:51871
+AllowedIPs = 10.77.0.1/32, 192.0.2.20/32
+PersistentKeepalive = 5"
+  goes(){ old "ip route get $NEW" | grep -q "dev road" && old "ping -c 1 -W 2 $NEW" > /dev/null; }; soon goes || fail "the old server does not reach the new one by the link: $(old 'wg show; ip route')"
+fi
 C2=$(old 'basename $(dirname $(grep -l 52:54:00:aa:bb:cc /sys/class/net/*/address))'); is(){ [ "$(visit "${2:-80}")" = "$1 $VISITOR" ]; }
 soon is old || fail "people do not reach the old server: $(visit)"
 # What passes each stop on the way, for when it does not arrive.
@@ -120,5 +133,9 @@ for _ in $(seq 40); do is new || fail "one of many was not served"; done; V=$(ol
 [[ $(of "$V" who) == "[{"*"$VISITOR"* ]] || fail "it does not say who comes: $V"
 [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] && old true && ok "$(of "$V" number) connections were counted. The new address works beside it, and we still reach the old server ourselves" || fail "the new address, or the old server for us"
 
+if [ -n "$ROAD" ]; then
+  gate(){ old 'wg show road listen-port'; }; WAS=$(gate); old 'ip link del road; systemctl restart net2'; soon is new && [ "$(gate)" != "$WAS" ] || fail "the old server's own link was made anew, and people do not get to the new server: port $WAS, now $(gate); $(visit)"
+  ok "the old server's own link was made anew and has another port, and people are still passed on"
+fi
 again shutdown; soon is new || fail "after a restart of the old server people do not get to the new one: $(remains)"; ok "after a restart of the old server people are passed on again"
 [ "$(settle alone)" = stays ] && soon is old && [ -z "$(remains)" ] && again shutdown && soon is old && ok "taken back for good, the old server serves again, and nothing is left" || fail "taking it back: $(visit) $(remains)"

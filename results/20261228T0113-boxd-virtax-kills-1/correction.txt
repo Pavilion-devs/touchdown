@@ -1,0 +1,1 @@
+A mistake of ours. The new server was switched off 7 s after the start of the landing, and `settle` asked Virtax whether it ran. It was still on its way to being off, so the answer was yes, and `settle` said that it serves. Now it goes by what the machine is wanted to be, waits until it is off, and starts it again.

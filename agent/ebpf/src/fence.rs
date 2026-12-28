@@ -56,13 +56,13 @@ static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
 const UNDECIDED: u32 = 0;
 /// What the server still said to others when nothing got out any more, by connection: where in it that begins and where it
-/// ends. So the agent can end each at the very place where the other is. Of those who said something themselves it has how
-/// much they had heard. They may think that they are connected while this server does not yet know of it: it has said hello,
+/// ends, and 1 if there is any. So the agent can end each at the very place where the other is. Of those who said something
+/// themselves it has how much they had heard, and 1. They may think that they are connected while this server does not yet know of it: it has said hello,
 /// and what they answered came too late. Then nobody but us can tell them, and they would ask again after 3, 7 and 14 seconds.
 /// By both addresses, that of the server first, both ports, and the version of IP. All but the version and the values are as
 /// in a packet. When there is no more room, the others are left to the kernel.
 #[btf_map]
-static UNSAID: HashMap<[u32; 10], [u32; 2], 16384> = HashMap::new();
+static UNSAID: HashMap<[u32; 10], [u32; 5], 16384> = HashMap::new();
 
 const PASS: i32 = 1;
 const DROP: i32 = 0;
@@ -135,8 +135,7 @@ fn note(packet: NonNull<__sk_buff>, inward: bool) -> Option<()> {
         }
         // The server is first, also where it is the one that was spoken to.
         who = [who[4], who[5], who[6], who[7], who[0], who[1], who[2], who[3], ports.rotate_left(16), who[9]];
-        let heard = u32::from_be(heard);
-        (heard, heard)
+        (0, 0)
     } else {
         who[8] = ports;
         let headers = ports_at as u32 + u32::from(words >> 4) * 4;
@@ -149,19 +148,38 @@ fn note(packet: NonNull<__sk_buff>, inward: bool) -> Option<()> {
         }
         (begins, ends)
     };
-    if let Some(kept) = UNSAID.get_ptr_mut(&who) {
-        // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
-        let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;
-        // SAFETY: the map gave the place. If two processors write at once, one of them counts, and it is said again soon.
-        unsafe {
-            let [first, last] = core::ptr::read_volatile(kept);
-            let first = if earlier(begins, first) { begins } else { first };
-            let last = if earlier(last, ends) { ends } else { last };
-            core::ptr::write_volatile(kept, [first, last]);
+    let heard = u32::from_be(heard);
+    // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
+    let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;
+    let Some(kept) = UNSAID.get_ptr_mut(&who) else {
+        const NEW: u64 = 1;
+        let first = if inward { [0, 0, 0, heard, 1] } else { [begins, ends, 1, 0, 0] };
+        return UNSAID.insert(&who, &first, NEW).ok();
+    };
+    // Each direction has its own numbers, as both may come at once on two processors.
+    // SAFETY: the map gave the place. If two write the same number at once, one of them counts, and it is said again soon.
+    unsafe {
+        let [first, last, said, theirs, spoke] = [0, 1, 2, 3, 4].map(|at| (&raw mut (*kept)[at]));
+        let (read, write) =
+            (|at: *mut u32| core::ptr::read_volatile(at), |at, value| core::ptr::write_volatile(at, value));
+        if inward {
+            // An older packet may come late, and they have heard no less since.
+            if read(spoke) == 0 || earlier(read(theirs), heard) {
+                write(theirs, heard);
+            }
+            write(spoke, 1);
+        } else {
+            let any = read(said) != 0;
+            if !any || earlier(begins, read(first)) {
+                write(first, begins);
+            }
+            if !any || earlier(read(last), ends) {
+                write(last, ends);
+            }
+            write(said, 1);
         }
-        return Some(());
     }
-    UNSAID.insert(&who, &[begins, ends], 0).ok()
+    Some(())
 }
 
 /// Whether a packet has nothing to do with what the server did for others. None when it is too short to tell.

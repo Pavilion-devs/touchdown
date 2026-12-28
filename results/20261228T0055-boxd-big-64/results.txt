@@ -1,0 +1,8 @@
+== a disk of 64 GiB with 16 GiB on it, to which 22 MiB are written each second
+      shop: first round: 15912 MiB in 546.5 s
+      nobody was served for 40.5 s: copy 0.11, fence 0.04, fit 0.91, last blocks 33.18, open 0.04, plug 0.02, reach 0.08, start 6.15 s
+ok    all 146414 orders that the old server confirmed are on the new one, which confirmed 175 more. No number was given twice, and the clients went 41.1 s without an order
+      11 rounds after the first one sent 2293 MiB of what had changed meanwhile
+ok    all 12 GiB are on the new server as they were on the old one
+ok    the program that writes goes on there
+PASSED

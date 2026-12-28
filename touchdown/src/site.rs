@@ -270,18 +270,23 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     Ok(told.map(|(port, _)| opened(port)).collect())
 }
 
-/// Starts the new server if it does not run, as when somebody stopped it. Answers whether it did not. The old one has to be
-/// fenced by then.
-pub async fn started(client: &Client, server: &MachineId) -> Result<bool> {
+/// Whether the new server runs and is meant to. Somebody may have stopped it, and it may still be on its way there.
+pub async fn runs(client: &Client, server: &MachineId) -> Result<bool> {
+    Ok(client.machine(server).get().await?.wanted == Phase::Running)
+}
+
+/// Starts the new server again. The old one has to be fenced by then.
+pub async fn start(client: &Client, server: &MachineId) -> Result<()> {
+    const LONGEST_STOP: Duration = Duration::from_secs(120);
     let machine = client.machine(server);
-    let step = match machine.get().await?.phase {
-        Phase::Stopped => machine.start(),
+    let there = machine.until(machine.get().await?.wanted);
+    let there = tokio::time::timeout(LONGEST_STOP, there).await.context("the new server is neither on nor off")??;
+    let step = match there.phase {
         Phase::Paused => machine.resume(),
         Phase::Hibernated => machine.wake(),
-        _ => return Ok(false),
+        _ => machine.start(),
     };
-    arrived(step.wait().await.context("starting the new server again")?, "the new server")?;
-    Ok(true)
+    arrived(step.wait().await.context("starting the new server again")?, "the new server").map(drop)
 }
 
 /// Marks what the server has as its own, so that it stays when the move is cleaned up.

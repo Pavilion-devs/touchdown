@@ -12,7 +12,7 @@ use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 use touchdown_wire::{self as wire, CHUNK, Hash, MOST_DATA};
 
@@ -105,6 +105,25 @@ impl fmt::Display for NoWay {
     }
 }
 
+/// The server writes about as fast as the line can carry, so its last blocks would take longer than it may be held. That is
+/// known before anybody has to wait.
+#[derive(Debug)]
+pub struct TooMuch {
+    /// How long they would take.
+    pub about: Duration,
+}
+
+impl fmt::Display for TooMuch {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            to,
+            "it writes about as fast as its line to Virtax can carry, and nobody would be served for more than {:.0} s. \
+             Land when it writes less, or let --pause allow for more",
+            self.about.as_secs_f32()
+        )
+    }
+}
+
 /// Holds back the server's writes.
 pub trait Freezer {
     /// Has the server write out what waits in its memory, so that there is little left to do in a freeze.
@@ -133,6 +152,8 @@ pub struct Rules {
     /// The most that is ever read into memory. The last try reads nothing into it.
     pub most_memory: u64,
     pub longest_freeze: Duration,
+    /// When the last blocks are about to take longer than this, that is told before the server is held.
+    pub long_freeze: Duration,
     /// How often to try a cut before giving up.
     pub tries: u32,
     /// How long after a write is on the disk the disk may take to say so.
@@ -148,6 +169,7 @@ impl Default for Rules {
             most_left: 128 << 20,
             most_memory: 1 << 30,
             longest_freeze: Duration::from_secs(5),
+            long_freeze: Duration::from_secs(3),
             tries: 5,
             // After this long Linux itself takes a request as failed.
             slowest_write: Duration::from_secs(30),
@@ -197,6 +219,9 @@ pub struct Copier<D, M, T: Dial> {
     sent: u64,
     sent_since_sync: u64,
     audit_at: u64,
+    /// How long it took last to send what had changed. In that time about as much changes again, which is what is left when
+    /// the server is held.
+    behind: Duration,
 }
 
 impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
@@ -221,6 +246,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             sent: 0,
             sent_since_sync: 0,
             audit_at: 0,
+            behind: Duration::ZERO,
         })
     }
 
@@ -268,6 +294,13 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                 why = "the link broke".into();
                 continue;
             };
+            if hold && self.behind > self.rules.long_freeze {
+                // The new server has to start within that time too.
+                if self.behind > self.rules.longest_freeze / 4 * 3 {
+                    return Err(anyhow!(TooMuch { about: self.behind }));
+                }
+                say(json!({"event": "much_left", "seconds": self.behind.as_secs_f32()}));
+            }
             // Set aside before the freeze, as the server may have to give up some of its own for it.
             let most_left = self.rules.most_left << (tries - 1).min(16);
             let most_left = most_left.min(self.rules.most_memory).min(freezer.spare_memory()?);
@@ -278,7 +311,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             if hold || last_try {
                 self.patience(Patience { hurry: true, ..usual });
             }
-            freezer.freeze(self.rules.longest_freeze)?;
+            let frozen = freezer.freeze(self.rules.longest_freeze);
+            if frozen.is_err() {
+                self.patience(usual);
+            }
+            frozen?;
             let tried = if hold {
                 self.cut_and_hold(freezer, began)
             } else if last_try {
@@ -321,9 +358,10 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             if !self.doubtful.is_empty() || self.finish_cut()?.is_none() {
                 return Ok(None);
             }
+            self.behind = began.elapsed();
             // Somebody waits for this, and a server that writes about as fast as the line can carry takes minutes.
-            if began.elapsed() > Duration::from_secs(5) {
-                let seconds = began.elapsed().as_secs_f32();
+            if self.behind > Duration::from_secs(5) {
+                let seconds = self.behind.as_secs_f32();
                 say(json!({"event": "catching_up", "changed": written, "seconds": seconds}));
             }
             // More rounds do not help when each has as much to do as the one before.

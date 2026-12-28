@@ -78,9 +78,9 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 84 landings | 2,139,860 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 91 landings | 2,565,205 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 52 kills | 50 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Once the new server had been switched off right after the landing, and Touchdown said that it serves. Both are mended |
+| The same with a whole landing on real Virtax, and the new machine too | 53 kills | 50 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Both are mended |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
@@ -90,25 +90,27 @@ The longest that the clients went without an order, with a database that takes o
 <!-- pauses -->
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
-| Debian 12 | 2.8, 3.0 s | 4.0 s |
-| Debian 13 |  | 6.4 s |
-| Ubuntu 22.04 |  | 5.5 s |
-| Ubuntu 24.04 | 4.7 s | 6.3, 7.4 s |
-| Ubuntu 26.04 |  | 8.9 s |
+| Debian 12 | 2.8, 3.0 s | 4.0, 6.2 s |
+| Debian 13 |  | 6.4, 7.4 s |
+| Ubuntu 22.04 |  | 5.5, 5.9 s |
+| Ubuntu 24.04 | 4.7 s | 6.3, 7.4, 10.5 s |
+| Ubuntu 26.04 |  | 8.9, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
 | Debian 12, the shop in containers |  | 7.7 s |
 | The company's server |  | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
-| A rented server at a hosting company in Amsterdam, over the internet |  | 5.5 s |
+| 64 GiB, of which 22 MiB are written each second |  | 41.1 s |
+| A rented server at a hosting company in Amsterdam, over the internet |  | 5.3, 5.5 s |
 <!-- end -->
 
 **One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2123-boxd-company-debian-12/results.txt).
 
-**Over the real internet:** a rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, while eight clients ordered from it by its public address. The copy took four minutes at 80 Mbit/s, and about 200 orders a second came in all the time. At the landing the clients went 5.5 s without an order, and then on at the same address. [None of the 82,124 confirmed orders was lost](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
+**Over the real internet:** a rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, twice, while eight clients ordered from it by its public address. The copy took four to five minutes, and about 200 orders a second came in all the time. At the landing the clients went 5.5 s without an order, and the second time 5.3 s, and then on at the same address. None of the 178,946 confirmed orders was lost ([first](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt) and [second](results/20261228T0121-boxd-internet-ubuntu-24.04/results.txt) time). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
 
 ## What it cannot do
 
 - **Memory does not come along.** Programs start again on the new server, as after a loss of power, and open connections end. A database that writes a lot needs longer for that. `before` can run a checkpoint right before the landing.
+- **A server that writes about as fast as its line can carry waits longer.** One wrote 22 MiB each second, over a line that took about as much, and [33 of its 41 seconds](results/20261228T0055-boxd-big-64/results.txt) went into the last blocks. Touchdown now says so before it holds such a server, and does not hold it at all if `--pause` is too short for it.
 - **Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04 on x86-64, with ext4 on one disk**, on partitions or on LVM as the installer of Ubuntu Server sets it up. XFS, RAID, encrypted disks, and volumes of LVM that have a snapshot or lie on several disks are refused at the start, with the reason.
 - **The old server has to stay on** for as long as people come to its address. They are led on by IPv4 only.
 - **Swap has to be off** while it is copied.

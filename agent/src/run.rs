@@ -15,7 +15,7 @@ use touchdown_wire::mapper::{self, Volume};
 use touchdown_wire::tunnel::{self, End};
 use touchdown_wire::{MOST_DATA, seal};
 
-use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, NoWay, Patience, Rules};
+use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, NoWay, Patience, Rules, TooMuch};
 use crate::fence::{self, Decision, Fence, Settled};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
@@ -530,7 +530,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         self.copier.patience(Patience::COPYING);
         match left {
             // The server serves, and the copy is as good as before. So another landing can be tried once the receiver is back.
-            Err(why) if why.is::<NoWay>() => {
+            Err(why) if why.is::<NoWay>() || why.is::<TooMuch>() => {
                 say(json!({"event": "thawed", "held": false, "why": format!("{why:#}")}));
                 Ok(true)
             }

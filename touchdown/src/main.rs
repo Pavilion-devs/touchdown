@@ -288,6 +288,11 @@ fn in_words(event: &Value) -> Option<String> {
             number("changed") / f64::from(1 << 20),
             number("seconds")
         ),
+        "much_left" => format!(
+            "this server writes about as fast as its line to Virtax can carry. So nobody will be served for about {:.0} s \
+             while its last blocks are sent, and then until the new one has started",
+            number("seconds")
+        ),
         "link_lost" => format!(
             "the old server does not reach the receiver on Virtax ({}), and tries for {:.0} s",
             text("why"),

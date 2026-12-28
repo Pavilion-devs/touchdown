@@ -1,0 +1,2 @@
+      shop1: first round: 1556 MiB in 46.5 s
+FAILED: round 1, machine after 7000 ms: the new server should serve, and '' does

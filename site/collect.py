@@ -16,7 +16,7 @@ MOST = 2_000_000  # bytes. What is larger was built, and holds no results
 MENDED = {
     "it is said to be unsure, and serves": "The server lost its power just before it was held. It served again, which was right, but said that it did not know whether it may. Now it knows.",
     "settle: ": "The landing had gone well. But the agent ends old connections then, and one of them was the one by which we asked how it had ended. It spares that one now.",
-    "the new server should serve, and '' does": "The new server had been switched off just after the landing. Nothing was lost, and the old one rightly stayed closed. But `touchdown settle` said that the new one serves, without a look at whether it runs. Now it looks, and starts it again.",
+    "the new server should serve, and '' does": "The new server had been switched off just after the landing. Nothing was lost, and the old one rightly stayed closed. But `touchdown settle` said that the new one serves. The first time it had not looked at whether that one runs, and the second time that one was still on its way to being off. Now it goes by what the machine is wanted to be, and starts it again.",
     "touchdown does not end": "The receiver’s machine was gone, and something in between still answered for it. The old server served all the time, but Touchdown waited for more than two minutes and said nothing. Now it says so, and goes around.",
 }
 OF_NOTHING = "e3b0c44298fc1c14"  # how the hash of no data starts

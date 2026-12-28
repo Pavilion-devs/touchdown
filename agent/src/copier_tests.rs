@@ -486,6 +486,23 @@ fn a_server_without_memory_to_spare_gets_its_cut_too() {
 }
 
 #[test]
+fn a_server_that_writes_too_much_is_not_held_at_all() {
+    let world = World::new(9);
+    let mut copier = copier(&world);
+    copier.round(&mut |_, _| Ok(())).unwrap();
+    let usual = std::mem::replace(&mut copier.rules.longest_freeze, Duration::ZERO);
+    copier.rules.long_freeze = Duration::ZERO;
+    let why = copier.cut(&mut FakeFreezer(world.clone()), true).unwrap_err();
+    assert!(why.is::<TooMuch>(), "{why:#}");
+    assert!(world.borrow().at_freeze.is_empty() && !world.borrow().frozen, "it was held");
+    // It is only told when there is time enough, and the copy is as good as before.
+    copier.rules.longest_freeze = usual;
+    copier.cut(&mut FakeFreezer(world.clone()), true).unwrap();
+    let world = world.borrow();
+    assert!(world.frozen && world.copy == world.disk);
+}
+
+#[test]
 fn a_freeze_that_ran_out_is_tried_again() {
     let world = World::new(9);
     let mut copier = copier(&world);

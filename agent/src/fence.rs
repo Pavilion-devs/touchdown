@@ -225,11 +225,11 @@ impl Fence {
 }
 
 /// What the kernel's part keeps of a connection on which something was said that did not get out, as `fence.rs` there has it.
-pub type Unsaid = ([u32; 10], [u32; 2]);
+pub type Unsaid = ([u32; 10], [u32; 5]);
 const UNSAID: &str = "UNSAID";
 
 /// All that was said to others while nothing got out.
-pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 2]>> {
+pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 5]>> {
     Ok(Map::HashMap(MapData::from_pin(Path::new(PINS).join(UNSAID)).context(UNSAID)?).try_into()?)
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies the boot disk of a running server that takes orders into PostgreSQL, from inside that server, and starts the
-# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04 [way-on]
+# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04 [way-on [road]]
 # With `way-on` only that part of it.
 # Needs KVM, qemu, mtools, dosfstools and 20 GB. The server is a virtual machine made from the distribution's image.
 set -uo pipefail

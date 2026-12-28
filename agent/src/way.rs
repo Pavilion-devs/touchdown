@@ -89,9 +89,14 @@ fn make(end: &End, ssh: &str) -> Result<()> {
     }
     // After a start it may come later than this, which is tried again until it is there.
     let carrier = end.carrier.as_deref().map(|link| {
-        tunnel::port_of(link).with_context(|| format!("{link}, by which this server reaches Virtax, is not there"))
+        tunnel::ends_of(link).with_context(|| format!("{link}, by which this server reaches Virtax, is not there"))
     });
-    let carrier = carrier.transpose()?.unwrap_or(0);
+    let (carrier, leads) = carrier.transpose()?.unwrap_or_default();
+    // Of more than these only the port is known, and it has to stay the same.
+    let mut hops = [Friend::default(); 4];
+    for (to, at) in hops.iter_mut().zip(&leads) {
+        *to = Friend::at(at.ip(), at.port());
+    }
     tunnel::listen(end, 0, 0).context("the tunnel to the new server")?;
     let number = |name: &str| -> Result<u32> {
         Ok(fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))?.trim().parse()?)
@@ -103,6 +108,7 @@ fn make(end: &End, ssh: &str) -> Result<()> {
         .override_global("TUNNEL", &number(tunnel::NAME)?, true)
         .override_global("CARD", &number(card)?, true)
         .override_global("CARRIER", &carrier, true)
+        .override_global("HOPS", &hops, true)
         .override_global("OWN", &own, true)
         .map_pin_path("DECISION", Path::new(PINS).join("DECISION"))
         .map_pin_path("RAISED", Path::new(PINS).join("RAISED"))
@@ -346,10 +352,7 @@ fn end_unsaid(unsaid: &[Unsaid]) {
         let (own, far) = both(one);
         // An address that is not in this network cannot be spoken from, and is that of another one.
         let Some(socket) = from.entry(own).or_insert_with(|| raw(own).ok()) else { continue };
-        // The other is where it began. Only if they had heard that, and it was not known here yet, they are where it ends.
-        // If they are in between, their computer asks where that end belongs, and the new server answers that it is over.
-        let [first, last] = one.1;
-        for at in [Some(first), Some(last).filter(|last| *last != first)].into_iter().flatten() {
+        for at in places(one) {
             let (packet, (to, size)) = (over(one, at), address(far));
             // SAFETY: the packet and the address live across the call, and the sizes are theirs.
             unsafe {
@@ -357,6 +360,19 @@ fn end_unsaid(unsaid: &[Unsaid]) {
             };
         }
     }
+}
+
+/// Where in a connection the other side may be. If they said something, that told it. Else they are where it began that they
+/// did not hear, or where it ends, if they had heard that and it was not known here yet. If they are in between, their
+/// computer asks where that end belongs, and the new server answers that it is over.
+fn places((_, [first, last, said, heard, spoke]): &Unsaid) -> Vec<u32> {
+    let mut all = Vec::new();
+    for (at, there) in [(heard, spoke), (first, said), (last, said)] {
+        if *there != 0 && !all.contains(at) {
+            all.push(*at);
+        }
+    }
+    all
 }
 
 /// The addresses of both sides, this server's first.
@@ -478,8 +494,13 @@ mod tests {
         let mut who = [0; 10];
         (who[0], who[4], who[8], who[9]) =
             (word([198, 51, 100, 10]), word([192, 0, 2, 7]), word([0, 80, 0xc3, 0x50]), 4);
-        let one = (who, [0xffff_fff0, 5]);
+        let one = (who, [0xffff_fff0, 5, 1, 0, 0]);
         assert_eq!(both(&one), ("198.51.100.10".parse().unwrap(), "192.0.2.7".parse().unwrap()));
+        assert_eq!(places(&one), [0xffff_fff0, 5]);
+        // They had heard some of it. Or they said something, and were not answered.
+        assert_eq!(places(&(who, [100, 300, 1, 200, 1])), [200, 100, 300]);
+        assert_eq!(places(&(who, [0, 0, 0, 7, 1])), [7]);
+        assert_eq!(places(&(who, [7, 7, 1, 7, 1])), [7]);
         let packet = over(&one, one.1[0]);
         assert_eq!(packet[..14], [0, 80, 0xc3, 0x50, 0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 0, 0x50, 4]);
         // What was summed with its own sum in it gives nought, which is how a receiver checks it.
@@ -488,7 +509,7 @@ mod tests {
 
         (who[0], who[3], who[4], who[7], who[9]) =
             (word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 1]), word([0x20, 1, 0xd, 0xb8]), word([0, 0, 0, 2]), 6);
-        assert_eq!(both(&(who, [0; 2])), ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap()));
+        assert_eq!(both(&(who, [0; 5])), ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap()));
     }
 
     #[test]
@@ -538,19 +559,40 @@ mod tests {
         let by = |link: &str, kind: &str| {
             let (made, name) = (ip(kind), link.to_owned());
             let up = made && ip(&format!("link set {name} up")) && ip(&format!("route add 192.0.2.77/32 dev {name}"));
-            let (found, port) = (carrier(to), tunnel::port_of(&name));
+            let (found, ends) = (carrier(to), tunnel::ends_of(&name));
             ip(&format!("link del {name}"));
-            up.then_some((found, port))
+            up.then_some((found, ends))
         };
         assert_eq!(carrier(to).unwrap(), None);
         // A machine may lack the one or the other.
-        if let Some((found, port)) = by("tdtest0", "link add tdtest0 type wireguard") {
+        if let Some((found, ends)) = by("tdtest0", "link add tdtest0 type wireguard") {
             assert_eq!(found.unwrap().as_deref(), Some("tdtest0"));
-            assert_ne!(port.unwrap(), 0);
+            let (port, far) = ends.unwrap();
+            assert!(port != 0 && far.is_empty());
         }
         if let Some((found, _)) = by("tdtest1", "tuntap add dev tdtest1 mode tun") {
             assert!(found.unwrap_err().to_string().contains("tdtest1, a tunnel that one of its programs"));
         }
+    }
+
+    #[test]
+    fn the_far_end_of_a_link_is_known() {
+        // SAFETY: a plain call.
+        if unsafe { libc::geteuid() } != 0 || Path::new("/sys/class/net").join(tunnel::NAME).exists() {
+            return;
+        }
+        let [mut end, _] = tunnel::pair().unwrap();
+        end.card = "lo".into();
+        let to = "192.0.2.77:30001".parse().unwrap();
+        // A machine may lack WireGuard.
+        if tunnel::listen(&end, 0, 0).is_err() {
+            return;
+        }
+        let ends = tunnel::meet(&end, Some(to)).and_then(|()| tunnel::ends_of(tunnel::NAME));
+        tunnel::remove().unwrap();
+        let (port, far) = ends.unwrap();
+        assert!(port != 0);
+        assert_eq!(far, [to]);
     }
 
     #[test]
