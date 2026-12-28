@@ -98,8 +98,8 @@ These are all runs since the first landing, so also those of earlier versions; t
 | A server lands on real Virtax while eight clients order without a pause | 111 landings | 3,424,101 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,544 kills | 1,540 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,380 in a row were right |
 | The same with a whole landing on real Virtax, and the new machine too | 57 kills | 54 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Since both are mended, 4 in a row were right |
-| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 110 times | 109 the same, 1 not compared because of a mistake in our first test |
-| A copy is taken in the middle of all that, and checked | 279 copies | All file systems clean, all confirmed writes there. 106 of them were started, with a sound database |
+| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 111 times | 110 the same, 1 not compared because of a mistake in our first test |
+| A copy is taken in the middle of all that, and checked | 281 copies | All file systems clean, all confirmed writes there. 108 of them were started, with a sound database |
 <!-- end -->
 
 The longest that the clients went without an order, with a database that takes orders all the time. Each number is one landing. Touchdown's own count, as in the recording above, is a little shorter, because it cannot see the way to the clients:
