@@ -8,8 +8,8 @@
 //! it on its network, the connection by which it is told what to do, the one that takes its last blocks away, and the
 //! tunnel to the new server.
 //!
-//! Whoever was answered after that never hears it, and must not. `UNSAID` has the place in each such connection, so that the
-//! agent can say that it is over once the server has moved.
+//! Whoever was answered after that never hears it, and must not. And whoever says something is not heard. `UNSAID` has the
+//! place in each such connection, so that the agent can say that it is over once the server has moved.
 #![no_std]
 #![no_main]
 
@@ -56,7 +56,9 @@ static DECISION: HashMap<u32, u32, 1> = HashMap::new();
 const COMMITTED: u32 = 1;
 const UNDECIDED: u32 = 0;
 /// What the server still said to others when nothing got out any more, by connection: where in it that begins and where it
-/// ends. So the agent can end each at the very place where the other is.
+/// ends. So the agent can end each at the very place where the other is. Of those who said something themselves it has how
+/// much they had heard. They may think that they are connected while this server does not yet know of it: it has said hello,
+/// and what they answered came too late. Then nobody but us can tell them, and they would ask again after 3, 7 and 14 seconds.
 /// By both addresses, that of the server first, both ports, and the version of IP. All but the version and the values are as
 /// in a packet. When there is no more room, the others are left to the kernel.
 #[btf_map]
@@ -93,20 +95,20 @@ fn verdict(ctx: &SkBuffContext, inward: bool) -> i32 {
     if !up || passes(packet, inward, decision == COMMITTED).unwrap_or(false) {
         return PASS;
     }
-    if !inward {
-        let _ = note(packet);
-    }
+    let _ = note(packet, inward);
     DROP
 }
 
-/// Keeps where in a connection something was said that does not get out. None if it is not part of one.
+/// Keeps where in a connection something was said that does not get through. None if it is not part of one.
 /// This and `passes` are called, as the kernel gives a program 512 bytes for all that it keeps in a call, and both need many.
 #[inline(never)]
-fn note(packet: NonNull<__sk_buff>) -> Option<()> {
+fn note(packet: NonNull<__sk_buff>, inward: bool) -> Option<()> {
     let ctx = SkBuffContext::new(packet);
     const TCP: u8 = 6;
     const FIN: u8 = 1;
     const SYN: u8 = 2;
+    const RST: u8 = 4;
+    const ACK: u8 = 16;
     let first: u8 = ctx.load(0).ok()?;
     let mut who = [0; 10];
     let (protocol, ports_at) = if first >> 4 == 4 {
@@ -121,21 +123,32 @@ fn note(packet: NonNull<__sk_buff>) -> Option<()> {
     if protocol != TCP {
         return None;
     }
-    let [ports, begins]: [u32; 2] = ctx.load(ports_at).ok()?;
+    let [ports, begins, heard]: [u32; 3] = ctx.load(ports_at).ok()?;
     let [words, flags]: [u8; 2] = ctx.load(ports_at + 12).ok()?;
     // Whoever only just knocks does so again, and would take an end for a refusal.
     if flags & SYN != 0 {
         return None;
     }
-    who[8] = ports;
-    let headers = ports_at as u32 + u32::from(words >> 4) * 4;
-    let begins = u32::from_be(begins);
-    let ends = begins.wrapping_add(ctx.len().wrapping_sub(headers)).wrapping_add(u32::from(flags & FIN));
-    // Nothing was said, as when one side asks whether the other is still there. That is also asked from another place. The
-    // kernel ends such a connection by itself, as somebody still has it.
-    if begins == ends {
-        return None;
-    }
+    let (begins, ends) = if inward {
+        if flags & (RST | ACK) != ACK {
+            return None;
+        }
+        // The server is first, also where it is the one that was spoken to.
+        who = [who[4], who[5], who[6], who[7], who[0], who[1], who[2], who[3], ports.rotate_left(16), who[9]];
+        let heard = u32::from_be(heard);
+        (heard, heard)
+    } else {
+        who[8] = ports;
+        let headers = ports_at as u32 + u32::from(words >> 4) * 4;
+        let begins = u32::from_be(begins);
+        let ends = begins.wrapping_add(ctx.len().wrapping_sub(headers)).wrapping_add(u32::from(flags & FIN));
+        // Nothing was said, as when one side asks whether the other is still there. That is also asked from another place.
+        // The kernel ends such a connection by itself, as somebody still has it.
+        if begins == ends {
+            return None;
+        }
+        (begins, ends)
+    };
     if let Some(kept) = UNSAID.get_ptr_mut(&who) {
         // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
         let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;

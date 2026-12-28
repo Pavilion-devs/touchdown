@@ -1,0 +1,1 @@
+Our own mistake in the test: it had set up its link between the two servers by hand, so nothing would start it again. The rehearsal said so and refused, as it should. It did so with half a sentence, as no program holds the port of such a link. Now it says that the kernel does. In the next run the link is a service of the server.

@@ -1,0 +1,2 @@
+1 power 163 ms, after 'fence', and 21.2 s later touchdown had ended: lost
+2 connection 4447 ms, after 'holding', and 2.4 s later touchdown had ended: old

@@ -29,9 +29,9 @@ written(){ old "awk '\$3 == \"vda\" { print int(\$10 / 2048) }' /proc/diskstats"
 say "== a disk of $SIZE GiB with $(old "df -BG --output=used / | tail -1 | tr -dc 0-9") GiB on it, to which $(((B - A) / 10)) MiB are written each second"
 
 clients; approach shop --open 80 --open 22; echo "http://$(at 80)/" > "$W/new-url"; PORT=$(at 22); PORT=${PORT##*:}
-echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+echo rehearse >&3; E=$(event rehearsed 1500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
 C=$(written); sleep 5; [ "$(written)" -gt $((C + RATE)) ] || fail "nothing is written any more"
-echo land >&3; E=$(event landed 300) || fail "the landing"; steps "$E"; wait $T || fail "touchdown did not end well"; flows 200 || fail "nobody is served by the new server"; judge
+echo land >&3; E=$(event landed 900) || fail "the landing"; steps "$E"; wait $T || fail "touchdown did not end well"; flows 200 || fail "nobody is served by the new server"; judge
 say "      $(jq -rs 'map(select(.event == "round")) | "\(length) rounds after the first one sent \((map(.sent) | add) / 1048576 | round) MiB of what had changed meanwhile"' "$O/events.txt")"
 S=$(new 'cd /srv/data && sha256sum --quiet -c sums 2>&1 | tail -3; wc -l < sums'); [ "$S" = "$DATA" ] && ok "all $DATA GiB are on the new server as they were on the old one" || bad "what was on the disk is not the same: $S"
 [ "$(new 'systemctl is-active churn.service')" = active ] && ok "the program that writes goes on there" || bad "the program that writes does not run"

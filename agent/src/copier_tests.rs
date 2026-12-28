@@ -264,7 +264,7 @@ impl Link for FakeLink {
         let hashes: Vec<Hash> = world.copy.chunks(CHUNK).map(wire::hash).collect();
         Ok(wire::hash_of_hashes(&hashes))
     }
-    fn silence(&mut self, _: Duration) {}
+    fn patience(&mut self, _: Patience) {}
     fn end(&mut self) {
         self.0.borrow_mut().apart = true;
     }

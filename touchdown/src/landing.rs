@@ -370,6 +370,9 @@ pub async fn settle(
     let landed = async |machine| {
         let open = site::open_up(client, name, &machine).await?;
         site::clear(client, name).await?;
+        if site::started(client, &machine).await? {
+            say(&json!({"event": "started_again", "machine": machine.to_string()}));
+        }
         say(&json!({"event": "settled", "server": "new", "machine": machine.to_string(), "open": open}));
         moved(way, program, say).await;
         anyhow::Ok(())

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use touchdown_wire::tunnel;
 use virtax::{
-    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, PortProtocol, Ports,
+    Arrival, Block, Bytes, Client, Disk, DiskId, Egress, Machine, MachineId, Net, Network, Phase, PortProtocol, Ports,
     PublicPort, RangeUse, Size, Target, WhenItEnds,
 };
 
@@ -268,6 +268,20 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     // The one for the old server is nobody else's business.
     let told = ports.iter().filter(|(port, inside)| !(*inside == tunnel::PORT && port.protocol == PortProtocol::Udp));
     Ok(told.map(|(port, _)| opened(port)).collect())
+}
+
+/// Starts the new server if it does not run, as when somebody stopped it. Answers whether it did not. The old one has to be
+/// fenced by then.
+pub async fn started(client: &Client, server: &MachineId) -> Result<bool> {
+    let machine = client.machine(server);
+    let step = match machine.get().await?.phase {
+        Phase::Stopped => machine.start(),
+        Phase::Paused => machine.resume(),
+        Phase::Hibernated => machine.wake(),
+        _ => return Ok(false),
+    };
+    arrived(step.wait().await.context("starting the new server again")?, "the new server")?;
+    Ok(true)
 }
 
 /// Marks what the server has as its own, so that it stays when the move is cleaned up.

@@ -1,0 +1,9 @@
+== ubuntu-24.04, Linux 6.8.0-155-generic, root on /dev/nvme0n1p1 ext4
+== the fence
+== the way on
+      it has: /usr/sbin/nft /usr/sbin/iptables /lib/modules/6.8.0-155-generic/kernel/drivers/net/wireguard/wireguard.ko.zst 
+ok    called off: the old server serves as before, and nothing is left of the way on
+ok    committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error
+ok    they are served 0.03 s after the way is opened, as the old server kept their first packet and knocks for them
+ok    connections from before were ended (3), so nobody waits for an answer that never comes: ConnectionResetError 5.0 s
+FAILED: who was connected only by their own account: ConnectionResetError 2.429742716 s after the way is opened

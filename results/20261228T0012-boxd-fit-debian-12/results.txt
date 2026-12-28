@@ -1,0 +1,26 @@
+debian-12: the old server: Debian GNU/Linux 12 (bookworm), 6.1.0-59-amd64, UEFI false, enp0s7 192.0.2.10, state running, 22 units, 14 ports
+debian-12: ok    without the fitter it does not start: ALERT!  PARTUUID=858d961a-5068-4bea-a082-330b2b977b2c does not exist.  Dropping to a shell!
+debian-12:       prepared in 21.1 s, and again in 0.6 s:
+debian-12:         /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+debian-12:         the network card is called enp0s7, as before
+debian-12:         enp0s7 asks for its address, as Virtax gives one
+debian-12:         the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+debian-12:         what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+debian-12:         cloud-init is off, as it would set the server up again as a new one
+debian-12:         the start-up image of 6.1.0-59-amd64 was made again, as it lacked the drivers of Virtax's disks
+debian-12:         ran `echo fixed > /srv/shop/fixed`
+debian-12:       the server's kernel waits for its disk 427/10 s after the machine was asked for
+debian-12: ok    with the disk plugged in it was fitted in 0.4 s, with the same changes
+debian-12: ok    it used 992 of its 1148 MiB of free memory once in 25.4 s before that
+debian-12:       it spoke 24 s after it got its disk: UEFI true, enp0s7 10.64.2.15, state running, and found:
+debian-12:         bad   worker.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable worker.service` there
+debian-12:         bad   nothing answers on port 3000: python3 was started by hand on the old server, and nothing starts it when the server starts
+debian-12: ok    all is there but the two things that somebody started by hand, and it says so. It waited for a port that opens 7 s after its program starts
+debian-12: ok    it waited longest for ssh.service 0.6 s, networking.service 0.5 s, apparmor.service 0.3 s
+debian-12: ok    the card kept its name
+debian-12: ok    the shop, which waits on the old address only, answers on the new one
+debian-12: ok    it is still the same server to those who know its keys
+debian-12: ok    the user's fix is made, and the fitter is gone from it
+debian-12: ok    started again, it comes up by its own boot menu, and the shop is open
+debian-12: ok    the old disk was not touched
+debian-12: PASSED

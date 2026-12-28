@@ -1,0 +1,26 @@
+ubuntu-22.04: the old server: Ubuntu 22.04.5 LTS, 5.15.0-208-generic, UEFI false, enp0s7 192.0.2.10, state running, 34 units, 8 ports
+ubuntu-22.04: ok    without the fitter it does not start: ALERT!  LABEL=cloudimg-rootfs does not exist.  Dropping to a shell!
+ubuntu-22.04:       prepared in 7.1 s, and again in 0.7 s:
+ubuntu-22.04:         /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+ubuntu-22.04:         the network card is called enp0s7, as before
+ubuntu-22.04:         enp0s7 asks for its address, as Virtax gives one
+ubuntu-22.04:         the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+ubuntu-22.04:         what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+ubuntu-22.04:         cloud-init is off, as it would set the server up again as a new one
+ubuntu-22.04:         the start-up image of 5.15.0-208-generic was made again, as it lacked the drivers of Virtax's disks
+ubuntu-22.04:         ran `echo fixed > /srv/shop/fixed`
+ubuntu-22.04:       the server's kernel waits for its disk 316/10 s after the machine was asked for
+ubuntu-22.04: ok    with the disk plugged in it was fitted in 0.24 s, with the same changes
+ubuntu-22.04: ok    it used 1024 of its 1176 MiB of free memory once in 15.3 s before that
+ubuntu-22.04:       it spoke 22 s after it got its disk: UEFI true, enp0s7 10.64.2.15, state running, and found:
+ubuntu-22.04:         bad   worker.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable worker.service` there
+ubuntu-22.04:         bad   nothing answers on port 3000: python3 was started by hand on the old server, and nothing starts it when the server starts
+ubuntu-22.04: ok    all is there but the two things that somebody started by hand, and it says so. It waited for a port that opens 7 s after its program starts
+ubuntu-22.04: ok    it waited longest for snapd.apparmor.service 0.5 s, apparmor.service 0.3 s, keyboard-setup.service 0.2 s
+ubuntu-22.04: ok    the card kept its name
+ubuntu-22.04: ok    the shop, which waits on the old address only, answers on the new one
+ubuntu-22.04: ok    it is still the same server to those who know its keys
+ubuntu-22.04: ok    the user's fix is made, and the fitter is gone from it
+ubuntu-22.04: ok    started again, it comes up by its own boot menu, and the shop is open
+ubuntu-22.04: ok    the old disk was not touched
+ubuntu-22.04: PASSED

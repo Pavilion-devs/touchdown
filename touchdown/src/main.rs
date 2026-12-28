@@ -66,6 +66,8 @@ options:
   --no-way-on       after a landing nobody is passed on who still comes to SERVER. Else it leads them to the new server
                     by a tunnel (WireGuard), and they see no difference
   --before WORDS    the same as the line `before WORDS`
+  --at-most MBIT    how many Mbit/s of SERVER's line the copy may take while people are served, as they come by the same line
+                    (as many as there are). While SERVER is held, it takes all there is
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
   --take-back       for `settle`, when the new server is gone for good: has SERVER take over again, as it was then
   --from BLOCK      who may reach the receiver, such as 192.0.2.7/32 (everyone); may be given more than once
@@ -131,6 +133,8 @@ struct Options {
     wishes: Wishes,
     open: Vec<Opening>,
     pause: Duration,
+    /// How many Mbit a second the copy may take.
+    at_most: Option<u32>,
     before: Option<String>,
     take_back: bool,
     way_on: bool,
@@ -162,6 +166,7 @@ impl Options {
             wishes: Wishes::default(),
             open: vec![],
             pause: Duration::from_secs(60),
+            at_most: None,
             before: None,
             take_back: false,
             way_on: true,
@@ -193,6 +198,11 @@ impl Options {
                     options.pause = Duration::from_secs(value.parse().context("--pause")?);
                     // As long as the agent holds a server at the most.
                     ensure!((1..=600).contains(&options.pause.as_secs()), "--pause is from 1 to 600 seconds");
+                }
+                "--at-most" => {
+                    let most = value.parse().context("--at-most")?;
+                    ensure!((1..=30_000).contains(&most), "--at-most is from 1 to 30000 Mbit/s");
+                    options.at_most = Some(most);
                 }
                 "--before" => {
                     ensure!(!value.contains('\n'), "--before is one line");
@@ -273,6 +283,11 @@ fn in_words(event: &Value) -> Option<String> {
         "landing" => "landing: a machine starts on Virtax, and waits for the server's last state".into(),
         "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
         "holding" => "the old server is held, and nobody is served from now on".into(),
+        "catching_up" => format!(
+            "still catching up: {:.0} MiB had changed on the old server, and sending that took {:.0} s",
+            number("changed") / f64::from(1 << 20),
+            number("seconds")
+        ),
         "link_lost" => format!(
             "the old server does not reach the receiver on Virtax ({}), and tries for {:.0} s",
             text("why"),
@@ -341,6 +356,7 @@ fn in_words(event: &Value) -> Option<String> {
              settle` finds out from the old server, and ends it either way",
             text("why")
         ),
+        "started_again" => "the new server did not run, and was started again".into(),
         "settled" if text("server") == "new" => "the landing was done: the new server serves".into(),
         "settled" => "the landing was called off: the old server serves".into(),
         "thawed" if event["held"] == true => "the old server goes on".into(),
@@ -670,7 +686,9 @@ async fn fly(
     rehearsals: &mut Rehearsals,
     unsettled: &mut bool,
 ) -> Result<()> {
-    let words = ["copy", &options.path, "--to", &site.receiver, "--disk", REPLICA];
+    let most = options.at_most.map(|most| most.to_string());
+    let mut words = vec!["copy", &options.path, "--to", &site.receiver, "--disk", REPLICA];
+    words.extend(most.iter().flat_map(|most| ["--at-most", most]));
     let mut agent = Agent::start(&options.way(), program, &words).await?;
     agent.order(key.trim()).await?;
     if let Some(before) = &options.before {
@@ -873,6 +891,7 @@ mod tests {
             "check old --nam x",
             "settle old",
             "approach old --name x --pause 0",
+            "approach old --name x --at-most 0",
             "approach old --name x --open http",
         ] {
             assert!(read(line).is_err(), "{line}");

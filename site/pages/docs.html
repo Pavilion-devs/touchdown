@@ -58,6 +58,9 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <copy>./touchdown approach root@old.example.com --name shop --open 80 --open 443</copy>
         <ol class="steps"><li>The whole disk is copied while people go on using the server. From then on only what changes is sent.</li><li>Type <code>rehearse</code>. The copy starts on a network with no way out, and Touchdown says what it lacks.</li><li>Put that right and rehearse again, as often as you like, until it passes.</li><li>Type <code>land</code>. The new server takes over, and the old one is closed.</li></ol>
         <p>Between those steps you can wait for hours or days. The copy stays up to date for as long as the command runs.</p>
+        <h3>The way to your cluster</h3>
+        <p>The old server sends its disk to your cluster by itself, encrypted, so it has to reach the cluster’s address. If that one isn’t public, a WireGuard link between the two will do. Touchdown sees that your server goes by one, and leaves it open after the landing. A VPN that a program on the old server keeps open, such as OpenVPN, won’t do: it would be cut off with everything else in the moment when the server is held. Touchdown refuses that at the start.</p>
+        <p>The copy takes as much of the line as it gets. With <code>--at-most 50</code> it takes no more than 50 Mbit/s while your server serves. In the few seconds in which people wait, it takes all of it.</p>
         <h3>What that looks like</h3>
         <p>Every black box on this page is from one real move of a Debian 12 server, as it was printed, with the seconds since the first line of the box.</p>
         <recorded>0-1</recorded>

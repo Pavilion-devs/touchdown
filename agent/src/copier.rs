@@ -13,9 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use serde_json::json;
 use touchdown_wire::{self as wire, CHUNK, Hash, MOST_DATA};
 
 use crate::chunks::Chunks;
+use crate::say;
 
 /// The most chunks read and sent at once.
 const MOST_RUN: u64 = (MOST_DATA / CHUNK) as u64;
@@ -60,8 +62,8 @@ pub trait Link {
     fn sync(&mut self) -> io::Result<()>;
     /// As `sync`, and answers the hash of the copy, which the receiver has read back.
     fn cut(&mut self) -> io::Result<Hash>;
-    /// From now on the link is taken as broken when the other side is not there for this long.
-    fn silence(&mut self, longest: Duration);
+    /// From now on the link is taken as broken when the other side is not there for that long, and is as fast as that.
+    fn patience(&mut self, patience: Patience);
     /// Gives this link up. Whatever is asked of it from now on says that it broke, and an answer that comes late is not
     /// taken for another.
     fn end(&mut self);
@@ -74,20 +76,22 @@ pub trait Dial {
     fn dial(&mut self, patience: Patience) -> Result<(Self::Link, bool)>;
 }
 
-/// How long to put up with a receiver that is not there.
+/// How long to put up with a receiver that is not there, and with a slow link.
 #[derive(Clone, Copy, Debug)]
 pub struct Patience {
     /// Until the link is taken as broken.
     pub silence: Duration,
     /// How long to try for a new one then.
     pub dial: Duration,
+    /// Whether somebody waits for it, so that it goes as fast as it can, whatever limit the user has set.
+    pub hurry: bool,
 }
 
 impl Patience {
     /// A copy may take hours, and nobody waits for it.
-    pub const COPYING: Self = Self { silence: Duration::from_secs(20), dial: Duration::from_secs(120) };
+    pub const COPYING: Self = Self { silence: Duration::from_secs(20), dial: Duration::from_secs(120), hurry: false };
     /// Somebody waits for a landing, and from some moment on everybody who wants something of the server does.
-    pub const LANDING: Self = Self { silence: Duration::from_secs(5), dial: Duration::from_secs(10) };
+    pub const LANDING: Self = Self { silence: Duration::from_secs(5), dial: Duration::from_secs(10), hurry: true };
 }
 
 /// The receiver was not there for as long as `Patience` allows. What was copied is not lost by that, and whatever is asked
@@ -222,7 +226,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
 
     pub fn patience(&mut self, patience: Patience) {
         self.patience = patience;
-        self.link.silence(patience.silence);
+        self.link.patience(patience);
     }
 
     /// Sends all that was written since the last round, and answers once it is safe on the other side.
@@ -270,6 +274,10 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             let last_try = tries == self.rules.tries;
             let room = Vec::with_capacity(if hold || last_try { 0 } else { most_left as usize });
             let began = Instant::now();
+            let usual = self.patience;
+            if hold || last_try {
+                self.patience(Patience { hurry: true, ..usual });
+            }
             freezer.freeze(self.rules.longest_freeze)?;
             let tried = if hold {
                 self.cut_and_hold(freezer, began)
@@ -283,6 +291,7 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
             } else {
                 self.cut_and_go_on(freezer, began, room)
             };
+            self.patience(usual);
             match tried {
                 Ok(Ok((left, frozen, hash))) => {
                     return Ok(Cut { frozen: frozen.unwrap_or_else(|| began.elapsed()), left, hash, tries, why });
@@ -305,11 +314,17 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
         // rounds that count.
         for round in 0..=self.rules.most_rounds {
             freezer.settle()?;
+            let began = Instant::now();
             let written = self.round(&mut |_, _| Ok(()))?.marked * CHUNK as u64;
             // The receiver reads back what it has so far, so that it has little left to do while the server is held.
             // Not if the link broke at the end of the round: some of what was sent is then still to be sent again.
             if !self.doubtful.is_empty() || self.finish_cut()?.is_none() {
                 return Ok(None);
+            }
+            // Somebody waits for this, and a server that writes about as fast as the line can carry takes minutes.
+            if began.elapsed() > Duration::from_secs(5) {
+                let seconds = began.elapsed().as_secs_f32();
+                say(json!({"event": "catching_up", "changed": written, "seconds": seconds}));
             }
             // More rounds do not help when each has as much to do as the one before.
             if round > 0 && (written <= self.rules.small || written > last / 4 * 3) {

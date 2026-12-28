@@ -1,0 +1,7 @@
+1 touchdown 2428 ms, after 'holding', and 0.0 s later touchdown had ended: old
+2 connection 3646 ms, after 'holding', and 4.2 s later touchdown had ended: old
+3 touchdown 7 ms, after 'fence', and 0.1 s later touchdown had ended: old
+4 machine 1582 ms, after 'fence', and 32.0 s later touchdown had ended: old
+5 connection 4534 ms, after 'holding', and 2.4 s later touchdown had ended: old
+6 connection 6191 ms, after 'removed', and 0.0 s later touchdown had ended: new
+7 power 6649 ms, after 'removed', and 27.4 s later touchdown had ended: new

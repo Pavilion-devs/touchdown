@@ -69,7 +69,7 @@ From then on it is a Virtax server like any other, and can do what its old host 
 
 **People who come during the pause would wait far longer than the pause.** Their system knocks again after 1, 3, 7 and then 15 seconds. The old server's kernel keeps the first packet of each of them, and sends it on the moment that the new server opens.
 
-**People in the middle of a request would wait for an answer that never comes.** The old server may well answer while it is held, but nobody may hear it, as that order could be missing on the new server. So each of them has to be told that the connection is over, and asks again. The kernel can do that, but Linux 5.15 leaves out those that their program has closed already, and says it did them all. We found eight visitors who waited for 30 seconds. So the fence notes how far each connection had come, and Touchdown ends every one of them itself.
+**People in the middle of a request would wait for an answer that never comes.** The old server may well answer while it is held, but nobody may hear it, as that order could be missing on the new server. So each of them has to be told that the connection is over, and asks again. The kernel can do that, but Linux 5.15 leaves out those that their program has closed already, and says it did them all. We found eight visitors who waited for 30 seconds. So the fence notes how far each connection had come, and Touchdown ends every one of them itself. That goes for half-made ones too: a visitor whom the old server had just greeted takes the connection for open, while the server is still waiting for their answer and has nothing to end. Between Amsterdam and Frankfurt, 14 ms apart, that was 4 of our 8 visitors.
 
 ## What we measured
 
@@ -78,9 +78,9 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 74 landings | 1,802,388 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 78 landings | 1,970,250 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 28 kills | 27 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Since that is mended, 12 in a row were right |
+| The same with a whole landing on real Virtax, and the new machine too | 45 kills | 43 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Once the new server had been switched off right after the landing, and Touchdown said that it serves. Both are mended |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
@@ -99,9 +99,12 @@ The longest that the clients went without an order, with a database that takes o
 | Debian 12, the shop in containers |  | 7.7 s |
 | The company's server |  | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
+| A rented server at a hosting company in Amsterdam, over the internet |  | 5.5 s |
 <!-- end -->
 
 **One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2123-boxd-company-debian-12/results.txt).
+
+**Over the real internet:** a rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, while eight clients ordered from it by its public address. The copy took four minutes at 80 Mbit/s, and about 200 orders a second came in all the time. At the landing the clients went 5.5 s without an order, and then on at the same address. [None of the 82,124 confirmed orders was lost](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
 
 ## What it cannot do
 

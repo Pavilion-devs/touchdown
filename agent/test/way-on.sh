@@ -39,6 +39,13 @@ try: how = "closed" if not s.recv(1) else "said something"
 except Exception as why: how = type(why).__name__
 print(how, round(time.time() - began, 1), flush=True)
 P
+cat > "$W/half.py" <<'P' # asks something by a port of its own, and tells how that ends and when
+import socket, sys, time
+s = socket.socket(); s.bind(("", int(sys.argv[3]))); s.connect((sys.argv[1], int(sys.argv[2]))); s.sendall(b"GET / HTTP/1.0\r\n\r\n"); print("asked", flush=True); s.settimeout(60)
+try: how = "answered" if s.recv(1) else "closed"
+except Exception as why: how = type(why).__name__
+print(how, f"{time.time():.3f}", flush=True)
+P
 on new python3 "$W/serve.py" new 0.0.0.0 80 & on box python3 "$W/serve.py" box 0.0.0.0 81 &
 visit(){ on visitor curl -s -m "${2:-5}" "http://$OLD:${1:-80}/"; }
 blob(){ on visitor curl -s -m 20 "http://$OLD:$1/blob" | sha256sum | cut -c1-64; }; give(){ on visitor curl -s -m 20 --data-binary "@$W/blob" "http://$OLD:$1/"; }
@@ -77,14 +84,18 @@ ok "called off: the old server serves as before, and nothing is left of the way 
 # The program answers this one while the server is held, and closes it. So nobody has that connection any more when it is to be ended.
 (on visitor curl -s -m 60 -o /dev/null -w '%{time_total}' "http://$OLD/late" > "$W/late"; echo " $?" >> "$W/late") & LATE=$!
 on visitor python3 "$W/wait.py" $OLD 80 > "$O/wait.txt" & soon grep -q held "$O/wait.txt" || fail "a connection that waits"
+# This one thinks that it is connected, and the old server has not heard that yet when it is held. It then says it again after longer and longer times.
+on visitor nft "table ip half { chain output { type filter hook output priority 0; tcp sport 40999 tcp flags & (syn | ack) == ack drop; }; }" || fail "a connection that is only half there"
+on visitor python3 "$W/half.py" $OLD 80 40999 > "$O/half.txt" & soon grep -q asked "$O/half.txt" || fail "a connection that is only half there"
 # This one knocks after 0, 1, 3 and 7 s by itself. The way opens after 3.5 s, and then nobody should have to wait for the next time.
-echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; (visit 80 30; date +%s.%N > "$W/served") > "$W/during" & DURING=$!; sleep 3.5
+echo 'leave 60' >&3; event landed 60 2 > /dev/null || fail "leaving"; on visitor nft delete table ip half; (visit 80 30; date +%s.%N > "$W/served") > "$W/during" & DURING=$!; sleep 3.5
 echo commit >&3; event fenced 10 > /dev/null || fail "commit"; event left 20 > /dev/null || fail "leaving"; visit 80 1 && fail "somebody answers before the new server is open"
 OPENS=$(date +%s.%N); echo opened >&3; E=$(event way_on 20) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$E" met)" = True ] || fail "the two servers do not meet: $(on new wg show) $(on new nft list table ip touchdown_way) $(old 'ip -s link show touchdown')"
 is new || fail "people do not get to the new server, or it does not see who they are: $(visit) $(stops 2>&1 | tee "$O/stops.txt")"; wait $DURING; [ "$(cat "$W/during")" = "new $VISITOR" ] || fail "who came during the pause got: $(cat "$W/during")"
 ok "committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error"
 SOON=$(echo "$(cat "$W/served") - $OPENS" | bc); [ "$(echo "$SOON < 1.5" | bc)" = 1 ] && ok "they are served $(printf %.2f "$SOON") s after the way is opened, as the old server kept their first packet and knocks for them" || fail "who came during the pause waits $SOON s more"
 soon grep -q -E 'Reset|closed' "$O/wait.txt" || fail "a connection that waited still does: $(cat "$O/wait.txt")"; ok "connections from before were ended ($(of "$E" ended)), so nobody waits for an answer that never comes: $(tail -1 "$O/wait.txt") s"
+soon grep -q "[0-9]$" "$O/half.txt"; read -r HOW TOLD <<< "$(tail -1 "$O/half.txt")"; TOLD=$(echo "${TOLD:-0} - $OPENS" | bc); [ "$HOW" = ConnectionResetError ] && [ "$(echo "$TOLD < 0.7" | bc)" = 1 ] && ok "nor does the one who was connected only by their own account: they hear that it is over $(printf %.2f "$TOLD") s after the way is opened" || fail "who was connected only by their own account: $HOW $TOLD s after the way is opened"
 wait $LATE; read -r TOOK HOW < "$W/late"; [ "$HOW" = 56 ] && [ "$(echo "$TOOK < 15" | bc)" = 1 ] && ok "neither does the one whom a program answered while nothing got out: that connection was reset after $TOOK s" || fail "a visitor who was answered while nothing got out: curl ended with $HOW after $TOOK s"
 is box 81 || fail "a container is not reached: $(visit 81)"; for port in 80 81; do [ "$(blob $port)" = "$SUM" ] || fail "20 MB from port $port"; [ "$(give $port)" = "$SUM" ] || fail "20 MB to port $port"; done; ok "a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways"
 on new python3 -c "

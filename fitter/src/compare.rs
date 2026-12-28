@@ -44,9 +44,12 @@ fn passes_by(unit: &str) -> bool {
         || OF_THE_OLD_HOST.contains(&unit)
 }
 
+/// The one that WireGuard is given everywhere, though it is among those that are picked by chance.
+const WIREGUARD: u16 = 51820;
+
 /// Whether it is chance on which port it is, as it was not asked for.
 fn by_chance(port: &Port) -> bool {
-    port.port >= 32768
+    port.port >= 32768 && !(port.udp && port.port == WIREGUARD)
         || port.udp && [68, 546].contains(&port.port)
         // A tunnel of someone who is logged in.
         || port.program.starts_with("sshd") && port.unit.ends_with(".scope")
@@ -150,7 +153,16 @@ pub fn compare(old: &Facts, new: &Facts) -> Vec<Finding> {
         if there || again || stuck || told.contains(&port.unit.as_str()) || passes_by(&port.unit) {
             continue;
         }
-        if port.unit.ends_with(".scope") && !port.unit.starts_with("docker-") || port.unit.is_empty() {
+        if port.program.is_empty() {
+            say(
+                true,
+                format!(
+                    "nothing answers on {kind} {}, which the old server's kernel holds itself, as for a tunnel; \
+                               was that set up by hand?",
+                    port.port
+                ),
+            );
+        } else if port.unit.ends_with(".scope") && !port.unit.starts_with("docker-") || port.unit.is_empty() {
             say(
                 true,
                 format!(
@@ -323,6 +335,15 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("3000") && found[0].contains("by hand"), "{found:?}");
         assert!(found[1].contains("8080") && !found[1].contains("by hand"), "{found:?}");
+    }
+
+    #[test]
+    fn a_port_that_no_program_holds_is_the_kernels() {
+        let mut old = server();
+        old.ports.push(Port { udp: true, ..port(51820, "", "") });
+        let found = bad(&old, &server());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("UDP port 51820, which the old server's kernel holds"), "{found:?}");
     }
 
     #[test]

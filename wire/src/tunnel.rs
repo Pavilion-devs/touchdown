@@ -30,6 +30,8 @@ pub struct End {
     pub card: String,
     /// The addresses of the old server.
     pub addresses: Vec<Ipv4Addr>,
+    /// The WireGuard link of the old server's own by which it reaches Virtax, if it does that by one.
+    pub carrier: Option<String>,
 }
 
 /// Without the keys, as what is written about a move may be shown around.
@@ -56,7 +58,7 @@ pub fn pair() -> std::io::Result<[End; 2]> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{State, listen, meet, remove, state};
+pub use linux::{State, listen, meet, port_of, remove, state};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -190,6 +192,16 @@ mod linux {
             }
         }
         Ok(Some(state))
+    }
+
+    /// The UDP port at which any WireGuard link of this server waits, by its name.
+    pub fn port_of(link: &str) -> io::Result<u16> {
+        let mut say = Vec::new();
+        put(&mut say, device::NAME, &[link.as_bytes(), &[0]].concat());
+        let answers = Guard::open()?.ask(GET_DEVICE, true, &say)?;
+        let port = answers.iter().flat_map(|answer| parts(answer)).find(|(kind, _)| *kind == device::PORT);
+        let port = port.and_then(|(_, bytes)| bytes.first_chunk()).map(|bytes| u16::from_ne_bytes(*bytes));
+        port.filter(|port| *port != 0).ok_or_else(|| io::Error::new(ErrorKind::NotFound, "it has no port yet"))
     }
 
     /// Takes this end away, if it is there.

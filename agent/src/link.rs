@@ -24,34 +24,38 @@ pub struct Tcp {
     asked: u64,
     /// For how long the receiver may say nothing.
     silence: Duration,
+    /// How many bytes a second it may send, unless somebody waits for them.
+    most: Option<u32>,
     /// Whether this link was given up.
     over: bool,
 }
 
 impl Tcp {
     /// Finds the receiver, and answers whether it still has this move's copy.
-    fn connect(receiver: &Receiver, silence: Duration) -> io::Result<(Self, bool)> {
+    fn connect(receiver: &Receiver, patience: Patience) -> io::Result<(Self, bool)> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "the address leads nowhere");
         for at in &receiver.addresses {
             match TcpStream::connect_timeout(at, Duration::from_secs(5)) {
-                Ok(stream) => return Self::greet(stream, receiver, silence),
+                Ok(stream) => return Self::greet(stream, receiver, patience),
                 Err(why) => last = why,
             }
         }
         Err(last)
     }
 
-    fn greet(stream: TcpStream, receiver: &Receiver, silence: Duration) -> io::Result<(Self, bool)> {
+    fn greet(stream: TcpStream, receiver: &Receiver, patience: Patience) -> io::Result<(Self, bool)> {
+        let silence = patience.silence;
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(Wary::LOOK))?;
         bear(&stream, silence)?;
+        pace(&stream, receiver.most, patience)?;
         // Whoever has the address but not the key says nothing, or hangs up.
         stream.set_read_timeout(Some(silence / 2))?;
         let to = Wary { stream: stream.try_clone()?, silence };
         let (from, to) = seal::call(BufReader::new(stream.try_clone()?), to, &receiver.key)
             .map_err(|why| io::Error::new(why.kind(), format!("who answers there does not show the key: {why}")))?;
         stream.set_read_timeout(Some(silence))?;
-        let mut link = Self { stream, to, from, asked: 0, silence, over: false };
+        let mut link = Self { stream, to, from, asked: 0, silence, most: receiver.most, over: false };
         let mut hello = receiver.id.to_vec();
         hello.extend_from_slice(receiver.disk.as_bytes());
         wire::write(&mut link.to, Kind::Hello, receiver.size, wire::VERSION, &hello)?;
@@ -174,6 +178,20 @@ fn bear(stream: &TcpStream, silence: Duration) -> io::Result<()> {
     stream.set_read_timeout(Some(silence))
 }
 
+/// Has the system send no faster than the user allows, as people come to the server by the same line. A lost first packet
+/// costs them a second.
+fn pace(stream: &TcpStream, most: Option<u32>, patience: Patience) -> io::Result<()> {
+    let Some(most) = most else { return Ok(()) };
+    // The largest number is no limit at all.
+    let most: libc::c_uint = if patience.hurry { libc::c_uint::MAX } else { most };
+    // SAFETY: the option takes one number of this size, which lives across the call.
+    let set = unsafe {
+        let size = size_of_val(&most) as libc::socklen_t;
+        libc::setsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MAX_PACING_RATE, (&raw const most).cast(), size)
+    };
+    if set < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
 impl Link for Tcp {
     fn data(&mut self, first: u64, bytes: &[u8]) -> io::Result<()> {
         self.send(Kind::Data, first, 0, bytes)
@@ -187,11 +205,11 @@ impl Link for Tcp {
     fn cut(&mut self) -> io::Result<Hash> {
         self.ask(Kind::Cut, Kind::CutDone)?.try_into().map_err(|_| wire::bad("a hash of the wrong length"))
     }
-    fn silence(&mut self, longest: Duration) {
+    fn patience(&mut self, patience: Patience) {
         // If this fails the link is broken already, which its next use finds out.
-        let _ = bear(&self.stream, longest);
-        self.silence = longest;
-        self.to.get_mut().silence = longest;
+        let _ = bear(&self.stream, patience.silence).and_then(|()| pace(&self.stream, self.most, patience));
+        self.silence = patience.silence;
+        self.to.get_mut().silence = patience.silence;
     }
     fn end(&mut self) {
         self.over = true;
@@ -207,6 +225,8 @@ pub struct Receiver {
     /// The disk's name on the receiver's machine.
     pub disk: String,
     pub size: u64,
+    /// How many bytes a second to send at the most while the server serves.
+    pub most: Option<u32>,
     /// Whether it was ever found.
     pub met: bool,
     /// Since when it is not there, if somebody was told so. They are also told when it is back.
@@ -221,7 +241,7 @@ impl Dial for Receiver {
         let began = Instant::now();
         let mut wait = Duration::from_millis(100);
         loop {
-            match Tcp::connect(self, patience.silence) {
+            match Tcp::connect(self, patience) {
                 Ok(linked) => {
                     self.met = true;
                     if let Some(since) = self.lost.take() {
@@ -336,6 +356,7 @@ mod tests {
             id: *b"one move of many",
             disk: file.display().to_string(),
             size: size as u64,
+            most: None,
             met: false,
             lost: None,
             stop: Arc::default(),
@@ -409,7 +430,12 @@ mod tests {
     }
 
     /// Copies a disk of so many chunks to a receiver behind something, and then does to that what `then` says.
-    fn over(chunks: usize, name: &str, then: impl FnOnce(&Between, &mut Copier<Memory, Memory, Receiver>, &Memory)) {
+    fn over(
+        chunks: usize,
+        name: &str,
+        most: Option<u32>,
+        then: impl FnOnce(&Between, &mut Copier<Memory, Memory, Receiver>, &Memory),
+    ) {
         let size = chunks * CHUNK;
         let file = std::env::temp_dir().join(format!("touchdown-{name}-{}", std::process::id()));
         std::fs::write(&file, vec![0; size]).unwrap();
@@ -430,6 +456,7 @@ mod tests {
             id: *b"one move of many",
             disk: file.display().to_string(),
             size: size as u64,
+            most,
             met: false,
             lost: None,
             stop: Arc::default(),
@@ -438,7 +465,7 @@ mod tests {
             Memory(Rc::new(RefCell::new((vec![7; size], Chunks::none(wire::chunks(size as u64))))), Vec::new());
         let mut copier = Copier::new(memory.clone(), memory.clone(), receiver, Rules::default()).unwrap();
         copier.cut(&mut memory.clone(), false).unwrap();
-        copier.patience(Patience { silence: Duration::from_millis(2500), dial: Duration::from_secs(1) });
+        copier.patience(Patience { silence: Duration::from_millis(2500), dial: Duration::from_secs(1), hurry: false });
 
         then(&between, &mut copier, &memory);
         between.does.store(PASS, Ordering::Relaxed);
@@ -454,10 +481,30 @@ mod tests {
     }
 
     #[test]
+    fn it_takes_no_more_of_the_line_than_it_may_unless_somebody_waits() {
+        const MIB: u32 = 1 << 20;
+        over(400, "limit", Some(10 * MIB), |_, copier, memory| {
+            let mut takes = |hurry| {
+                copier.patience(Patience { hurry, ..Patience::COPYING });
+                write(memory, 400);
+                // What is there already is not sent again.
+                memory.0.borrow_mut().0.fill(20 + u8::from(hurry));
+                let began = Instant::now();
+                copier.round(&mut |_, _| Ok(())).unwrap();
+                began.elapsed()
+            };
+            // 25 MiB, of which some go at once.
+            let (limited, hurried) = (takes(false), takes(true));
+            assert!(limited > Duration::from_millis(1500), "it took {limited:?} with a limit");
+            assert!(hurried < limited / 2, "it took {hurried:?} when somebody waited, and {limited:?} else");
+        });
+    }
+
+    #[test]
     fn a_receiver_that_is_gone_is_given_up_though_something_still_answers_for_it() {
         // Whether what was sent is lost, or comes much later with its answers.
         for (does, name) in [(LOSE, "lost"), (KEEP, "late")] {
-            over(40, name, |between, copier, memory| {
+            over(40, name, None, |between, copier, memory| {
                 write(memory, 1);
                 between.does.store(does, Ordering::Relaxed);
                 let began = Instant::now();
@@ -471,7 +518,7 @@ mod tests {
     #[test]
     fn a_receiver_that_is_slow_and_says_that_it_is_there_is_waited_for() {
         // More than what is on its way can hold.
-        over(1024, "slow", |between, copier, memory| {
+        over(1024, "slow", None, |between, copier, memory| {
             write(memory, 1024);
             between.does.store(SLOW, Ordering::Relaxed);
             let does = Arc::clone(&between.does);

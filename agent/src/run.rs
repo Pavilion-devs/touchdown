@@ -27,7 +27,7 @@ use crate::way;
 const USAGE: &str = "usage:
   touchdown-agent check PATH
       whether the disk that PATH is on can be copied while the server runs
-  touchdown-agent copy PATH --to HOST:PORT --disk NAME [--audit MIB_A_SECOND] [--hold SECONDS]
+  touchdown-agent copy PATH --to HOST:PORT --disk NAME [--audit MIB_A_SECOND] [--hold SECONDS] [--at-most MBIT_A_SECOND]
       copies it to the disk NAME of the receiver. The first line on standard input is the key of the move, 64
       hexadecimal digits, which the receiver has too. Then, for each line:
         cut    makes the copy the disk as it is at one moment, and sends nothing more until `go`
@@ -90,11 +90,13 @@ struct Options {
     /// How many bytes a second to read again to look for writes that went unseen.
     audit: u64,
     hold: Duration,
+    /// How many bytes a second to send at the most while the server serves.
+    most: Option<u32>,
 }
 
 impl Options {
     fn read(words: &[&str]) -> Result<Self> {
-        let (mut to, mut disk, mut audit, mut hold) = (None, None, 64, 60);
+        let (mut to, mut disk, mut audit, mut hold, mut most) = (None, None, 64, 60, None);
         let mut words = words.iter();
         while let Some(word) = words.next() {
             let value = words.next().with_context(|| format!("{word} needs a value\n{USAGE}"))?;
@@ -103,6 +105,7 @@ impl Options {
                 "--disk" => disk = Some((*value).to_owned()),
                 "--audit" => audit = value.parse()?,
                 "--hold" => hold = value.parse()?,
+                "--at-most" => most = Some(value.parse::<u32>()?),
                 _ => bail!("there is no {word}\n{USAGE}"),
             }
         }
@@ -113,6 +116,11 @@ impl Options {
             hold: {
                 ensure!((1..=600).contains(&hold), "a server can be held for 1 to 600 seconds");
                 Duration::from_secs(hold)
+            },
+            most: match most {
+                Some(mbit @ 1..=30_000) => Some(mbit * 125_000),
+                Some(_) => bail!("--at-most is from 1 to 30000 Mbit/s"),
+                None => None,
             },
         })
     }
@@ -233,6 +241,10 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     let mut to: Vec<SocketAddr> = options.to.to_socket_addrs().with_context(|| options.to.clone())?.collect();
     to.sort_by_key(SocketAddr::is_ipv6);
     to.dedup_by_key(|at| at.is_ipv6());
+    // Before anything is copied, as a way there that ends in the landing would be found out only then.
+    for at in &to {
+        way::carrier(at.ip())?;
+    }
     let mut orders = Orders::listen();
     let receiver = Receiver {
         addresses: to.clone(),
@@ -240,6 +252,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         id,
         disk: options.disk.clone(),
         size: server.size,
+        most: options.most,
         met: false,
         lost: None,
         stop: Arc::clone(&orders.stop),
@@ -429,7 +442,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 Some(order) if order.starts_with("tunnel ") => {
                     let mut end: End = serde_json::from_str(&order["tunnel ".len()..]).context("the tunnel's end")?;
                     // Looked up now, as this server cannot ask for it once it is fenced.
-                    end.to = way::far(&end)?.to_string();
+                    let far = way::far(&end)?;
+                    (end.to, end.carrier) = (far.to_string(), way::carrier(far.ip())?);
                     self.tunnel = Some(end);
                 }
                 Some(other) => say(json!({"event": "ignored", "order": other})),

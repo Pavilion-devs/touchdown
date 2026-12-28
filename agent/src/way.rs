@@ -12,6 +12,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,6 +40,30 @@ pub fn far(end: &End) -> Result<SocketAddr> {
     all.into_iter().find(SocketAddr::is_ipv4).with_context(|| format!("{} has no address of IPv4", end.to))
 }
 
+/// The WireGuard link of this server's own by which it reaches an address, if it does. What that link gets comes to the card
+/// like everybody else's, and if it were passed on, the tunnel would lead nowhere.
+pub fn carrier(to: IpAddr) -> Result<Option<String>> {
+    // Without `ip` there is no tunnel either, which is told when one is wanted.
+    let Ok(route) = Command::new("ip").args(["route", "get", &to.to_string()]).output() else { return Ok(None) };
+    let route = String::from_utf8_lossy(&route.stdout);
+    let Some(link) = leaves_by(&route) else { return Ok(None) };
+    let about = Path::new("/sys/class/net").join(link);
+    ensure!(
+        !about.join("tun_flags").exists(),
+        "this server reaches Virtax by {link}, a tunnel that one of its programs keeps open. That one is cut off with all \
+         others when the server is held, so its last blocks would not get there. A link of WireGuard in the kernel can do it"
+    );
+    let kind = fs::read_to_string(about.join("uevent")).unwrap_or_default();
+    Ok(kind.lines().any(|line| line == "DEVTYPE=wireguard").then(|| link.to_owned()))
+}
+
+/// The card in what `ip route get` says.
+fn leaves_by(route: &str) -> Option<&str> {
+    let mut words = route.split_whitespace();
+    words.find(|word| *word == "dev")?;
+    words.next()
+}
+
 /// Puts all of it in place around a fence that is there. It passes nobody on yet.
 pub fn build(end: &End, ssh: &str) -> Result<()> {
     let built = make(end, ssh);
@@ -62,6 +87,11 @@ fn make(end: &End, ssh: &str) -> Result<()> {
     for (to, address) in own.iter_mut().zip(&end.addresses) {
         *to = u32::from_ne_bytes(address.octets());
     }
+    // After a start it may come later than this, which is tried again until it is there.
+    let carrier = end.carrier.as_deref().map(|link| {
+        tunnel::port_of(link).with_context(|| format!("{link}, by which this server reaches Virtax, is not there"))
+    });
+    let carrier = carrier.transpose()?.unwrap_or(0);
     tunnel::listen(end, 0, 0).context("the tunnel to the new server")?;
     let number = |name: &str| -> Result<u32> {
         Ok(fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))?.trim().parse()?)
@@ -72,6 +102,7 @@ fn make(end: &End, ssh: &str) -> Result<()> {
         .override_global("FAR", &Friend::at(far.ip(), far.port()), true)
         .override_global("TUNNEL", &number(tunnel::NAME)?, true)
         .override_global("CARD", &number(card)?, true)
+        .override_global("CARRIER", &carrier, true)
         .override_global("OWN", &own, true)
         .map_pin_path("DECISION", Path::new(PINS).join("DECISION"))
         .map_pin_path("RAISED", Path::new(PINS).join("RAISED"))
@@ -246,7 +277,8 @@ pub fn remove() -> Result<()> {
 ///
 /// But the kernel does not tell all of them. If the program answered while nothing got out, and closed the connection, then
 /// nobody has it any more. Linux 5.15 says that it ended such a one and does nothing, and each kernel gives it up without a
-/// word after a while. So whoever was not given an answer is told by us too. Hearing it twice does no harm.
+/// word after a while. So whoever was not given an answer is told by us too, and so is whoever was not heard, as their
+/// connection may not have been made here yet. Hearing it twice does no harm.
 pub fn say_goodbye(ssh: &str) -> Result<usize> {
     let friend = match ssh.split_whitespace().collect::<Vec<_>>()[..] {
         [address, _, _, port] => address.split('%').next().and_then(|at| at.parse().ok()).zip(port.parse().ok()),
@@ -316,7 +348,8 @@ fn end_unsaid(unsaid: &[Unsaid]) {
         let Some(socket) = from.entry(own).or_insert_with(|| raw(own).ok()) else { continue };
         // The other is where it began. Only if they had heard that, and it was not known here yet, they are where it ends.
         // If they are in between, their computer asks where that end belongs, and the new server answers that it is over.
-        for at in one.1 {
+        let [first, last] = one.1;
+        for at in [Some(first), Some(last).filter(|last| *last != first)].into_iter().flatten() {
             let (packet, (to, size)) = (over(one, at), address(far));
             // SAFETY: the packet and the address live across the call, and the sizes are theirs.
             unsafe {
@@ -484,6 +517,39 @@ mod tests {
         for wrong in [0, 9, 21, u32::MAX] {
             kept[0] = wrong;
             assert!(whole(&kept).is_none());
+        }
+    }
+
+    #[test]
+    fn the_card_is_read_from_a_route() {
+        assert_eq!(leaves_by("203.0.113.1 dev road src 10.77.0.2 uid 0 \n    cache \n"), Some("road"));
+        assert_eq!(leaves_by("203.0.113.1 via 10.3.244.1 dev ens3 src 10.3.245.3 uid 0"), Some("ens3"));
+        assert_eq!(leaves_by("RTNETLINK answers: Network is unreachable"), None);
+    }
+
+    #[test]
+    fn a_link_that_carries_the_tunnel_is_found() {
+        // SAFETY: a plain call.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let ip = |words: &str| Command::new("ip").args(words.split(' ')).output().unwrap().status.success();
+        let to = IpAddr::from([192, 0, 2, 77]);
+        let by = |link: &str, kind: &str| {
+            let (made, name) = (ip(kind), link.to_owned());
+            let up = made && ip(&format!("link set {name} up")) && ip(&format!("route add 192.0.2.77/32 dev {name}"));
+            let (found, port) = (carrier(to), tunnel::port_of(&name));
+            ip(&format!("link del {name}"));
+            up.then_some((found, port))
+        };
+        assert_eq!(carrier(to).unwrap(), None);
+        // A machine may lack the one or the other.
+        if let Some((found, port)) = by("tdtest0", "link add tdtest0 type wireguard") {
+            assert_eq!(found.unwrap().as_deref(), Some("tdtest0"));
+            assert_ne!(port.unwrap(), 0);
+        }
+        if let Some((found, _)) = by("tdtest1", "tuntap add dev tdtest1 mode tun") {
+            assert!(found.unwrap_err().to_string().contains("tdtest1, a tunnel that one of its programs"));
         }
     }
 

@@ -6,7 +6,7 @@
 //!
 //! Both go by the decision that also puts the fence up for good (`fence.rs`), and do nothing before that. From then on
 //! nothing for this server reaches its own programs or its firewall any more, but for what keeps it on its network, the
-//! connection by which it is told what to do, and the tunnel itself.
+//! connection by which it is told what to do, the tunnel itself, and the WireGuard link that carries it, if there is one.
 //!
 //! While the server is held, `way_on` notes who knocks. Their system would knock again after 1, 3, 7 and 15 seconds, so
 //! somebody who comes 5 seconds before the new server opens could wait for 2 more, and in a longer pause for 16. So the
@@ -44,6 +44,9 @@ static FAR: Global<Friend> = Global::new(NOBODY);
 static TUNNEL: Global<u32> = Global::new(0);
 #[unsafe(no_mangle)]
 static CARD: Global<u32> = Global::new(0);
+/// The UDP port of a link of this server's own by which it reaches Virtax, or nought. The tunnel leads through that one.
+#[unsafe(no_mangle)]
+static CARRIER: Global<u16> = Global::new(0);
 /// This server's addresses, as they are in a packet.
 #[unsafe(no_mangle)]
 static OWN: Global<[u32; 8]> = Global::new([0; 8]);
@@ -201,7 +204,8 @@ fn goes_on(ctx: &TcContext) -> Option<(bool, bool)> {
     let (source, target) = (u16::from_be_bytes([ports[0], ports[1]]), u16::from_be_bytes([ports[2], ports[3]]));
     if protocol == UDP {
         const DHCP: u16 = 68;
-        return Some((target != DHCP && !(is(&far) && source == far.port), false));
+        let kept = target == DHCP || target == CARRIER.load() || (is(&far) && source == far.port);
+        return Some((!kept, false));
     }
     const SYN_AND_ACK: u8 = 0x12;
     const SYN: u8 = 0x02;
