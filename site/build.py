@@ -1,11 +1,13 @@
 """Puts the pages together into `out`, which any web server can serve as it is.   build.py"""
 import html
+import json
 import pathlib
 import re
 import shutil
 
 HERE = pathlib.Path(__file__).parent
 OUT, SITE = HERE / "out", "https://usetouchdown.xyz"
+OPEN = False  # whether everyone can read the code and get the download. Until then the pages say that they can't, and link to neither
 MENU = [("replay", "Replay"), ("tests", "Tests"), ("architecture", "Architecture"), ("docs", "Docs")]
 MARK = '<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#2b2f2f"/><path d="M7 28h24" stroke="#d4ee24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5.500 4.500"/><path d="M8 9.500l4 .6 3 4 11.500 3.200a3 3 0 0 1-1.300 5.800L11 19.500a3 3 0 0 1-2-2Z" fill="#fff"/></svg>'
 COPY = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg>'
@@ -40,12 +42,21 @@ for folder in ("fonts", "drawings"):
 for name in ("style.css", "scene.js", "tests.json", "replays.json"):
     shutil.copy(HERE / name, OUT)
 shutil.copy(HERE.parent / "release/install.sh", OUT)
+# For Vercel, where the site is: that the script can be read in the browser too, and is never an old one.
+(OUT / "vercel.json").write_text(json.dumps({"headers": [
+    {"source": "/install.sh", "headers": [{"key": "Content-Type", "value": "text/plain; charset=utf-8"}, {"key": "Cache-Control", "value": "no-cache"}]},
+    {"source": "/fonts/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
+]}))
 for page in sorted((HERE / "pages").glob("*.html")):
     head, body = page.read_text().split("\n---\n", 1)
     about = dict(line.split(": ", 1) for line in head.splitlines())
     # A command to copy: <copy>words</copy>, or a sentence, which can be read whole: <copy whole>words</copy>
     body = re.sub(r"<copy( whole)?>(.*?)</copy>", lambda m: f'<div class="command{m[1] or ""}"><code>{m[2]}</code><button type="button" class="copy">{COPY}<span>Copy</span></button></div>', body, flags=re.S)
     body = re.sub(r"<recorded( short)?>(.*?)</recorded>", lambda m: recorded(m[2], m[1]), body).replace("<usage/>", usage())
+    body = re.sub(r"\s*<closed>(.*?)</closed>", "" if OPEN else r"\1", body, flags=re.S)
+    if not OPEN:
+        body = re.sub(r'<a href="https://github.com/Pavilion-devs/touchdown[^"]*">(.*?)</a>', r"\1", body)
+    code = '<a href="https://github.com/Pavilion-devs/touchdown">Read the code</a>' if OPEN else "The code opens soon"
     where = "" if page.stem in ("home", "404") else page.stem
     menu = "".join(f'<a href="/{to}/"{" aria-current=page" if to == page.stem else ""}>{word}</a>' for to, word in MENU)
     title = about["title"] if page.stem == "home" else f"{about['title']}, Touchdown"
@@ -74,7 +85,7 @@ for page in sorted((HERE / "pages").glob("*.html")):
 <main id="main">
 {body.strip()}
 </main>
-<footer class="foot wide"><p>Touchdown moves live Linux servers into <a href="https://virtax.dev">Virtax</a>. Its code is under Apache-2.0.</p><p><a href="https://github.com/Pavilion-devs/touchdown">Read the code</a></p></footer>
+<footer class="foot wide"><p>Touchdown moves live Linux servers into <a href="https://virtax.dev">Virtax</a>. Its code is under Apache-2.0.</p><p>{code}</p></footer>
 <script>
 document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {{
   const word = b.querySelector("span"), was = word.textContent, from = b.dataset.from ? document.querySelector(b.dataset.from).innerText : b.parentElement.querySelector("code").textContent;
