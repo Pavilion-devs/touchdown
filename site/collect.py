@@ -66,10 +66,14 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             # Our first test of a copy could not read either disk once, and took that for the same. It compares the files since.
             if OF_NOTHING in what:
                 what, well = f"this check compared nothing, as neither disk could be read, and passed: {what}", False
+            if top == folder and int(number) == 52335448158 and what.startswith("the rehearsal without an image"):
+                why_not = "This was the test: it made the registry unreachable half a minute after a download, and Virtax still got the image. It waits for two minutes now."
+            else:
+                why_not = None
             unopened = top == folder and int(number) in UNOPENED and what.endswith("partition 1 has errors")
             if unopened:
                 what = f"this copy was not checked, as there was no device for it for a moment, and the test said: {what}"
-            why = "This was the test, and says nothing about the copy. It does not need such a device any more." if unopened else next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
+            why = "This was the test, and says nothing about the copy. It does not need such a device any more." if unopened else why_not or next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
             checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {}), **({"mended": why} if why else {})})
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
