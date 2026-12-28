@@ -1,0 +1,38 @@
+== ubuntu-24.04, Linux 6.8.0-155-generic, root on /dev/nvme0n1p1 ext4
+      disk nvme0n1, 5120 MiB
+      first round: 2283 MiB in 42.30186080932617 s; 28615 orders confirmed so far
+ok    cut 1: the copy starts, has all 29699 confirmed orders, database sound, system running 
+      writes held for 57 ms, 13 chunks left, try 1
+      discards: 6498 requests, 68 more merged into them, 26273 MiB
+ok    cut 2: the copy starts, has all 79817 confirmed orders, database sound, system running 
+      writes held for 45 ms, 14 chunks left, try 1
+ok    audit: the whole disk read again in 22.424131393432617 s, no write went unseen
+ok    landing: orders held for 46 ms so far, and the whole disk is the same: 5f6d040753298291aa9092016889d2ec
+ok    called off: the old server takes orders again, 160046 so far
+== the fence
+ok    a commit that comes after the server was let go is refused, and it serves as before
+ok    nobody gets an answer while the server is held. The agent is killed: the server goes on at once, and answers what it was asked in the middle
+      it took more than 10 s once until the agent said so
+ok    asked 6 times how it ended, up to 0.16 s after the fence went up: the server serves each time, and nothing is left for its next start
+ok    a landing waits while somebody else is at the fence, and then goes on
+ok    two landings of one server at once: the agent of the other one is killed, and that changes nothing for the one that put up the fence
+ok    both told to land at the same moment: one does (two), the other one finds that out, and the server remembers which it was
+ok    it loses its power in the middle: it comes back fenced, says that it does not know how it ended, and serves again once told, by the program that it kept
+ok    committed: fenced in 0.2 ms. New and old connections get no answer and it reaches nobody, but it reaches itself and we reach it, also by a second connection from before
+ok    it is still fenced after a restart, and knows why
+ok    taken back for good, nothing is left of the fence
+== the way on
+      it has: /usr/sbin/nft /usr/sbin/iptables /lib/modules/6.8.0-155-generic/kernel/drivers/net/wireguard/wireguard.ko.zst 
+ok    called off: the old server serves as before, and nothing is left of the way on
+ok    committed: who comes to the old address is served by the new server, which sees who they are. So is who came during the pause, without an error
+ok    they are served 0.03 s after the way is opened, as the old server kept their first packet and knocks for them
+ok    connections from before were ended (3), so nobody waits for an answer that never comes: ConnectionResetError 5.1 s
+ok    nor does the one who was connected only by their own account: they hear that it is over 0.04 s after the way is opened
+ok    neither does the one whom a program answered while nothing got out: that connection was reset after 5.125508 s
+ok    a container behind the new server's own rules is reached too, and 20 MB come and go whole, both ways
+ok    UDP and pings are passed on as well
+ok    a packet from outside that only claims to come from the old server is dropped
+ok    48 connections were counted. The new address works beside it, and we still reach the old server ourselves
+ok    after a restart of the old server people are passed on again
+ok    taken back for good, the old server serves again, and nothing is left
+PASSED

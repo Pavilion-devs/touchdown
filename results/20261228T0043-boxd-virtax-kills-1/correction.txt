@@ -1,0 +1,3 @@
+In the first round the old server lost its power. It came back closed, as it should, but then nobody served until the test told it to.
+The test took that for right. It was not: Touchdown could have known that nobody had reached the new server, and opened the old one again.
+We only saw that when the same happened to a rented server in Amsterdam (20261228T1413-boxd-virtax-kills-internet), and mended it then.

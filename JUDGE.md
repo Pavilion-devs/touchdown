@@ -2,6 +2,8 @@
 
 Everything below works in your browser. There's nothing to install, and you need no server and no key. The replays are recordings of real landings on a real Virtax cluster, played at real speed.
 
+There's also a [demo video of 2:38](https://github.com/Pavilion-devs/touchdown/releases/download/v0.1.0/touchdown-demo.mp4). It was made on 28 December, and more tests ran since, so the numbers here are higher.
+
 ## The path
 
 1. **[Replay](https://usetouchdown.xyz/replay/): press Play.** A Debian 12 server with PostgreSQL lands on Virtax while eight clients order from it. The orders stop on the old server and go on at the new one 4.0 seconds later. All 77,131 orders that the old server had confirmed came along.

@@ -1,0 +1,5 @@
+1 touchdown 1040 ms, after 'holding', and 0.0 s later touchdown had ended: old
+2 connection 7675 ms, after 'removed', and 0.0 s later touchdown had ended: new
+3 touchdown 1536 ms, after 'holding', and 0.1 s later touchdown had ended: old
+4 receiver 2426 ms, after 'holding', and 3.5 s later touchdown had ended: new
+5 touchdown 3937 ms, after 'holding', and 0.0 s later touchdown had ended: old

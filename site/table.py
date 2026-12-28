@@ -19,16 +19,19 @@ def those(words):
 landings = {(test.get("run", test["at"]), found[1]) for test, ok, found in those(r"^all (\d+) orders that the old server confirmed are on the new") if ok}
 lost = those(r"[1-9]\d* confirmed orders are lost|[1-9]\d* numbers were given twice")
 orders = sum(int(number) for _, number in landings)
-def kills(where):
+def kills(virtax):
     """The kills that ended as they should, those that did not, and how many went well since."""
-    where = [test for test in tests if ("virtax-kills" in test["name"]) == where]
-    well = [(test["at"], line) for test in where for line in test.get("kills", [])]
-    wrong = [(test["at"], check["mended"]) for test in where for check in test["checks"] if not check["ok"] and check["what"].startswith("round ")]
+    where = [test for test in tests if ("virtax-kills" in test["name"]) == virtax]
+    ended = [(test["at"], line) for test in where for line in test.get("kills", [])]
+    # The old server lost its power, and nobody served until a person decided. The test took that for right, but Touchdown could have known.
+    waited = [(at, line) for at, line in ended if virtax and re.match(r"power .*: lost$", line)]
+    well = [one for one in ended if one not in waited]
+    wrong = waited + [(test["at"], check["mended"]) for test in where for check in test["checks"] if not check["ok"] and check["what"].startswith("round ")]
     return len(well), len(wrong), sum(at > max(wrong)[0] for at, _ in well)
 
 
 agents, virtax = kills(False), kills(True)
-assert (agents[1], virtax[1]) == (4, 3), "another kill went wrong, and the words below do not tell of it"
+assert (agents[1], virtax[1]) == (4, 5), "another kill went wrong, and the words below do not tell of it"
 same = [ok for _, ok, _ in those(r"^landing: .* (?:are|is) the same: |^this check compared nothing")]
 cuts = [ok for _, ok, _ in those(r"the copy starts, has all \d+ confirmed orders, database sound")]
 clean = [ok for _, ok, _ in those(r"^cut \d+: both filesystems clean, all confirmed writes there")]
@@ -37,7 +40,7 @@ rows = [
     ("Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power", f"{agents[0] + agents[1]:,} kills",
      f"{agents[0]:,} times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, {agents[2]:,} in a row were right"),
     ("The same with a whole landing on real Virtax, and the new machine too", f"{virtax[0] + virtax[1]} kills",
-     f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. " + (f"Since both are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "Both are mended")),
+     f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. " + (f"Since all three are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "All three are mended")),
     ("The copy is compared with the disk byte by byte, while programs had written to it as fast as they could", f"{len(same)} times", f"{sum(same)} the same, {len(same) - sum(same)} not compared because of a mistake in our first test"),
     ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database"),
 ]
@@ -67,7 +70,7 @@ results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, h
     ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
     ("The worst pause", f"**{max(longest[BUSY, False]):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
     ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, False])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),
-    ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed two mistakes, both mended."),
+    ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed three mistakes, all mended."),
     ("Killed in the lab", f"**{agents[0]:,} of {agents[0] + agents[1]:,}** ended right, the last {agents[2]:,} in a row. There the copy goes to a plain disk, so a round is quicker."),
     ("The copy", f"**{sum(same)} of {len(same)}** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test."),
     ("Everything", f"{len(tests)} test runs, {sum(check['ok'] for _, check in checks):,} checks passed and {sum(not check['ok'] for _, check in checks)} failed. Those are [there too](https://usetouchdown.xyz/tests/)."),

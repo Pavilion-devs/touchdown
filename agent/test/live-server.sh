@@ -12,7 +12,7 @@ case $WHICH in # each with another kind of disk, as each has its own driver
 esac
 say(){ echo "$*" | tee -a "$R"; }; ok(){ say "ok    $*"; }
 fail(){ say "FAILED: $*"; tail -n 5 "$O/events.txt" "$O/agent.err" "$O/receiver.txt" "$O/orders.err" 2>/dev/null; grep why "$O/events.txt" | tail -n 2; tail -n 15 "$O"/serial-*.txt | cut -c1-200; exit 1; }
-trap 'exec 3>&-; kill $(jobs -p) $(cat "$W"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$W"' EXIT
+clean(){ exec 3>&-; kill $(jobs -p) $(cat "$W"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$W"; }; trap clean EXIT
 SSH="ssh -i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=15"
 server(){ # name disk port: starts one
   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial "file:$O/serial-$1.txt" -daemonize -pidfile "$W/$1.pid" \
