@@ -38,7 +38,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
 - **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. In our tests the copies ran less than a second after that moment was kept. But the server stands still while Virtax keeps it, and on our small test machine that took [9](results/20261228T1447-boxd-forks-3/results.txt) to [24 s](results/20261228T1522-boxd-forks-2/results.txt).
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. In our tests two or three copies ran less than a second after that moment was kept, and ten after 3.4 s. But the server itself stands still meanwhile. On our small test machine that was [9](results/20261228T1447-boxd-forks-3/results.txt) to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and [65 s](results/20261228T1607-boxd-forks-10/results.txt) for ten.
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
 
 ## What's hard about it
@@ -136,14 +136,14 @@ A server that takes orders all the time is moved into real Virtax, and every con
 <!-- results -->
 | What | Result |
 |---|---|
-| Orders | **None lost** of 5,218,536 confirmed ones in 165 landings on real Virtax, and no number given twice. Eight clients order all the time. |
+| Orders | **None lost** of 5,277,124 confirmed ones in 167 landings on real Virtax, and no number given twice. Eight clients order all the time. |
 | Pause | The clients go **2.6 to 6.7 s** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
 | The worst pause | **41.1 s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server. |
 | Over the internet | A rented server in Amsterdam landed in Frankfurt three times: **5.3 to 5.6 s**, and none of 274,323 confirmed orders lost. |
 | Killed on real Virtax | **139 of 144** kills at a random moment ended right, the last 17 in a row. The 5 others showed three mistakes, all mended. |
 | Killed in the lab | **1,540 of 1,544** ended right, the last 1,380 in a row. There the copy goes to a plain disk, so a round is quicker. |
-| The copy | **112 of 113** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 471 test runs, 3,007 checks passed and 121 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| The copy | **117 of 118** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
+| Everything | 482 test runs, 3,109 checks passed and 122 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. In the lab there is no Virtax to ask, so after a loss of power the test tells the old server itself.

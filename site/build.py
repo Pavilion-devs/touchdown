@@ -7,7 +7,7 @@ import shutil
 
 HERE = pathlib.Path(__file__).parent
 OUT, SITE = HERE / "out", "https://usetouchdown.xyz"
-OPEN = False  # whether everyone can read the code and get the download. Until then the pages say that they can't, and link to neither
+OPEN = True  # whether everyone can read the code and get the download
 MENU = [("replay", "Replay"), ("tests", "Tests"), ("architecture", "Architecture"), ("docs", "Docs")]
 MARK = '<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#2b2f2f"/><path d="M7 28h24" stroke="#d4ee24" stroke-width="3" stroke-linecap="round" stroke-dasharray="5.500 4.500"/><path d="M8 9.500l4 .6 3 4 11.500 3.200a3 3 0 0 1-1.300 5.800L11 19.500a3 3 0 0 1-2-2Z" fill="#fff"/></svg>'
 COPY = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg>'

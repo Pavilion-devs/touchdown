@@ -19,6 +19,8 @@ MENDED = {
     "the new server should serve, and '' does": "The new server had been switched off just after the landing. Nothing was lost, and the old one rightly stayed closed. But `touchdown settle` said that the new one serves. The first time it had not looked at whether that one runs, and the second time that one was still on its way to being off. Now it goes by what the machine is wanted to be, and starts it again.",
     "touchdown does not end": "The receiver’s machine was gone, and something in between still answered for it. The old server served all the time, but Touchdown waited for more than two minutes and said nothing. Now it says so, and goes around.",
 }
+# In these two runs e2fsck said "No such file or directory while trying to open /dev/loop2p1", as their logs show, and looked at nothing.
+UNOPENED = {52048666166, 52333736025}
 OF_NOTHING = "e3b0c44298fc1c14"  # how the hash of no data starts
 
 
@@ -64,7 +66,10 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             # Our first test of a copy could not read either disk once, and took that for the same. It compares the files since.
             if OF_NOTHING in what:
                 what, well = f"this check compared nothing, as neither disk could be read, and passed: {what}", False
-            why = next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
+            unopened = top == folder and int(number) in UNOPENED and what.endswith("partition 1 has errors")
+            if unopened:
+                what = f"this copy was not checked, as there was no device for it for a moment, and the test said: {what}"
+            why = "This was the test, and says nothing about the copy. It does not need such a device any more." if unopened else next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
             checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {}), **({"mended": why} if why else {})})
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])

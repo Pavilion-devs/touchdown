@@ -35,6 +35,8 @@ assert (agents[1], virtax[1]) == (4, 5), "another kill went wrong, and the words
 same = [ok for _, ok, _ in those(r"^landing: .* (?:are|is) the same: |^this check compared nothing")]
 cuts = [ok for _, ok, _ in those(r"the copy starts, has all \d+ confirmed orders, database sound")]
 clean = [ok for _, ok, _ in those(r"^cut \d+: both filesystems clean, all confirmed writes there")]
+unopened = those(r"^this copy was not checked")
+assert len(unopened) == 2 and not those(r"^cut \d+: .*has errors"), "a copy had errors, or was not checked, and the words below do not tell of it"
 rows = [
     ("A server lands on real Virtax while eight clients order without a pause", f"{len(landings)} landings", f"{orders:,} confirmed orders, {len(lost) or 'none'} lost, no number given twice"),
     ("Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power", f"{agents[0] + agents[1]:,} kills",
@@ -42,7 +44,7 @@ rows = [
     ("The same with a whole landing on real Virtax, and the new machine too", f"{virtax[0] + virtax[1]} kills",
      f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. " + (f"Since all three are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "All three are mended")),
     ("The copy is compared with the disk byte by byte, while programs had written to it as fast as they could", f"{len(same)} times", f"{sum(same)} the same, {len(same) - sum(same)} not compared because of a mistake in our first test"),
-    ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database"),
+    ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test"),
 ]
 measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " | ".join(row) + " |" for row in rows)]
 

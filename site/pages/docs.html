@@ -113,7 +113,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
           <li>A copy has no way out, and that can’t be changed. It has all of your server’s keys and open connections, so anything it sent would look like your server.</li>
           <li>Only the ports that you name with <code>--open</code> lead to it, and everyone may reach those.</li>
           <li>All copies begin in the same state, also that of their random numbers. Don’t make a key or a password on one that you mean to use elsewhere.</li>
-          <li>Your server stands still while Virtax takes that moment. On our small test machine that was 9 to 24 seconds, far more than for a landing. Try it at a quiet hour first.</li>
+          <li>Your server stands still while Virtax takes that moment. On our small test machine that was 9 to 24 seconds for two or three copies, and 65 seconds for ten. That is far more than for a landing, so try it at a quiet hour first, and with few copies.</li>
           <li>Each copy may use as much memory as the server has, so the cluster needs that much free for each.</li>
         </ul>
         <p>This removes all of its copies, and leaves the server alone:</p>

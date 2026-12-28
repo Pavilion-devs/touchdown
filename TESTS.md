@@ -9,11 +9,11 @@ You can also click through all of them at [usetouchdown.xyz/tests](https://useto
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 165 landings | 5,218,536 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 167 landings | 5,277,124 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,544 kills | 1,540 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,380 in a row were right |
 | The same with a whole landing on real Virtax, and the new machine too | 144 kills | 139 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. Since all three are mended, 17 in a row were right |
-| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 113 times | 112 the same, 1 not compared because of a mistake in our first test |
-| A copy is taken in the middle of all that, and checked | 285 copies | All file systems clean, all confirmed writes there. 112 of them were started, with a sound database |
+| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 118 times | 117 the same, 1 not compared because of a mistake in our first test |
+| A copy is taken in the middle of all that, and checked | 301 copies | All file systems clean, all confirmed writes there. 112 of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test |
 <!-- end -->
 
 ## How long people wait
@@ -26,7 +26,7 @@ The longest that the clients went without an order, with a database that takes o
 | Debian 12 | 2.8, 3.0, 3.1, 3.3, 3.4, 3.7 s | 3.8, 4.0, 4.1, 4.2, 4.3, 4.4, 5.4, 6.2 s |
 | Debian 13 |  | 6.4, 7.4 s |
 | Ubuntu 22.04 | 4.9 s | 5.5, 5.9 s |
-| Ubuntu 24.04 | 2.6, 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
+| Ubuntu 24.04 | 2.6, 2.7, 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
 | Ubuntu 26.04 |  | 8.9, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
 | Debian 12, the shop in containers | 4.1 s | 7.7 s |
