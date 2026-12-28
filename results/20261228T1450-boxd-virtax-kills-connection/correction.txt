@@ -1,0 +1,2 @@
+Six rounds were asked for, and four were done. In the fifth, the connection from our lab's host to the machine that ran this test
+broke, and the test ended with it. It says nothing about Touchdown. Since then our tests go on by themselves when that happens.

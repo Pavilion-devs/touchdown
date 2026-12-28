@@ -1,0 +1,4 @@
+1 power 900 ms, after 'holding', and 24.0 s later touchdown had ended: old
+2 power 900 ms, after 'holding', and 19.9 s later touchdown had ended: old
+3 power 900 ms, after 'holding', and 19.8 s later touchdown had ended: old
+4 power 900 ms, after 'holding', and 22.1 s later touchdown had ended: old

@@ -1,0 +1,4 @@
+1 connection 7145 ms, after 'removed', and 0.0 s later touchdown had ended: new
+2 connection 2481 ms, after 'holding', and 4.5 s later touchdown had ended: old
+3 connection 7100 ms, after 'removed', and 0.1 s later touchdown had ended: new
+4 connection 1846 ms, after 'holding', and 4.5 s later touchdown had ended: old

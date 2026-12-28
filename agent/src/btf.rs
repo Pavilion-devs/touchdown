@@ -219,6 +219,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn this_kernel_is_understood() {
+        // Such a server is refused before it is copied.
+        if !std::path::Path::new("/sys/kernel/btf/vmlinux").exists() {
+            return eprintln!("this kernel says nothing of its types, so there is nothing to test here");
+        }
         let btf = Btf::of_this_kernel().unwrap();
         assert!(btf.place("request", "__sector", 8).unwrap() > 0);
         btf.expect_event("block_rq_complete", 3, "request").unwrap();

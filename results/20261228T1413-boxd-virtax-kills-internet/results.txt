@@ -1,0 +1,2 @@
+== Ubuntu 24.04.3 LTS, Linux 6.8.0-71-generic, 2 processors, 2090 MiB, 12G disk, 15.666 ms away
+      shop1: first round: 2899 MiB in 314.1 s

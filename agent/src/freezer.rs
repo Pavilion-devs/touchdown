@@ -41,6 +41,8 @@ pub struct Filesystems {
     hear: ChildStdout,
     /// Goes up before the writes are held, and is opened when they go on.
     pub fence: Option<Fence>,
+    /// The name of this agent, by which it and its watchdog know their fence from that of another landing.
+    pub own: String,
 }
 
 impl Filesystems {
@@ -48,9 +50,11 @@ impl Filesystems {
         let open = |at: &PathBuf| File::open(at).with_context(|| at.display().to_string());
         let frozen: Vec<&PathBuf> = server.mounts.iter().filter(|mount| mount.freezes).map(|mount| &mount.at).collect();
         ensure!(!frozen.is_empty(), "nothing on {} can be frozen", server.name);
+        let own =
+            fs::read_to_string("/proc/sys/kernel/random/uuid").context("a name for this agent")?.trim().to_owned();
         let mut watchdog = Command::new("/proc/self/exe");
         watchdog
-            .arg("watchdog")
+            .args(["watchdog", &own])
             .args(&frozen)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -76,6 +80,7 @@ impl Filesystems {
             say,
             hear,
             fence: None,
+            own,
         })
     }
 
@@ -185,7 +190,7 @@ fn lock_memory() -> Result<()> {
 }
 
 /// What the watchdog runs. It ends with the agent.
-pub fn watchdog(mounts: &[String]) -> Result<()> {
+pub fn watchdog(own: &str, mounts: &[String]) -> Result<()> {
     let filesystems: Vec<File> =
         mounts.iter().map(|at| File::open(at).with_context(|| at.clone())).collect::<Result<_>>()?;
     // The last to be ended when memory runs out, and never waiting for memory that was written to disk.
@@ -202,7 +207,7 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
             let _ = thaw(filesystem);
         }
         // Nobody would be served otherwise. This does nothing once the landing was committed.
-        let _ = fence::call_off();
+        let _ = fence::call_off(own);
     };
     say(DONE)?;
 
@@ -237,7 +242,7 @@ pub fn watchdog(mounts: &[String]) -> Result<()> {
         if io::stdin().read_exact(&mut message).is_err() {
             // The agent is gone. A landing that it was in the middle of is called off, unless it was committed.
             let_go();
-            return fence::settle(false).map(drop);
+            return fence::settle_own(own);
         }
         let time = u32::from_le_bytes(message[1..].try_into().unwrap());
         match message[0] {

@@ -77,6 +77,7 @@ bash touchdown/test/into-virtax.sh bin out
 | `company.sh` | The company's server |
 | `words.sh`, `agent.sh` | A move as a person sees it, and one by a coding agent |
 | `refused.sh` | Docker Hub refuses the image that our machines start from |
-| `internet.sh` | A server that is somewhere else. It needs one, and a key to it |
+| `forks.sh` | Running copies out of one moment of a server that has landed, and that nobody takes one for the server |
+| `internet.sh`, `internet-kills.sh` | A server that is somewhere else, landed or killed on the way. They need one, and a key to it |
 
 The other folders have tests of their own in `*/test`: copying disks that never stand still, the fence, and making a copy fit for Virtax. The commands' unit tests need no server: `cargo test -p touchdown`.

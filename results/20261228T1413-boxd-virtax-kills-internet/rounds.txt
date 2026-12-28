@@ -1,0 +1,1 @@
+1 power 1500 ms, after 'fence', and 29.7 s later touchdown had ended: lost

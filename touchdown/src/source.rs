@@ -116,6 +116,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_agent_hears_orders_and_leaves_nothing_behind() {
+        let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap();
+        let runs_nothing = |line: &str| line.contains(" /dev/shm ") && line.contains("noexec");
+        // SAFETY: a plain call.
+        if mounts.lines().any(runs_nothing) && unsafe { libc::geteuid() } != 0 {
+            return eprintln!("nothing may run from /dev/shm here, so this test needs root");
+        }
         let script = br#"#!/bin/sh
 printf '{"event": "%s", "files": "%s", "ssh": "%s"}\n' "$1" "$(ls /dev/shm /run | tr '\n' ' ')" "$SSH_CONNECTION"; read order; printf '{"event": "%s"}\n' "$order"
 "#;

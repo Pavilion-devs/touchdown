@@ -2,6 +2,7 @@
 //! turns each moment at which the copy is whole into a disk of its own. And it lands: it has a machine on Virtax take the
 //! old server's place.
 
+mod forks;
 mod hangar;
 mod landing;
 mod mcp;
@@ -68,6 +69,10 @@ const USAGE: &str = "usage:
   touchdown tell NAME ORDER
       gives a line, such as `rehearse`, `around` or `stop`, to a move that an agent began. With `land` it asks you first,
       and tells what comes of it
+  touchdown fork NAME [--copies NUMBER] [--open PORT]
+      starts running copies of a server that has landed, all out of one moment of it, with its memory, to try things on.
+      A copy has no way out, and only the ports that --open names lead to it. The server stands still for that moment.
+      With --end all its copies are removed
 
 SERVER is what ssh takes: USER@HOST, or a name from your ssh configuration. The user is root, or may use sudo without
 a password. The cluster is the one that VIRTAX_API and VIRTAX_API_KEY name.
@@ -84,6 +89,8 @@ options:
   --at-most MBIT    how many Mbit/s of SERVER's line the copy may take while people are served, as they come by the same line
                     (as many as there are). While SERVER is held, it takes all there is
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
+  --copies NUMBER   for `fork`: how many (1)
+  --end             for `fork`: removes them
   --take-back       for `settle`, when the new server is gone for good: has SERVER take over again, as it was then
   --from BLOCK      who may reach the receiver, such as 192.0.2.7/32 (everyone); may be given more than once
   --at ADDRESS      where SERVER reaches the cluster, if not at the address the cluster knows
@@ -137,6 +144,7 @@ async fn run() -> ExitCode {
         "approach" => approach(&options).await,
         "settle" => settle(&options).await,
         "visitors" => visitors(&options).await,
+        "fork" => fork(&options).await,
         _ => abort(&options).await,
     };
     if let Err(why) = ran {
@@ -241,6 +249,8 @@ struct Options {
     before: Option<String>,
     take_back: bool,
     way_on: bool,
+    copies: usize,
+    end: bool,
 }
 
 impl Options {
@@ -249,7 +259,7 @@ impl Options {
             bail!("what to do, and with which server?");
         };
         ensure!(
-            ["check", "approach", "settle", "visitors", "abort"].contains(&command.as_str()),
+            ["check", "approach", "settle", "visitors", "abort", "fork"].contains(&command.as_str()),
             "there is no command {command}"
         );
         ensure!(!of.starts_with('-'), "{command} needs to know with what first, and then come the options");
@@ -273,6 +283,8 @@ impl Options {
             before: None,
             take_back: false,
             way_on: true,
+            copies: 1,
+            end: false,
         };
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
@@ -281,9 +293,10 @@ impl Options {
                 "--brief" => options.brief = true,
                 "--take-back" => options.take_back = true,
                 "--no-way-on" => options.way_on = false,
+                "--end" => options.end = true,
                 _ => {}
             }
-            if ["--json", "--brief", "--take-back", "--no-way-on"].contains(&word.as_str()) {
+            if ["--json", "--brief", "--take-back", "--no-way-on", "--end"].contains(&word.as_str()) {
                 continue;
             }
             let value = rest.next().cloned().with_context(|| format!("{word} needs a value, or does not exist"))?;
@@ -312,14 +325,20 @@ impl Options {
                     ensure!(!value.contains('\n'), "--before is one line");
                     options.before = Some(value);
                 }
+                "--copies" => {
+                    options.copies = value.parse().context("--copies")?;
+                    ensure!((1..=50).contains(&options.copies), "--copies is from 1 to 50");
+                }
                 "--cpus" => options.wishes.cpus = Some(value.parse().context("--cpus")?),
                 "--memory" => options.wishes.memory = Some(value.parse().context("--memory")?),
                 _ => bail!("there is no option {word}"),
             }
         }
         ensure!(
-            !options.way_on || !options.open.iter().any(|open| open.udp && open.port == tunnel::PORT),
-            "UDP port {} is the one by which the old server passes people on: --no-way-on lands without that",
+            (!options.way_on && command != "fork")
+                || !options.open.iter().any(|open| open.udp && open.port == tunnel::PORT),
+            "UDP port {} is the one by which the old server passes people on. A copy must not have it, and a server only \
+             with --no-way-on, which lands without that",
             tunnel::PORT
         );
         let named = !["approach", "settle"].contains(&command.as_str()) || !options.name.is_empty();
@@ -391,6 +410,18 @@ async fn abort(options: &Options) -> Result<()> {
     let things = site::clear(&client, &options.of).await?;
     options.say(&json!({"event": "removed", "things": things}));
     Ok(())
+}
+
+async fn fork(options: &Options) -> Result<()> {
+    let client = Client::from_env().await?;
+    let name = &options.of;
+    if options.end {
+        let copies = forks::end(&client, name).await?;
+        options.say(&json!({"event": "ended_forks", "name": name, "copies": copies}));
+        return Ok(());
+    }
+    let say = |event: &Value| options.say(event);
+    forks::make(&client, name, options.copies, &options.open, options.range.as_deref(), &say).await
 }
 
 async fn settle(options: &Options) -> Result<()> {
@@ -600,6 +631,11 @@ fn rehearsed(number: usize, ended: Result<Rehearsed>) -> Value {
     }
 }
 
+/// How long the agent may take to pass people on, once the new server has opened.
+const PASSES_ON: Duration = Duration::from_secs(60);
+/// And how long to end after that.
+const ENDS: Duration = Duration::from_secs(5);
+
 /// What the next whole copy is for.
 enum Next {
     /// To be kept, under this name.
@@ -686,9 +722,17 @@ async fn fly(
                         match ended.await? {
                             Ended::Landed(landed) => {
                                 options.say(&landed);
-                                // It has nothing more to do than to write down that it is fenced.
-                                while let Ok(Some(event)) = agent.next().await {
+                                // It has nothing more to do than to write down that it is fenced, and to pass people on.
+                                let mut done = false;
+                                while let Ok(Ok(Some(event))) =
+                                    tokio::time::timeout(if done { ENDS } else { PASSES_ON }, agent.next()).await
+                                {
+                                    done |= event["event"] == "way_on" || event["event"] == "no_way_on";
                                     options.say(&event);
+                                }
+                                if !done {
+                                    // It was lost before that, or the connection to it.
+                                    landing::moved(&options.way(), program, &|event| options.say(event)).await;
                                 }
                                 return Ok(());
                             }
@@ -784,6 +828,7 @@ async fn land(
         tunnel: rehearsals.tunnel.as_ref(),
         longest: options.pause,
         call_off: call_off.subscribe(),
+        fence: None,
         say: &|event| options.say(event),
     };
     let mut landing = std::pin::pin!(landing.run());
@@ -827,6 +872,12 @@ mod tests {
         let options = read("settle root@old --name shop --take-back --json --pause 5 --open 80").unwrap();
         assert!(options.take_back && options.json && options.open.len() == 1);
         assert_eq!(options.pause, Duration::from_secs(5));
+        let options = read("fork shop --copies 3 --open 80 --open 22").unwrap();
+        assert_eq!((options.of.as_str(), options.copies, options.end, options.open.len()), ("shop", 3, false, 2));
+        assert!(read("fork shop --end").unwrap().end);
+        assert!(read("fork shop --copies 0").is_err());
+        // Whoever has this port of a copy could speak to it as if it were the server.
+        assert!(read(&format!("fork shop --no-way-on --open {}/udp", tunnel::PORT)).is_err());
     }
 
     #[test]

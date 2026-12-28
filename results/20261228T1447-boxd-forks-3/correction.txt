@@ -1,0 +1,2 @@
+What this run shows: the first copies made by `touchdown fork`. The one line that says FAILED is a mistake of the test. The
+command refused to make more copies, as it should, and so ended with an error. The test took that error for its own.

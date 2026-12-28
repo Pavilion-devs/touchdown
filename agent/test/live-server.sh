@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies the boot disk of a running server that takes orders into PostgreSQL, from inside that server, and starts the
-# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04 [way-on [road]]
-# With `way-on` only that part of it.
+# copy as a second one.   live-server.sh BIN_DIR OUT_DIR debian-12|ubuntu-22.04|ubuntu-24.04 [way-on [road] | early]
+# With `way-on` or `early` only that part of it.
 # Needs KVM, qemu, mtools, dosfstools and 20 GB. The server is a virtual machine made from the distribution's image.
 set -uo pipefail
 BIN=$(realpath "$1"); mkdir -p "$2"; O=$(realpath "$2"); WHICH=$3; ONLY=${4:-}; W=$(mktemp -d /var/tmp/td.XXXX); R=$O/results.txt; : > "$R"
@@ -54,7 +54,8 @@ for i in 1 2; do
     set -- $(cat /sys/block/$D/stat); echo "discards: ${12} requests, ${13} more merged into them, $((${14} / 2048)) MiB"' 2>&1 | tail -1)"
   sleep 1; before=$(confirmed); echo cut >&3; C=$(event cut 60 $i) || fail "cut $i"; cp --sparse=always "$W/copy.raw" "$W/new.raw"; echo go >&3
   server new "$W/new.raw" 2223 || fail "the copy did not start"
-  got=$(new "cd /; su postgres -c \"psql -qAt -c 'create extension amcheck' -c \\\"select bt_index_check('orders_pkey', true)\\\" -c 'select count(*) from orders where id <= $before'\"" 2> "$O/check.err" | tail -1)
+  # It lost its power, as far as the database knows, and first goes through what it had written down.
+  got=$(new "cd /; for n in \$(seq 120); do su postgres -c 'pg_isready -q' && break; sleep .5; done; su postgres -c \"psql -qAt -c 'create extension amcheck' -c \\\"select bt_index_check('orders_pkey', true)\\\" -c 'select count(*) from orders where id <= $before'\"" 2> "$O/check.err" | tail -1)
   units=$(new 'systemctl is-system-running --wait; systemctl --failed --no-legend --plain' 2>/dev/null | tr '\n' ' ')
   [ "$got" = "$before" ] || fail "the copy has $got of $before confirmed orders; $(cat "$O/check.err")"
   ok "cut $i: the copy starts, has all $before confirmed orders, database sound, system $units"; say "      writes held for $(printf %.0f "$(of "$C" frozen_ms)") ms, $(of "$C" left) chunks left, try $(of "$C" tries)"
@@ -65,5 +66,5 @@ cmp "$W/old.raw" "$W/copy.raw" && ok "landing: orders held for $(printf %.0f "$(
 echo thaw >&3; C=$(event thawed 10) || fail "thaw"; [ "$(of "$C" held)" = True ] && moving && ok "called off: the old server takes orders again, $(confirmed) so far" || fail "the old server did not go on"
 fi
 . "$(dirname "$0")/fence.sh"
-. "$(dirname "$0")/way-on.sh"
+[ "$ONLY" = early ] || . "$(dirname "$0")/way-on.sh"
 say "PASSED"

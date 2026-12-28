@@ -9,17 +9,37 @@ The [README](../README.md) says what Touchdown does. This page is about the prob
 | [`agent/src/copier_tests.rs`](../agent/src/copier_tests.rs) | Writes to that disk at the worst moments |
 | [`agent/src/fence.rs`](../agent/src/fence.rs) | Sees to it that the two servers never both serve |
 
+## A landing, step by step
+
+Each step says who serves, and what happens if everything is killed right there.
+
+| Step | The old server | On Virtax | If it all ends here |
+|---|---|---|---|
+| Wait | Serves | A machine starts from a boot disk of its own, uses all its memory once, and waits without the server's disk (`create_efi`, `machine.console`) | The old server goes on. The machine is removed |
+| Hold | Lets nobody in and writes nothing. The last blocks go over | The receiver reads back what it wrote last, and both sides compare the hash of the whole copy | The old server goes on. The watchdog sees to that. After a loss of power it comes back closed, and Touchdown or `settle` opens it |
+| Copy | Held | The receiver's disk is copied in an instant (`disk.copy`) and plugged into the waiting machine (`machine.plug`) | The same |
+| Start | Held | The fitter changes the copy, and the server starts. It has to have all that it had in the rehearsal, and answer on every port | The same |
+| **Commit** | One entry in its kernel turns to *committed*. From here on it never serves again | Nobody can reach the new machine yet | The new server is the one. `settle` asks the old server, and opens the new one |
+| Open | Closed for good | The machine is marked as the server, and only then do the public ports lead to it (`machine.update`, `port.point`) | The same |
+| Pass on | Leads everyone who still comes to the new server | Its tunnel answers at a public port of its own | The old server does this by itself |
+
+So everything above the commit can be called off, and nothing below it can. Whoever asks later, asks the old server's kernel, as only that knows.
+
 ## A disk that is written to all the time cannot just be copied
 
 Its blocks come from different moments. Every copy that starts, also in a rehearsal, begins from one moment at which writes were held and all blocks were there. Before it starts, both sides compare hashes of every 64 KiB.
 
 ## The kernel may skip a program that watches it
 
-It does so when an interrupt comes in the middle of one: 506 times in one of our test runs. One missed write is a broken database. So each program is attached three times, a disk that hides its writes is refused at the start, and the agent keeps reading the whole disk again to look for a write that nobody told it of.
+It does so when an interrupt comes in the middle of one: 506 times in one of our test runs. One missed write is a broken database. So each program is attached three times, the agent first writes a small file and refuses a disk whose kernel does not report that write, and the agent keeps reading the whole disk again to look for a write that nobody told it of.
 
 ## Two live copies are worse than none
 
-One entry in the old server's kernel decides, and it takes only the first answer: *committed* or *called off*. The old server lets nobody in from before the last block is sent until the answer is there. An order that arrives late does nothing. The new machine is marked as the server on Virtax before anything can reach it, so whoever cleans up after a crash knows which of the two may have served. After a loss of power in the middle, the old server comes back closed and says that it does not know how it ended.
+One entry in the old server's kernel decides, and it takes only the first answer: *committed* or *called off*. The old server lets nobody in from before the last block is sent until the answer is there. An order that arrives late does nothing. The new machine is marked as the server on Virtax before anything can reach it, so whoever cleans up after a crash knows which of the two may have served. After a loss of power in the middle, the old server comes back closed and says that it does not know how it ended. Touchdown knows, as only Touchdown lets people reach the new one, and opens the old one again.
+
+We had that last part wrong until we pulled the plug on a rented server in the middle of a landing. Touchdown had cleaned up on Virtax without asking the old server first, so nobody could tell any more, and a person had to decide.
+
+A review of that repair found something worse that no test had met. Several can be at the fence at once: two landings of one server by mistake, their watchdogs, and whoever asks how it ended. One of them finds no fence and starts to clean up. Its first step is on the disk, which another landing has just begun to hold. So it waits, and goes on when that landing is done, with taking away the fence of a server that has moved. Now one at a time puts a fence in place or takes one away, and each fence says whose it is. Deciding, and letting the server go on, never wait for anybody.
 
 ## A held server must never stay held
 
@@ -53,4 +73,8 @@ The landing is the first time that anything is written to the old server: a smal
 
 ## Ten servers out of one
 
-From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](../results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. Taking that moment kept the people of the server waiting for up to 7.8 s. None of the ten started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile. So many servers need a Virtax that may promise more memory than it has. Since 0.1.25 it only does so when told to (`overcommit` in its configuration).
+From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](../results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. None of the ten started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile. So many servers need a Virtax that may promise more memory than it has. Since 0.1.25 it only does so when told to (`overcommit` in its configuration).
+
+That is now a command, `touchdown fork`. What is hard about it is what such a copy is: it doesn't know that it is one. It has the server's keys, also those of the tunnel by which the old server leads people on. If it could send a single packet there, the old server would take it for the new one, and people would order from a copy. So its network has no way out from the first moment on, no option changes that, and the tunnel's port can't be opened on it. [The test](../results/20261228T1447-boxd-forks-3/results.txt) tries to reach others from inside a copy, sends a hundred people to the old address meanwhile, and looks for their orders in the copy.
+
+The server stands still while Virtax takes that moment: 9.4 s in this test, for a server with 1 GB of memory, on storage inside a machine inside a machine.

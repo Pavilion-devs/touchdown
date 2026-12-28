@@ -15,6 +15,10 @@
 //! That entry goes with the server's memory. Once committed it is also written to the disk, but the server may lose its
 //! power in the moment before that. A server that starts with a fence and finds no such mark does not know how it ended,
 //! and says so. Then it is up to `touchdown` to make sure that nobody else serves before it has the fence taken away.
+//!
+//! Several may be at it at once: the agents of two landings, their watchdogs, and whoever asks how it ended. So a fence is
+//! put in place and taken away by one at a time (`only_one`), and each says whose it is. Neither is needed to decide, nor to
+//! let the server's writes go on, as those must never wait for anybody.
 
 use std::fs;
 use std::io::Write;
@@ -48,6 +52,10 @@ const WAY_UNIT: &str = FENCE[4];
 const WAY: &str = "/etc/touchdown-fence/way.json";
 /// There once a landing was committed, for the next start of the server.
 const MARK: &str = "/etc/touchdown-fence/committed";
+/// Whose fence it is that goes up at the next start.
+const OF: &str = "/etc/touchdown-fence/of";
+/// In memory, as a file on the disk could not be opened while that is held.
+const ONE: &str = "/run/touchdown-fence.lock";
 
 /// What `RAISED` is when the fence was put up at the server's start. For the programs it is as good as any but nought.
 const AT_START: u32 = 2;
@@ -113,10 +121,25 @@ pub struct Fence {
     decision: HashMap<MapData, u32, u32>,
 }
 
+/// Until this is dropped, nobody else puts a fence in place or takes one away. Else one who finds none and then cleans up
+/// could take away one that came in between, and after a wait for the disk even one of a server that has moved.
+pub fn only_one() -> Result<fs::File> {
+    const LONGEST: Duration = Duration::from_secs(20);
+    let one = fs::File::create(ONE).context(ONE)?;
+    let began = Instant::now();
+    while let Err(why) = one.try_lock() {
+        ensure!(matches!(why, fs::TryLockError::WouldBlock), "{ONE}: {why}");
+        ensure!(began.elapsed() < LONGEST, "another landing puts up its fence on this server, or takes it away");
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(one)
+}
+
 impl Fence {
     /// Puts it in place, open. `ssh` is what sshd says of the connection that may still come when it is up, and `receiver`
-    /// where the last blocks go. `far` is where the tunnel to the new server leads, if there is one.
-    pub fn build(ssh: &str, receiver: &[SocketAddr], far: Option<SocketAddr>) -> Result<Self> {
+    /// where the last blocks go. `far` is where the tunnel to the new server leads, if there is one, and `of` says whose
+    /// fence it is.
+    pub fn build(ssh: &str, receiver: &[SocketAddr], far: Option<SocketAddr>, of: Option<&str>) -> Result<Self> {
         let friend = Friend::read(ssh)?;
         ensure!(
             !Path::new(PINS).exists(),
@@ -134,6 +157,8 @@ impl Fence {
             .context("loading the fence into the kernel")?;
         fs::create_dir(PINS).with_context(|| format!("{PINS}: is the kernel's own filesystem for this there?"))?;
         let built = (|| {
+            // Nothing but folders and what belongs to the kernel can be kept there.
+            of.map_or(Ok(()), |of| fs::create_dir(Path::new(PINS).join(of))).context("saying whose fence it is")?;
             for name in ["RAISED", "SEEN", "DECISION", UNSAID] {
                 let map = programs.map_mut(name).with_context(|| format!("the fence has no map {name}"))?;
                 map.pin(Path::new(PINS).join(name)).with_context(|| format!("keeping {name}"))?;
@@ -184,7 +209,10 @@ impl Fence {
 
     /// Puts it up or opens it, for as long as nothing is decided.
     pub fn raise(&mut self, up: bool) -> Result<()> {
-        ensure!(!up || self.undecided(), "the landing was called off, as the server had been held for too long");
+        ensure!(
+            !up || self.undecided(),
+            "the landing was called off: somebody asked how it ended, or the server had been held for too long"
+        );
         if up {
             // Of an earlier try, after which this server went on. So whoever knocked then got in here, and what was not said
             // was said again. Now, and not when that ended, as a processor may have been in the middle of adding to it.
@@ -202,6 +230,11 @@ impl Fence {
 
     fn undecided(&self) -> bool {
         matches!(self.decision.get(&0, 0), Err(MapError::KeyNotFound))
+    }
+
+    /// Whether somebody has decided. The agent hears of it from nobody else, and must not hold the server any longer then.
+    pub fn decided(&self) -> bool {
+        !self.undecided()
     }
 
     /// Whether it was put up at the server's start, and nobody has decided since.
@@ -233,14 +266,19 @@ pub fn unsaid() -> Result<HashMap<MapData, [u32; 10], [u32; 5]>> {
     Ok(Map::HashMap(MapData::from_pin(Path::new(PINS).join(UNSAID)).context(UNSAID)?).try_into()?)
 }
 
-/// Calls a landing off that is under way, if there is one that was not decided. This touches nothing on the disk, so the
-/// watchdog can do it while that stands still.
-pub fn call_off() -> Result<()> {
+/// Calls this agent's landing off, if there is one that was not decided. This touches nothing on the disk, so the watchdog
+/// can do it while that stands still.
+pub fn call_off(own: &str) -> Result<()> {
     match Fence::there()? {
-        Some(fence) if fence.unsure()? => Ok(()),
+        Some(_) if !is_of(own) => Ok(()),
         Some(mut fence) => fence.decide(Decision::CalledOff).map(drop),
         None => Ok(()),
     }
+}
+
+/// Whether the fence that is in place is the one of this agent.
+fn is_of(own: &str) -> bool {
+    Path::new(PINS).join(own).exists()
 }
 
 /// Takes the fence away, and before it what passes people on, as they are to come to this server again. What holds the
@@ -252,7 +290,7 @@ fn unpin() -> Result<()> {
     let first = ["fence_in", "fence_out"].map(|name| Path::new(PINS).join(name));
     let rest: Vec<_> = fs::read_dir(PINS).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     for path in first.iter().chain(&rest) {
-        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(path).or_else(|_| fs::remove_dir(path));
     }
     match fs::remove_dir(PINS) {
         Err(why) if Path::new(PINS).exists() => Err(why).context(PINS),
@@ -262,7 +300,7 @@ fn unpin() -> Result<()> {
 
 /// Has the server put up a fence when it starts, until the landing is called off, and pass people on once it was
 /// committed. This goes to the disk, so it has to be done before the server is held.
-pub fn keep(ssh: &str, end: Option<&End>) -> Result<()> {
+pub fn keep(ssh: &str, end: Option<&End>, of: &str) -> Result<()> {
     Friend::read(ssh)?;
     // To systemd a percent sign means something else.
     let ssh = ssh.replace('%', "%%");
@@ -281,6 +319,7 @@ pub fn keep(ssh: &str, end: Option<&End>) -> Result<()> {
         Ok(file.sync_all()?)
     };
     write(&format!("{KEPT}/agent"), &fs::read("/proc/self/exe")?, 0o700)?;
+    write(OF, of.as_bytes(), 0o644)?;
     write(UNIT, unit.as_bytes(), 0o644)?;
     fs::create_dir_all(Path::new(WANTED).parent().context("no folder")?)?;
     if fs::symlink_metadata(WANTED).is_err() {
@@ -303,6 +342,11 @@ pub fn keep(ssh: &str, end: Option<&End>) -> Result<()> {
         symlink(WAY_UNIT, WAY_WANTED)?;
     }
     Ok(())
+}
+
+/// Whose fence it is that the server has kept: the agent that put it up, and the name of its move if there is one.
+pub fn whose() -> String {
+    fs::read_to_string(OF).unwrap_or_default()
 }
 
 /// How to pass people on, if that is wanted on this server.
@@ -338,7 +382,7 @@ pub fn remember() -> Result<()> {
 pub fn at_start(ssh: &str) -> Result<()> {
     // Better a fence that keeps the tunnel out than none.
     let far = kept().ok().flatten().and_then(|end| way::far(&end).ok());
-    let mut fence = Fence::build(ssh, &[], far)?;
+    let mut fence = Fence::build(ssh, &[], far, None)?;
     fence.raised.set(0, &AT_START, 0)?;
     if Path::new(MARK).exists() {
         fence.decide(Decision::Committed)?;
@@ -349,6 +393,7 @@ pub fn at_start(ssh: &str) -> Result<()> {
 /// For when it is known that another serves in this server's place, and this one may not have heard of it, as it lost its
 /// power in the moment after that was decided.
 pub fn moved() -> Result<()> {
+    let _one = only_one()?;
     if !Path::new(KEPT).exists() {
         bail!("this server was not about to move, or was told that it stays");
     }
@@ -377,6 +422,11 @@ pub enum Settled {
 /// Finds out how a landing ended whose end nobody heard of, and calls it off if it did not. With `alone` it is known that
 /// nobody serves in this server's place, and it goes back to work whatever was decided.
 pub fn settle(alone: bool) -> Result<Settled> {
+    let _one = only_one()?;
+    settle_now(alone)
+}
+
+fn settle_now(alone: bool) -> Result<Settled> {
     if !alone {
         match Fence::there()? {
             Some(fence) if fence.unsure()? => return Ok(Settled::Unsure),
@@ -400,6 +450,21 @@ pub fn settle(alone: bool) -> Result<Settled> {
     forget()?;
     unpin()?;
     Ok(Settled::Stays)
+}
+
+/// The same for the agent of a landing and its watchdog, which leave the fence of another landing alone.
+pub fn settle_own(own: &str) -> Result<()> {
+    let _one = only_one()?;
+    match Fence::there()? {
+        Some(_) if !is_of(own) => Ok(()),
+        // They were there since before it, so the server did not start again: somebody else has called the landing off.
+        // What may be left of it on the disk would look like a loss of power, and close the server at its next start.
+        None if !Path::new(MARK).exists() => {
+            forget()?;
+            unpin()
+        }
+        _ => settle_now(false).map(drop),
+    }
 }
 
 #[cfg(test)]

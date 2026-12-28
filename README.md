@@ -34,13 +34,22 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 
 ## What it does
 
-- **Copies a server that never stands still.** eBPF programs in the old server's kernel see every write, so after the first round only changes are sent. Nothing has to be installed beforehand, and the server doesn't restart.
+- **Copies a server while people use it.** After the first round only changes are sent. Nothing has to be installed beforehand, and the server doesn't restart.
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
-- **Lands in seconds.** The new machine starts early and waits for your server's disk. The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into the running machine.
-- **Never two servers at once.** One entry in the old server's kernel decides who serves, and it takes only the first answer. We killed something in the middle of a landing more than 1,600 times to check that.
+- **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Gets you what the old host couldn't do.** In one test, Virtax made ten more running servers out of one moment of a server that had just landed, memory included. All ten ran after 2.9 s; the first one's people waited up to 7.8 s for that moment. [More about it](docs/ENGINEERING.md#ten-servers-out-of-one).
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. [In one test](results/20261228T1447-boxd-forks-3/results.txt) three copies ran 0.4 s after that moment was kept. Keeping it took 9.8 s on our small test machine, and people waited meanwhile.
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
+
+## What's hard about it
+
+- **The disk never stands still.** eBPF programs in the old server's kernel see every write. The kernel may skip such a program, and did so 506 times in one of our runs. So each is attached three times, and the agent keeps looking for a write that nobody told it of.
+- **There must never be two servers.** One entry in the old server's kernel decides who serves, and it takes only the first answer. We killed something in the middle of a landing more than 1,600 times to check that.
+- **Starting a server takes long, and nobody should wait for it.** The new machine starts early, runs the old server's own kernel, and has already used all its memory once. It then stands at the line where it mounts the disk that it doesn't have yet.
+- **People are in the middle of something.** An answer that the old server gives while it's held must not get out, as that order could be missing on the new one. So Touchdown ends each open connection exactly where it stood, and keeps the first packet of everyone who comes during the pause.
+- **A held server must never stay held.** A watchdog lets it go, even when the agent dies by `kill -9`.
+
+What we did about each of these, and what we got wrong at first, is in [docs/ENGINEERING.md](docs/ENGINEERING.md).
 
 ## Try it
 
@@ -72,7 +81,13 @@ claude mcp add touchdown -e VIRTAX_API="$VIRTAX_API" -e VIRTAX_API_KEY="$VIRTAX_
 
 It can check, copy, rehearse and fix, but it can't land: Touchdown wants you to type the name of the move, in your agent's program or, if that can't show you the question, in a terminal. That holds back an agent that uses these tools. One that may run any command on your computer also has your keys within reach, so read what it wants to run.
 
-**Build it yourself** with Rust 1.100, `bpf-linker` and the musl target; the [workflow](.github/workflows/release.yml) shows every step. The command's own tests need no server: `cargo test -p touchdown`.
+**Build it yourself.** The command's own tests need no server, only [rustup](https://rustup.rs), which gets the right Rust by itself:
+
+```bash
+cargo test -p touchdown
+```
+
+All of it is built on Linux. That also takes `bpf-linker` and a nightly Rust for the kernel programs, and GRUB and mtools for the small boot disk: the [workflow](.github/workflows/release.yml) shows every step.
 
 ## How it works
 
@@ -85,8 +100,6 @@ The diagram is a real Excalidraw file: open [`site/drawings/parts.excalidraw`](s
 3. **Land.** The old server is fenced and held, the last blocks go over, and the waiting machine gets its disk. Once everything that ran before runs again, the old server is closed for good and serves nobody itself any more.
 4. **Lead people on.** The old server only passes on whoever still comes to its address. `touchdown visitors` lists them, so you know when to switch the old one off.
 
-What was hard about this, and what we did, is in [docs/ENGINEERING.md](docs/ENGINEERING.md).
-
 ### What we use of Virtax, and why
 
 | Step | Virtax feature | Why |
@@ -96,7 +109,8 @@ What was hard about this, and what we did, is in [docs/ENGINEERING.md](docs/ENGI
 | Land | Plugging a disk into a running machine | Nearly all of a server's start is over before the old one is held. |
 | Open the door | Public ports that point somewhere else | The new server's address is known from the start, and people reach it only once it serves. |
 | Clean up after a crash | Labels | They say which machine is the server, so nothing has to be remembered on your computer. |
-| Drive it all | The Rust SDK | One program, with no scripts in between. |
+| Try things on a copy | Points: one moment of a machine, with its memory, that others start from | `touchdown fork` makes running copies of the server that landed. |
+| Drive it all | The Rust SDK | Touchdown calls Virtax directly, and hears from it when something is ready. |
 
 ### What it changes
 
@@ -111,7 +125,7 @@ What was hard about this, and what we did, is in [docs/ENGINEERING.md](docs/ENGI
 - **Touchdown is killed, or your connection drops:** a watchdog lets the old server go on by itself. `touchdown settle` then brings both sides to one end.
 - **The old server can't reach Virtax any more:** within 20 seconds the landing is called off, and the old server goes on.
 - **The new server doesn't come up as it did in the rehearsal:** the old one goes on, and you're told why. A landing that isn't through after 60 seconds, or what you set with `--pause`, is called off.
-- **The old server loses its power halfway:** it comes back closed and says that it doesn't know how the landing ended. `touchdown settle` finds out.
+- **The old server loses its power halfway:** it comes back closed, as it can't know whether the new one serves. Touchdown does know, and opens it again. If Touchdown is gone too, `touchdown settle` does that.
 - **The new server is lost for good later on:** `touchdown settle --take-back` has the old one serve again, as it was when you landed.
 - **Docker Hub refuses the small image our machines start from:** Touchdown says so after a minute, cleans up, and names another registry.
 
@@ -132,7 +146,7 @@ A server that takes orders all the time is moved into real Virtax, and every con
 | Everything | 456 test runs, 2,854 checks passed and 119 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
-"Ended right" means that exactly one server had the say, with every confirmed order. After a loss of power, a person has to tell the old one.
+"Ended right" means that exactly one server had the say, with every confirmed order. In the lab there is no Virtax to ask, so after a loss of power the test tells the old server itself.
 
 ### Reproduce it
 
@@ -159,6 +173,7 @@ Copying a disk while it changes and sending only the changes is old: DRBD does i
 - **Tested systems only.** Debian 12 and 13, and Ubuntu 22.04, 24.04 and 26.04, on x86-64, with ext4 on one disk, on partitions or on LVM as Ubuntu Server's installer sets it up. XFS, RAID, encrypted disks, and LVM volumes that have a snapshot or lie on several disks are refused at the start, with the reason.
 - **Swap has to be off** on the old server while it's copied.
 - **The old server has to stay on** for as long as people come to its address. They're led on by IPv4 only.
+- **After a landing, SSH to the old server works only from the address you moved it from.** Everyone else gets to the new one. If your address changes, only the hosting company's console gets you there.
 - **Forwarded traffic isn't fenced.** That's what the old server only passes on for others, such as virtual machines on it.
 - **Very busy disks mean a longer pause.** What a server writes faster than its line can carry has to go over while people wait.
 

@@ -1,0 +1,13 @@
+What this run showed, and what we changed. It was stopped after its first round, to mend that.
+
+The old server, a rented one in Amsterdam, was started again by its kernel at once in the middle of a landing, which is the
+nearest to pulling its plug. It came back closed, as it should, since it cannot know whether the new server serves.
+
+But Touchdown had only seen its connection end. It removed the new machine from Virtax and said that the old server goes on,
+without having asked it. After that nothing on Virtax told any more how the landing had ended, so `touchdown settle` rightly
+refused to open the old server by itself. A person had to say --take-back. Nothing was lost, but nobody was served until then.
+
+Touchdown knows better: nobody can reach the new server before Touchdown lets them, and it had not come to that. Now it asks
+the old server for as long as that may take to come back, removes the new machine first, and then has the old one open again.
+The next run, 20261228T1430-boxd-virtax-kills-internet, is the same loss of power with that: 34.5 s later the old server
+serves, and nobody had to decide anything.

@@ -42,14 +42,27 @@ echo land >&3; E=$(event landed 200) || fail "the landing"; U=$(event unheard 1)
 flows 200 || fail "nobody is served"; ok "nobody heard the old server's answer ($(of "$U" why)), it was asked again, and the new one serves"; judge
 [ "$(old '[ -e /etc/touchdown-fence/committed ] && echo fenced')" = fenced ] || fail "the old server is not fenced for good"
 S=$(tm settle root@203.0.113.2 --name store | grep settled) && [ "$(of "$S" server)" = new ] && [ "$(left store)" = 0 ] && flows && ok "settle after that changes nothing" || fail "settle: $S"
-tm settle root@203.0.113.2 --name store --take-back > "$O/take-back.txt" 2>&1 && fail "the old server was taken back while the new one serves"; judge
+tm settle root@203.0.113.2 --name store --take-back > "$O/take-back.txt" 2>&1 && fail "the old server was taken back while the new one serves"
+for more in "" --take-back; do tm settle root@203.0.113.2 --name other $more > "$O/other.txt" 2>&1 && fail "settle under another name does something"; grep -q "name store" "$O/other.txt" || fail "settle under another name: $(cat "$O/other.txt")"; done
+flows && ok "settle under the name of another move changes nothing, and says which move closed the old server"; judge
 
 say "== the new server is lost for good, and the old one takes over again"
 M=$(vx machine list --label touchdown-server=store --json | jq -r '.. | .id? // empty'); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null; rm "$W/new-url"
 tm settle root@203.0.113.2 --name store > "$O/settle.txt" 2>&1 && fail "the old server should not take over by itself"; grep -q take-back "$O/settle.txt" || fail "settle: $(cat "$O/settle.txt")"
 S=$(tm settle root@203.0.113.2 --name store --take-back) && [ "$(of "$S" server)" = old ] || fail "taking back: $S"; sudo pkill -f test/client.py; clients; unharmed "taken back"; ok "it does not do so unasked, and with --take-back it serves as before"
 
+[ "$(vx port list --label touchdown-server=store --json | jq '[.. | .id? // empty] | length')" = 0 ] && ok "and its public ports are given back" || bad "it still has public ports: $(vx port list)"
+
+say "== the agent on the old server is killed just after that one was closed for good, and before it leads anybody on"
+LINE=; approach fourth --open 80 --open 22; PORT=$(at 22); PORT=${PORT##*:}
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+old 'until [ -e /etc/touchdown-fence/committed ]; do sleep .01; done; pkill -9 -f "^/proc/self/fd/9 copy" && echo killed' > "$O/agent.txt" 2>&1 & KILLER=$!; WAS=$(old 'cat /proc/sys/kernel/random/boot_id')
+echo land >&3; E=$(event landed 200) || fail "the landing"; steps "$E"; V=$(event way_on 60) || fail "nobody is led on: $(tail -3 "$O/events.txt")"; wait $T || fail "touchdown did not end well"; wait $KILLER; grep -q killed "$O/agent.txt" || fail "the agent was not killed: $(cat "$O/agent.txt")"
+IS=; for _ in $(seq 40); do IS=$(in_world curl -s -m 2 -o /dev/null -D - "http://$OLD_AT/" -d '' | tr -d '\r' | sed -n 's/^X-Start: //p'); [ -n "$IS" ] && break; sleep .5; done
+[ -n "$IS" ] && [ "$IS" != "$WAS" ] && [ "$(of "$V" met)" = true ] && ok "Touchdown starts another, and who comes to the old address is served by the new server" || fail "the old address leads to '$IS': $V"
+M=$(vx machine list --label touchdown-server=fourth --json | jq -r '.. | .id? // empty'); vx machine stop "$M" --force --wait > /dev/null; vx machine remove "$M" --disks all > /dev/null; tm settle root@203.0.113.2 --name fourth --take-back > "$O/take-back.txt" 2>&1 || fail "taking back: $(cat "$O/take-back.txt")"
+
 say "== told to stop in the middle of a rehearsal"
-LINE=; approach third; echo rehearse >&3; event rehearsing 120 > /dev/null || fail "the rehearsal"; sleep 12; t=$(now); echo stop >&3; wait $T || fail "touchdown did not end well"
+approach third; echo rehearse >&3; event rehearsing 120 > /dev/null || fail "the rehearsal"; sleep 12; t=$(now); echo stop >&3; wait $T || fail "touchdown did not end well"
 [ "$(left third)" = 0 ] && ok "all is gone from Virtax $(since "$t") s later" || fail "$(left third) things are left: $(vx machine list; vx disk list; vx network list)"; unharmed "stopped"
 end

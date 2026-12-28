@@ -56,6 +56,7 @@ pub fn in_words(event: &Value) -> Option<String> {
             number("seconds")
         ),
         "link_back" => format!("the old server reaches the receiver on Virtax again, after {:.0} s", number("seconds")),
+        "left_over" => format!("not all is as it should be on Virtax: {}", text("why")),
         "unheard" => format!("the old server did not answer ({}), and is asked again", text("why")),
         "landed" => {
             let steps = event["steps"].as_object().into_iter().flatten();
@@ -114,13 +115,21 @@ pub fn in_words(event: &Value) -> Option<String> {
         }
         "went_around" => format!("went around, and the old server goes on: {}", text("why")),
         "unsettled" => format!(
-            "nobody serves now. It is not known whether the landing was done: {}\n  nothing was thrown away. `touchdown \
-             settle` finds out from the old server, and ends it either way",
+            "it is not known how the landing ended: {}\n  nothing was thrown away. If the old server does not serve by \
+             itself, `touchdown settle` finds out from it, and ends it either way",
             text("why")
         ),
         "started_again" => "the new server did not run, and was started again".into(),
         "settled" if text("server") == "new" => "the landing was done: the new server serves".into(),
-        "settled" => "the landing was called off: the old server serves".into(),
+        "settled" => {
+            let disks = list(&event["disks"], ", ", |disk| Some(disk.as_str()?.to_owned()));
+            let kept = if disks.is_empty() {
+                disks
+            } else {
+                format!("\n  what the new server had is still on Virtax, on {disks}")
+            };
+            format!("the landing was called off: the old server serves{kept}")
+        }
         "thawed" if event["held"] == true => "the old server goes on".into(),
         "thawed" => "the old server had been let go before, so what landed is not its last state".into(),
         "rehearsing" => "rehearsing: the copy is fitted and started, which takes a minute or so".into(),
@@ -128,6 +137,19 @@ pub fn in_words(event: &Value) -> Option<String> {
         "before" => format!("what is to run before a cut took {:.1} s", number("seconds")),
         "unable" => format!("no copy was made: {}", text("why")),
         "ignored" => format!("`{}` was not done, as something else goes on, or it is not understood", text("order")),
+        "captured" => format!(
+            "one moment of {} is kept, with its memory, after {:.1} s. Its copies start from there",
+            text("name"),
+            number("seconds")
+        ),
+        "forked" => {
+            let open = list(&event["open"], "", |open| {
+                Some(format!("\n  port {} is at {}", open["port"], open["at"].as_str()?))
+            });
+            format!("{} runs after {:.1} s, with no way out{open}", text("name"), number("seconds"))
+        }
+        "ending_forks" => format!("stopping, and removing the copies of {}", text("name")),
+        "ended_forks" => format!("{} copies of {} are gone", event["copies"], text("name")),
         "removed" => format!("removed {} things from Virtax", number("things")),
         "failed" => format!("failed: {}", text("why")),
         _ => return None,

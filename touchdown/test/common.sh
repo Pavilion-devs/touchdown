@@ -10,7 +10,7 @@ end(){ [ -z "$BAD" ] || fail "not all of it went well"; say "PASSED"; }
 trap 'exec 3>&-; sleep 1; pkill -f "vx machine console"; sudo pkill -f test/client.py; kill $(jobs -p) 2>/dev/null; sudo pkill -F "$W/old.pid" 2>/dev/null; sudo rm -rf "$W"; sweep' EXIT
 sweep(){ for m in $(vx machine list --json | jq -r ".. | .id? // empty"); do vx machine stop "$m" --force --wait; vx machine remove "$m" --disks all; done > /dev/null 2>&1; } # a server that landed stays, and the next test wants its name
 KEY="-i $W/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15"
-OLD_AT=203.0.113.2 OLD_PORT=2222 FROM=203.0.113.2 FOLK=world # where the old server is and calls from, and where the clients live
+OLD_AT=203.0.113.2 OLD_PORT=2222 FROM=203.0.113.2 FOLK=world SHOP=80 # where the old server is and calls from, where the clients live, and the port for them
 old(){ ssh $KEY -p $OLD_PORT "root@$OLD_AT" "$@"; }
 new(){ sudo ip netns exec world ssh $KEY -p "$PORT" root@203.0.113.1 "$@"; }
 now(){ date +%s.%N; }; since(){ echo "$(now) - $1" | bc | xargs printf '%.1f'; }; id(){ jq -er .id; }
@@ -23,6 +23,7 @@ moving(){ local a; a=$(confirmed); for _ in $(seq 60); do sleep .05; [ "$(confir
 
 
 in_world(){ sudo ip netns exec world "$@"; }; street(){ sudo ip netns exec street "$@"; }
+folk(){ if [ -n "$FOLK" ]; then sudo ip netns exec "$FOLK" "$@"; else "$@"; fi; } # as one of the clients
 own_address(){ # system: gives the old server a fixed address on a network of its own, and visitors one on another. Sets what old_server needs
   case $1 in
     debian-12) URL=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2;;
@@ -54,6 +55,20 @@ start_old(){ # how qemu calls its disk, and its network
   for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
   old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$(dirname "$0")/orders.py" || fail "the order service"; }
+road(){ # PLACE: the old server is one that a hosting company runs somewhere else. PLACE is a folder with `key`, by which root gets in,
+  # and `where`, which sets OLD_AT, OLD_PORT (for SSH), SHOP (the public port of its port 80), LINK (a UDP port of its own that can be
+  # reached) and CARD_AT (its own address).
+  # This machine has no address that others could dial. So it dials the old server, and opens a WireGuard link to it by which that one
+  # reaches Virtax. With a cluster that has a public address none of this is needed. The visitors come from this machine to the
+  # old server's public address, and know nothing else.
+  . "$1/where"; install -m 600 "$1/key" "$W/key"; FOLK=
+  which wg > /dev/null || sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1; old true || fail "no way to the old server"
+  sudo tc qdisc del dev wan0 root 2> /dev/null; in_world tc qdisc del dev wan1 root 2> /dev/null # world.sh makes a delay up, and here the internet has its own
+  sudo mkdir -p /etc/wireguard; HERE=$(wg genkey | sudo tee /etc/wireguard/here | wg pubkey); in_world ip link del road 2> /dev/null # wg may read keys only there
+  THERE=$(old 'umask 77; which wg-quick > /dev/null || exit 1; swapoff -a; systemctl disable -q --now wg-quick@road 2> /dev/null; set -e; KEY=$(wg genkey); printf "[Interface]\nAddress = 10.77.0.2/30\nListenPort = '"$LINK"'\nPrivateKey = $KEY\n[Peer]\nPublicKey = '"$HERE"'\nAllowedIPs = 10.77.0.1/32, 203.0.113.1/32\n" > /etc/wireguard/road.conf; systemctl enable -q --now wg-quick@road; wg pubkey <<< "$KEY"') || fail "the link"
+  in_world ip link add road type wireguard; in_world wg set road private-key /etc/wireguard/here peer "$THERE" endpoint "$OLD_AT:$LINK" persistent-keepalive 10 allowed-ips 10.77.0.2/32 || fail "our end of the link"
+  in_world ip addr add 10.77.0.1/30 dev road; in_world ip link set road up; in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -C POSTROUTING -o wan1 -j MASQUERADE 2> /dev/null || in_world iptables -t nat -A POSTROUTING -o wan1 -j MASQUERADE
+  for _ in $(seq 20); do in_world ping -c 1 -W 1 10.77.0.2 > /dev/null && break; done; old "ping -c 2 -W 2 203.0.113.1" > /dev/null || fail "the old server does not reach Virtax"; say "== $(old '. /etc/os-release; echo "$PRETTY_NAME, Linux $(uname -r), $(nproc) processors, $(free -m | sed -n 2p | tr -s " " | cut -d" " -f2) MiB, $(lsblk -dno SIZE /dev/vda | tr -d " ") disk"'), $(in_world ping -c 10 -i .2 10.77.0.2 | sed -nE 's|^rtt.* = [0-9.]+/([0-9.]+)/.*|\1|p') ms away"; }
 docker_shop(){ # the same in two containers, one for the orders and one for the database, which has a volume of its own
   # With Docker the kernel remembers each connection for two minutes. At 70 orders a second, with three or four connections for each,
   # the 8,192 for which a server with 1 GB has room are gone after 40 s, and then it drops what comes. So this one gets more, for good.
@@ -67,8 +82,8 @@ docker_shop(){ # the same in two containers, one for the orders and one for the 
   ASK='docker exec db psql -U postgres -qAtc "select id from orders"'; }
 clients(){ # eight of them order from the outside without a pause. When the old server is silent they try the new one, once they know where it is
   # The service was only just told to start.
-  for _ in $(seq 100); do sudo ip netns exec $FOLK bash -c "exec 3<> /dev/tcp/$OLD_AT/80" 2> /dev/null && break; sleep .1; done
-  : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do sudo ip netns exec $FOLK python3 "$(dirname "$0")/client.py" "http://$OLD_AT/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
+  for _ in $(seq 100); do folk bash -c "exec 3<> /dev/tcp/$OLD_AT/$SHOP" 2> /dev/null && break; sleep .1; done
+  : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do folk python3 "$(dirname "$0")/client.py" "http://$OLD_AT:$SHOP/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
   for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
 served(){ grep -vc "^#" "$O/clients.txt"; }
 flows(){ local a; a=$(served); for _ in $(seq "${1:-60}"); do sleep .05; [ "$(served)" -gt $((a + 8)) ] && return 0; done; return 1; }

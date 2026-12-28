@@ -180,7 +180,7 @@ impl Hangar {
 
     /// A copy of a disk that goes with the move.
     async fn copy(&self, disk: &DiskId, name: &str) -> Result<DiskId> {
-        let copy = self.let_go(|| self.client.disk(disk).copy().name(name).label(PART_OF, &self.name).wait());
+        let copy = let_go(|| self.client.disk(disk).copy().name(name).label(PART_OF, &self.name).wait());
         Ok(copy.await.with_context(|| format!("copying a disk for {name}"))?.id)
     }
 
@@ -220,28 +220,8 @@ impl Hangar {
 
     /// Removes a disk that nothing needs any more.
     pub async fn throw_away(&self, disk: &DiskId) -> Result<()> {
-        self.let_go(|| async { self.client.disk(disk).remove().await }).await?;
+        let_go(|| async { self.client.disk(disk).remove().await }).await?;
         Ok(())
-    }
-
-    /// Asks again while the machine that had a disk has not let go of it, which is a moment after it was unplugged, or while
-    /// there is no room for one more.
-    async fn let_go<T, F: IntoFuture<Output = Result<T, virtax::Error>>>(
-        &self,
-        ask: impl Fn() -> F,
-    ) -> Result<T, virtax::Error> {
-        let asked = Instant::now();
-        loop {
-            match ask().await {
-                Err(virtax::Error::Conflict(Conflict::DiskNotLetGo { .. })) if asked.elapsed() < LETS_GO => {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                Err(virtax::Error::Exhausted(Exhausted::NoRoom { .. })) if asked.elapsed() < HAS_ROOM => {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-                answer => return answer,
-            }
-        }
     }
 
     /// Starts a machine that waits for a disk of the server that `prepared` was made for. With `landing` it may become the
@@ -253,14 +233,13 @@ impl Hangar {
         // Room for what the kernel keeps for itself, and does not count.
         let memory = wishes.memory.unwrap_or_else(|| (old.memory >> 20).next_multiple_of(256).max(512));
         let cpus = wishes.cpus.unwrap_or_else(|| old.cpus.max(1));
-        let made = self
-            .let_go(|| {
-                let machine = self.client.machines().create_efi(&start, Size::new(cpus, Bytes::mib(memory)));
-                let machine = machine.name(name).label(PART_OF, &self.name);
-                let machine = if landing { machine.label(LANDING, &self.name) } else { machine };
-                machine.net(Net::new(NET, &self.network).egress(Egress::Nothing)).wait()
-            })
-            .await;
+        let made = let_go(|| {
+            let machine = self.client.machines().create_efi(&start, Size::new(cpus, Bytes::mib(memory)));
+            let machine = machine.name(name).label(PART_OF, &self.name);
+            let machine = if landing { machine.label(LANDING, &self.name) } else { machine };
+            machine.net(Net::new(NET, &self.network).egress(Egress::Nothing)).wait()
+        })
+        .await;
         let machine = match made {
             Ok(machine) => machine,
             Err(why) => {
@@ -308,6 +287,25 @@ pub struct Waiting {
     /// Its own, to go with it.
     disks: Vec<DiskId>,
     pub ear: Ear,
+}
+
+/// Asks again while the machine that had a disk has not let go of it, which is a moment after it was unplugged, or while
+/// there is no room for one more.
+pub async fn let_go<T, F: IntoFuture<Output = Result<T, virtax::Error>>>(
+    ask: impl Fn() -> F,
+) -> Result<T, virtax::Error> {
+    let asked = Instant::now();
+    loop {
+        match ask().await {
+            Err(virtax::Error::Conflict(Conflict::DiskNotLetGo { .. })) if asked.elapsed() < LETS_GO => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(virtax::Error::Exhausted(Exhausted::NoRoom { .. })) if asked.elapsed() < HAS_ROOM => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            answer => return answer,
+        }
+    }
 }
 
 impl Waiting {

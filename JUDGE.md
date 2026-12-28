@@ -17,7 +17,7 @@ Everything below works in your browser. There's nothing to install, and you need
 - [`agent/src/fence.rs`](agent/src/fence.rs) sees to it that the two servers never both serve.
 - [`touchdown/src/landing.rs`](touchdown/src/landing.rs) lands a server on Virtax, or goes around.
 
-[docs/ENGINEERING.md](docs/ENGINEERING.md) says what was hard about it, and what we did.
+[docs/ENGINEERING.md](docs/ENGINEERING.md) goes through a landing step by step: who serves, what Virtax does, and what happens if everything is killed right there. Then it says what was hard, and what we did.
 
 ## Also worth a look
 

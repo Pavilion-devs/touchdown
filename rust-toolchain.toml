@@ -1,0 +1,5 @@
+# So that a plain `cargo` here takes the Rust that Touchdown needs. rustup gets it the first time.
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+targets = ["x86_64-unknown-linux-musl"]

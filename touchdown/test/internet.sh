@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
 # Lands a server that a hosting company runs somewhere else, over the real internet.   internet.sh BIN_DIR OUT_DIR PLACE
-# PLACE is a folder with `key`, by which root gets in, and `where`, which sets OLD_AT, OLD_PORT (for SSH), SHOP (the public port of
-# its port 80), LINK (a UDP port of its own that can be reached) and CARD_AT (its own address). It takes orders on port 80, as shop() in common.sh sets it up.
-# This machine has no address that others could dial. So it dials the old server, and opens a WireGuard link to it by which that one
-# reaches Virtax. With a cluster that has a public address none of this is needed. The visitors come from this machine to the
-# old server's public address, and know nothing else.
-. "$(dirname "$0")/common.sh"; . "$3/where"; install -m 600 "$3/key" "$W/key"
-which wg > /dev/null || sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1; old true || fail "no way to the old server"
-sudo tc qdisc del dev wan0 root 2> /dev/null; in_world tc qdisc del dev wan1 root 2> /dev/null # world.sh makes a delay up, and here the internet has its own
-sudo mkdir -p /etc/wireguard; HERE=$(wg genkey | sudo tee /etc/wireguard/here | wg pubkey); in_world ip link del road 2> /dev/null # wg may read keys only there
-THERE=$(old 'umask 77; which wg-quick > /dev/null || exit 1; swapoff -a; systemctl disable -q --now wg-quick@road 2> /dev/null; set -e; KEY=$(wg genkey); printf "[Interface]\nAddress = 10.77.0.2/30\nListenPort = '"$LINK"'\nPrivateKey = $KEY\n[Peer]\nPublicKey = '"$HERE"'\nAllowedIPs = 10.77.0.1/32, 203.0.113.1/32\n" > /etc/wireguard/road.conf; systemctl enable -q --now wg-quick@road; wg pubkey <<< "$KEY"') || fail "the link"
-in_world ip link add road type wireguard; in_world wg set road private-key /etc/wireguard/here peer "$THERE" endpoint "$OLD_AT:$LINK" persistent-keepalive 10 allowed-ips 10.77.0.2/32 || fail "our end of the link"
-in_world ip addr add 10.77.0.1/30 dev road; in_world ip link set road up; in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -C POSTROUTING -o wan1 -j MASQUERADE 2> /dev/null || in_world iptables -t nat -A POSTROUTING -o wan1 -j MASQUERADE
-for _ in $(seq 20); do in_world ping -c 1 -W 1 10.77.0.2 > /dev/null && break; done; old "ping -c 2 -W 2 203.0.113.1" > /dev/null || fail "the old server does not reach Virtax"; say "== $(old '. /etc/os-release; echo "$PRETTY_NAME, Linux $(uname -r), $(nproc) processors, $(free -m | sed -n 2p | tr -s " " | cut -d" " -f2) MiB, $(lsblk -dno SIZE /dev/vda | tr -d " ") disk"'), $(in_world ping -c 10 -i .2 10.77.0.2 | sed -nE 's|^rtt.* = [0-9.]+/([0-9.]+)/.*|\1|p') ms away"
-FROM=203.0.113.2
+# What PLACE is, and how that server reaches Virtax, says road() in common.sh. It takes orders on port 80, as shop() there sets it up.
+. "$(dirname "$0")/common.sh"; road "$3"
 asks(){ curl -s -m "${1:-5}" -o /dev/null -D - "http://$OLD_AT:$SHOP/" -d '' | tr -d '\r' | sed -n "s/^X-$2: //p"; }
 troubles(){ grep -c "^# [0-9]" "$O/clients.txt"; }; waited(){ grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1; }
 WAS=$(asks 5 Start); [ -n "$WAS" ] || fail "the old server does not say who it is"; VISITOR=$(asks 5 From)

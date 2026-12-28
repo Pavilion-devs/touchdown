@@ -1,0 +1,5 @@
+== Ubuntu 24.04.3 LTS, Linux 6.8.0-155-generic, 2 processors, 2090 MiB, 12G disk, 15.361 ms away
+      shop1: first round: 2925 MiB in 529.1 s
+ok    1 times something was killed in the middle of a landing (power 1), in 786 s
+ok    1 times the old server served in the end, with nothing left on it, and 0 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

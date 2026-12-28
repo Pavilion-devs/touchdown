@@ -116,12 +116,7 @@ impl Site {
 
     async fn make(client: &Client, plan: &Plan, receiver: Vec<u8>) -> Result<Self> {
         let name = &plan.name;
-        let ranges = client.ranges().list().await?;
-        let range = ranges
-            .iter()
-            .filter(|range| range.used_for == RangeUse::Ports)
-            .find(|range| plan.range.as_ref().is_none_or(|wanted| range.name.to_string() == *wanted))
-            .context("the cluster has no such range of public ports")?;
+        let range = range(client, plan.range.as_deref()).await?;
 
         let network = client.networks().create().name(format!("{name}-move")).label(PART_OF, name).await?;
         let boot = from_image(client, name, &plan.image, format!("{name}-receiver"));
@@ -161,7 +156,7 @@ impl Site {
 
         let port = client
             .ports()
-            .allocate(&range.name, PortProtocol::Tcp)
+            .allocate(range.as_str(), PortProtocol::Tcp)
             .to(Target::new(&machine, NET, PORT))
             .from(plan.from.iter().cloned())
             .name(format!("{name}-receiver"))
@@ -172,7 +167,7 @@ impl Site {
         let for_the_old = Opening { port: tunnel::PORT, udp: true, public: None };
         for opening in plan.open.iter().chain(plan.way_on.then_some(&for_the_old)) {
             let protocol = if opening.udp { PortProtocol::Udp } else { PortProtocol::Tcp };
-            let mut asked = client.ports().allocate(&range.name, protocol);
+            let mut asked = client.ports().allocate(range.as_str(), protocol);
             if let Some(public) = opening.public {
                 asked = asked.port(Ports::One(public));
             }
@@ -212,6 +207,15 @@ impl Site {
         }
         Ok(said)
     }
+}
+
+/// The name of the cluster's range that public ports come from: this one, or any that has ports.
+pub async fn range(client: &Client, wanted: Option<&str>) -> Result<String> {
+    let ranges = client.ranges().list().await?;
+    let mut names = ranges.iter().filter(|range| range.used_for == RangeUse::Ports).map(|range| range.name.to_string());
+    names
+        .find(|name| wanted.is_none_or(|wanted| name == wanted))
+        .context("the cluster has no such range of public ports")
 }
 
 /// A disk of the move that a machine can start from. Virtax asks a registry that refuses, as Docker Hub does after many
@@ -266,6 +270,13 @@ pub async fn sweep(client: &Client, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Fails if a server of that name has landed and may serve, also when that cannot be found out.
+pub async fn none_serves(client: &Client, name: &str) -> Result<()> {
+    let serves = server(client, SERVER, name).await?;
+    ensure!(serves.is_none(), "the new server was opened meanwhile, and `touchdown settle` finds out how that ended");
+    Ok(())
+}
+
 /// Has the new server serve, and answers where. The old one has to be fenced by then. This may be done again when it was
 /// not done to the end, and finds what is left to do by the labels.
 pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<Vec<Value>> {
@@ -288,9 +299,18 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     for pointed in pointed.collect::<Vec<_>>() {
         pointed.await?.context("leading a public port to the server")?;
     }
-    // The one for the old server is nobody else's business.
-    let told = ports.iter().filter(|(port, inside)| !(*inside == tunnel::PORT && port.protocol == PortProtocol::Udp));
-    Ok(told.map(|(port, _)| opened(port)).collect())
+    Ok(ports.iter().map(|(port, _)| port).filter(|port| !for_the_old(port)).map(opened).collect())
+}
+
+/// Where a server that has landed can be reached.
+pub async fn opened_for(client: &Client, name: &str) -> Result<Vec<Value>> {
+    let ports = client.ports().list().label(SERVER, name).await?;
+    Ok(ports.iter().filter(|port| !for_the_old(port)).map(opened).collect())
+}
+
+/// The end of the tunnel, which is nobody else's business.
+fn for_the_old(port: &PublicPort) -> bool {
+    port.protocol == PortProtocol::Udp && port.labels.get(LEADS_TO).is_some_and(|to| *to == tunnel::PORT.to_string())
 }
 
 /// Whether the new server runs and is meant to. Somebody may have stopped it, and it may still be on its way there. If it is
@@ -345,6 +365,24 @@ pub async fn hand_over(client: &Client, name: &str, server: &MachineId) -> Resul
     Ok(())
 }
 
+/// Gives back what led people to a server that is gone for good, and answers how many things that were. Disks that are still
+/// there stay, as they have what it did since it landed. They are the second answer.
+pub async fn forget(client: &Client, name: &str) -> Result<(usize, Vec<String>)> {
+    let (ports, networks) =
+        (client.ports().list().label(SERVER, name).await?, client.networks().list().label(SERVER, name).await?);
+    // One that cannot be removed does not keep the rest from it.
+    let mut why = Vec::new();
+    for port in &ports {
+        why.extend(client.port(&port.id).release().await.err().map(|why| format!("a public port: {why}")));
+    }
+    for network in &networks {
+        why.extend(client.network(&network.id).remove().await.err().map(|why| format!("a network: {why}")));
+    }
+    ensure!(why.is_empty(), "the new server is gone, but not all that led to it: {}", why.join("; "));
+    let disks = client.disks().list().label(SERVER, name).await?;
+    Ok((ports.len() + networks.len(), disks.into_iter().map(|disk| disk.id.to_string()).collect()))
+}
+
 /// Stops a machine and removes it, with these of its disks.
 pub async fn remove(client: &Client, machine: &MachineId, disks: &[DiskId]) -> Result<()> {
     let handle = client.machine(machine);
@@ -383,8 +421,11 @@ impl Things {
 /// Removes what a move has on Virtax, and answers how many things that were. The copies it made stay, and so does a
 /// server that has landed.
 pub async fn clear(client: &Client, name: &str) -> Result<usize> {
-    // It may not be open yet, and its things not all be marked as its own.
-    if let Some(server) = server(client, SERVER, name).await? {
+    // It may not be open yet, and its things not all be marked as its own. Once they are, it is its owner's, who may have
+    // changed it since.
+    if Things::of(client, name).await?.count() > 0
+        && let Some(server) = server(client, SERVER, name).await?
+    {
         open_up(client, name, &server).await?;
         hand_over(client, name, &server).await?;
     }
