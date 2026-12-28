@@ -78,9 +78,9 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 94 landings | 2,747,621 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 97 landings | 2,827,214 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 55 kills | 52 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Since both are mended, 2 in a row were right |
+| The same with a whole landing on real Virtax, and the new machine too | 57 kills | 54 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Since both are mended, 4 in a row were right |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
@@ -93,7 +93,7 @@ The longest that the clients went without an order, with a database that takes o
 | Debian 12 | 2.8, 3.0 s | 3.8, 4.0, 6.2 s |
 | Debian 13 |  | 6.4, 7.4 s |
 | Ubuntu 22.04 |  | 5.5, 5.9 s |
-| Ubuntu 24.04 | 4.7 s | 6.3, 7.4, 10.5 s |
+| Ubuntu 24.04 | 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
 | Ubuntu 26.04 |  | 8.9, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
 | Debian 12, the shop in containers |  | 7.7 s |

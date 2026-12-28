@@ -491,7 +491,6 @@ fn a_server_that_writes_too_much_is_not_held_at_all() {
     let mut copier = copier(&world);
     copier.round(&mut |_, _| Ok(())).unwrap();
     let usual = std::mem::replace(&mut copier.rules.longest_freeze, Duration::ZERO);
-    copier.rules.long_freeze = Duration::ZERO;
     let why = copier.cut(&mut FakeFreezer(world.clone()), true).unwrap_err();
     assert!(why.is::<TooMuch>(), "{why:#}");
     assert!(world.borrow().at_freeze.is_empty() && !world.borrow().frozen, "it was held");

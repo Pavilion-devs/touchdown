@@ -1,0 +1,7 @@
+      shop1: first round: 1556 MiB in 43.1 s
+ok    all 30335 orders that the old server confirmed are on the new one, which confirmed 403 more. No number was given twice, and the clients went 4.6 s without an order
+      shop2: first round: 1555 MiB in 52.4 s
+ok    all 21666 orders that the old server confirmed are on the new one, which confirmed 672 more. No number was given twice, and the clients went 3.7 s without an order
+ok    2 times something was killed in the middle of a landing (machine 2), in 442 s
+ok    0 times the old server served in the end, with nothing left on it, and 2 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

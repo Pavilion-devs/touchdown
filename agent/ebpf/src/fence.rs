@@ -151,10 +151,17 @@ fn note(packet: NonNull<__sk_buff>, inward: bool) -> Option<()> {
     let heard = u32::from_be(heard);
     // These numbers start again from nought, so which one is earlier shows only in how far they are apart.
     let earlier = |a: u32, b: u32| (a.wrapping_sub(b) as i32) < 0;
-    let Some(kept) = UNSAID.get_ptr_mut(&who) else {
-        const NEW: u64 = 1;
-        let first = if inward { [0, 0, 0, heard, 1] } else { [begins, ends, 1, 0, 0] };
-        return UNSAID.insert(&who, &first, NEW).ok();
+    let kept = match UNSAID.get_ptr_mut(&who) {
+        Some(kept) => kept,
+        None => {
+            const NEW: u64 = 1;
+            let first = if inward { [0, 0, 0, heard, 1] } else { [begins, ends, 1, 0, 0] };
+            if UNSAID.insert(&who, &first, NEW).is_ok() {
+                return Some(());
+            }
+            // The other direction came at the same moment on another processor, and was first. Or there is no more room.
+            UNSAID.get_ptr_mut(&who)?
+        }
     };
     // Each direction has its own numbers, as both may come at once on two processors.
     // SAFETY: the map gave the place. If two write the same number at once, one of them counts, and it is said again soon.

@@ -270,18 +270,33 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     Ok(told.map(|(port, _)| opened(port)).collect())
 }
 
-/// Whether the new server runs and is meant to. Somebody may have stopped it, and it may still be on its way there.
+/// Whether the new server runs and is meant to. Somebody may have stopped it, and it may still be on its way there. If it is
+/// on its way to running, that is waited for.
 pub async fn runs(client: &Client, server: &MachineId) -> Result<bool> {
-    Ok(client.machine(server).get().await?.wanted == Phase::Running)
+    let runs = client.machine(server).get().await?.wanted == Phase::Running;
+    if runs {
+        arrive(client, server, Phase::Running).await?;
+    }
+    Ok(runs)
+}
+
+/// Waits until a machine is in this phase.
+async fn arrive(client: &Client, server: &MachineId, phase: Phase) -> Result<()> {
+    const LONGEST: Duration = Duration::from_secs(120);
+    let machine = client.machine(server);
+    let there = tokio::time::timeout(LONGEST, machine.until(phase)).await;
+    there.with_context(|| format!("the new server is still not {phase} after {} s", LONGEST.as_secs()))??;
+    Ok(())
 }
 
 /// Starts the new server again. The old one has to be fenced by then.
 pub async fn start(client: &Client, server: &MachineId) -> Result<()> {
-    const LONGEST_STOP: Duration = Duration::from_secs(120);
     let machine = client.machine(server);
-    let there = machine.until(machine.get().await?.wanted);
-    let there = tokio::time::timeout(LONGEST_STOP, there).await.context("the new server is neither on nor off")??;
-    let step = match there.phase {
+    let wanted = machine.get().await?.wanted;
+    arrive(client, server, wanted).await?;
+    let step = match wanted {
+        // Somebody else was faster.
+        Phase::Running => return Ok(()),
         Phase::Paused => machine.resume(),
         Phase::Hibernated => machine.wake(),
         _ => machine.start(),

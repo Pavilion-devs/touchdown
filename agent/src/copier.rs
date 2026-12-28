@@ -294,11 +294,11 @@ impl<D: Disk, M: Marks, T: Dial> Copier<D, M, T> {
                 why = "the link broke".into();
                 continue;
             };
+            // The new server has to start within that time too.
+            if hold && self.behind > self.rules.longest_freeze / 4 * 3 {
+                return Err(anyhow!(TooMuch { about: self.behind }));
+            }
             if hold && self.behind > self.rules.long_freeze {
-                // The new server has to start within that time too.
-                if self.behind > self.rules.longest_freeze / 4 * 3 {
-                    return Err(anyhow!(TooMuch { about: self.behind }));
-                }
                 say(json!({"event": "much_left", "seconds": self.behind.as_secs_f32()}));
             }
             // Set aside before the freeze, as the server may have to give up some of its own for it.
