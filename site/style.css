@@ -46,6 +46,7 @@ button { border: 0; cursor: pointer; }
 .runway::before { content: ""; position: absolute; inset: 34px 0 auto; height: 4px; background: repeating-linear-gradient(90deg, #fff 0 46px, transparent 46px 82px); opacity: 0.9; }
 
 .start { padding: clamp(28px, 5vw, 56px) 0 clamp(28px, 4vw, 48px); display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 24px 64px; align-items: end; }
+.start a { color: inherit; }
 .start p { font-size: 1.12rem; max-width: 46ch; text-wrap: pretty; }
 h1 { font-size: clamp(2.4rem, 5.6vw, 4.6rem); line-height: 1.02; letter-spacing: -0.028em; font-weight: 600; text-wrap: balance; }
 .sheet { background: var(--surface); border-radius: 32px; box-shadow: var(--near); padding: clamp(24px, 4vw, 56px); }

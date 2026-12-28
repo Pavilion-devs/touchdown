@@ -14,7 +14,7 @@ about: How Touchdown moves a live server: which parts there are, what each one d
 @media (max-width: 900px) { .why { grid-template-columns: minmax(0, 1fr); gap: 8px; } .why h3:not(:first-child) { margin-top: 24px; } .parts th { white-space: normal; } }
 </style>
 <div class="wide">
-  <div class="start"><h1>How a server stays alive while it moves</h1><p>One program on your computer drives two sides: a small agent in the old server’s memory, and machines on Virtax. Nothing is installed on the old server, and until the last moment it can go on alone.</p></div>
+  <div class="start"><h1>How a server stays alive while it moves</h1><p>One program on your computer drives two sides: a small agent in the old server’s memory, and machines on Virtax. Nothing is written to the old server before the landing, and until the last moment it can go on alone.</p></div>
   <section class="sheet">
     <h2>The parts</h2>
     <figure class="drawing"><div><img src="/drawings/parts.svg" width="1624" height="905" alt="touchdown on your computer sends an agent to the old server by SSH and drives Virtax by its SDK. The agent learns from eBPF what changed on the disk and sends those blocks, encrypted, to a receiver on Virtax, which keeps a copy up to date. Rehearsals and the new server are made from that copy. After the landing a tunnel leads people from the old address to the new server."></div><figcaption>Blue is what Touchdown brings. Open the drawing in <a href="/drawings/parts.excalidraw" download>Excalidraw</a>.</figcaption></figure>

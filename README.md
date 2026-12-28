@@ -2,7 +2,7 @@
 
 **Moves a live Linux server into [Virtax](https://virtax.dev) while people keep using it, and its old address keeps working.**
 
-The whole server comes along: its disk, its services, its containers, its users and its settings. Nothing has to be installed on it, and it does not restart. Before anything counts, Touchdown lands a throwaway copy and says what the copy lacks. When it lands for real, people wait for a few seconds. If anything is wrong at that moment, the old server goes on.
+The whole server comes along: its disk, its services, its containers, its users and its settings. Nothing has to be installed on it beforehand, and it does not restart. Before anything counts, Touchdown lands a throwaway copy and says what the copy lacks. When it lands for real, people wait for a few seconds. If anything is wrong at that moment, the old server goes on.
 
 <!-- RUN: one passing run on GitHub. SITE: usetouchdown.xyz, once it is online. -->
 
@@ -56,13 +56,17 @@ To build it yourself: `cargo build --release` with Rust 1.100, `bpf-linker`, and
 
 ## What happens
 
+![One program on your computer drives a small agent on the old server and machines on Virtax](site/drawings/parts.svg)
+
 1. **Copy.** A small program goes to the old server over SSH and runs from memory. It sends the whole disk to Virtax, and then again and again only what has changed meanwhile. eBPF programs in the kernel tell it which blocks were written.
 2. **Rehearse.** The old server's writes are held for about 0.1 s, so that the copy is whole. Virtax copies that disk in an instant, and the copy starts on a network with no way out. Touchdown compares it with the old server: services, ports, mounts, programs that somebody once started by hand. What is missing is said in one line each, and the copy is thrown away.
 3. **Land.** The new machine starts early and waits, without a disk. Then the old server is fenced and held, the last blocks go over, both sides compare hashes, and the disk is plugged into the waiting machine. When everything that ran on the old server runs on the new one, the old one is closed for good.
 4. **Lead people on.** Whoever still comes to the old address is led through a tunnel to the new server, which sees who they really are. Change your DNS when it suits you. `touchdown visitors` lists who still comes that way, so you know when the old server can be turned off.
 5. **Or go around.** Until the old server is closed for good, any failure ends the landing, and the old server goes on with every order it confirmed. After a crash that takes about a second, and up to 20 seconds when Virtax cannot be reached any more. When something else hangs, it takes until the longest pause that you allow, which is 60 seconds unless you say otherwise. The copy stays good, so you can land again.
 
-From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. None of them started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile.
+The landing is the first time that anything is written to the old server: a small program and two services of systemd, so that it stays closed and leads people on after a restart, too.
+
+From then on it is a Virtax server like any other, and can do what its old host could not. In [one test](results/20261227T2252-boxd-forks-10/results.txt) ten more servers were made of one moment of a server that had just landed, with its memory. Taking that moment kept the people of the server waiting for up to 7.8 s. None of the ten started anew: all ten ran after 2.9 s, each with all 35,349 orders, and took orders of its own. All eleven shared one small test machine, though, so the last one took its first order after 45 s, and the people of the first server waited for up to 47 s meanwhile.
 
 ## Why it is hard, and what we do about it
 
@@ -78,7 +82,7 @@ From then on it is a Virtax server like any other, and can do what its old host 
 
 **Starting takes long.** So the slow parts happen before: the new machine already runs when the old server is held. Its kernel is up, its devices are found, their drivers are there, and the start-up image stands at the line where it mounts the server's disk. This is made from two things that Virtax does well: copying a disk in an instant, and plugging a disk into a running machine.
 
-**A new machine's memory is slow at the first touch.** Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. Handing none back took the pause there from [19.3 s](results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt), with one landing each.
+**A new machine's memory is slow at the first touch.** Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. Handing none back took the pause there, by Touchdown's own count, from [19.3 s](results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt), with one landing each.
 
 **People who come during the pause would wait far longer than the pause.** Their system knocks again after 1, 3, 7 and then 15 seconds. The old server's kernel keeps the first packet of each of them, and sends it on the moment that the new server opens.
 
@@ -86,7 +90,7 @@ From then on it is a Virtax server like any other, and can do what its old host 
 
 ## What we measured
 
-Every number comes from a run that you can look up: on [GitHub](https://github.com/Pavilion-devs/touchdown/actions), or in [`results`](results) for those on machines that we rented at [boxd](https://boxd.sh). Runs that failed are there too.
+These are all runs since the first landing, so also those of earlier versions; the times further down are of the present one. Every number comes from a run that you can look up: on [GitHub](https://github.com/Pavilion-devs/touchdown/actions), or in [`results`](results) for those on machines that we rented at [boxd](https://boxd.sh). Runs that failed are there too.
 
 <!-- measured -->
 | What | How often | How it ended |
@@ -116,7 +120,7 @@ The longest that the clients went without an order, with a database that takes o
 | A rented server at a hosting company in Amsterdam, over the internet |  | 5.3, 5.5, 5.6 s |
 <!-- end -->
 
-**One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2123-boxd-company-debian-12/results.txt).
+**One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2209-boxd-company-debian-12/results.txt).
 
 **Over the real internet:** a rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, three times, while eight clients ordered from it by its public address. The copy took four to five minutes, and about 200 orders a second came in all the time. At the landing the clients went 5.5, 5.3 and 5.6 s without an order, and then on at the same address. None of the 274,323 confirmed orders was lost ([first](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt), [second](results/20261228T0121-boxd-internet-ubuntu-24.04/results.txt) and [third](results/20261228T0207-boxd-internet-ubuntu-24.04/results.txt) time). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
 
@@ -134,7 +138,7 @@ The longest that the clients went without an order, with a database that takes o
 Copying a disk while it changes and sending only the changes is old: DRBD does it, and so do the migration services of the big clouds. Fencing the old side first is an old rule, too. We have not found another tool that does these together:
 
 - rehearsing the whole landing on a copy, as often as you like, and comparing what runs
-- needing nothing on the old server: no agent to install, no module, no restart, no LVM
+- needing nothing prepared on the old server: no agent to install, no module, no restart, no LVM
 - one decision in the old server's kernel that closes it, and from then on leads people to the new one
 
 ## The parts
