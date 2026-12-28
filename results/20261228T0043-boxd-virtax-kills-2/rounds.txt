@@ -1,0 +1,7 @@
+1 connection 6442 ms, after 'removed', and 0.1 s later touchdown had ended: new
+2 connection 5663 ms, after 'removed', and 0.0 s later touchdown had ended: new
+3 receiver 5510 ms, after 'way_on', and 0.4 s later touchdown had ended: new
+4 power 2956 ms, after 'holding', and 27.2 s later touchdown had ended: old
+5 receiver 3524 ms, after 'holding', and 1.6 s later touchdown had ended: new
+6 touchdown 5373 ms, after 'left', and 0.0 s later touchdown had ended: new
+7 power 6126 ms, after 'removed', and 21.2 s later touchdown had ended: new

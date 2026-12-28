@@ -78,9 +78,9 @@ Every number comes from a run that you can look up: on [GitHub](https://github.c
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 78 landings | 1,970,250 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 84 landings | 2,139,860 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,364 kills | 1,360 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,200 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 45 kills | 43 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Once the new server had been switched off right after the landing, and Touchdown said that it serves. Both are mended |
+| The same with a whole landing on real Virtax, and the new machine too | 52 kills | 50 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Once the new server had been switched off right after the landing, and Touchdown said that it serves. Both are mended |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
 <!-- end -->
