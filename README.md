@@ -4,7 +4,7 @@
 
 The whole server comes along: its disk, its services, its containers, its users and its settings. Nothing has to be installed on it beforehand, and it does not restart. Before anything counts, Touchdown lands a throwaway copy and says what the copy lacks. When it lands for real, people wait for a few seconds. If anything is wrong at that moment, the old server goes on.
 
-<!-- RUN: one passing run on GitHub. SITE: usetouchdown.xyz, once it is online. -->
+[One run on GitHub with ten moves into real Virtax](https://github.com/Pavilion-devs/touchdown/actions/runs/52213844669), all passed. [usetouchdown.xyz](https://usetouchdown.xyz) replays a landing and shows every test, those that failed too.
 
 A real move of a Debian 12 server with PostgreSQL, while eight clients ordered from it without a pause. The seconds since the start are in front, and lines are left out; [the whole recording](results/20261227T2343-boxd-words-debian-12/words.txt) has them all.
 
@@ -95,11 +95,11 @@ These are all runs since the first landing, so also those of earlier versions; t
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 102 landings | 3,291,439 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 111 landings | 3,424,101 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,544 kills | 1,540 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,380 in a row were right |
 | The same with a whole landing on real Virtax, and the new machine too | 57 kills | 54 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Since both are mended, 4 in a row were right |
-| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 105 times | 104 the same, 1 not compared because of a mistake in our first test |
-| A copy is taken in the middle of all that, and checked | 266 copies | All file systems clean, all confirmed writes there. 102 of them were started, with a sound database |
+| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 110 times | 109 the same, 1 not compared because of a mistake in our first test |
+| A copy is taken in the middle of all that, and checked | 279 copies | All file systems clean, all confirmed writes there. 106 of them were started, with a sound database |
 <!-- end -->
 
 The longest that the clients went without an order, with a database that takes orders all the time. Each number is one landing. Touchdown's own count, as in the recording above, is a little shorter, because it cannot see the way to the clients:
@@ -107,20 +107,20 @@ The longest that the clients went without an order, with a database that takes o
 <!-- pauses -->
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
-| Debian 12 | 2.8, 3.0 s | 3.8, 4.0, 4.1, 4.2, 4.4, 6.2 s |
+| Debian 12 | 2.8, 3.0, 3.1, 3.3, 3.4, 3.7 s | 3.8, 4.0, 4.1, 4.2, 4.4, 6.2 s |
 | Debian 13 |  | 6.4, 7.4 s |
-| Ubuntu 22.04 |  | 5.5, 5.9 s |
-| Ubuntu 24.04 | 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
+| Ubuntu 22.04 | 4.9 s | 5.5, 5.9 s |
+| Ubuntu 24.04 | 2.6, 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
 | Ubuntu 26.04 |  | 8.9, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
-| Debian 12, the shop in containers |  | 7.7 s |
-| The company's server |  | 9.1 s |
+| Debian 12, the shop in containers | 4.1 s | 7.7 s |
+| The company's server | 6.7 s | 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
 | 64 GiB, of which 22 MiB are written each second |  | 41.1 s |
 | A rented server at a hosting company in Amsterdam, over the internet |  | 5.3, 5.5, 5.6 s |
 <!-- end -->
 
-**One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2209-boxd-company-debian-12/results.txt).
+**One server had nearly everything that a small company has on one machine:** MariaDB, Redis, PostgreSQL and a web server, mail that waits to be sent, users, file rights and a 3 GB file that is mostly holes, a firewall, a timer, and three containers, of which one may do anything and one uses the server's own network. It moved in one go, and [all of it was as before](results/20261227T2209-boxd-company-debian-12/results.txt). After two of three such landings at boxd its orders then stopped for about 1.1 s every 2.9 s. At GitHub, on a machine that is less deep inside others, they did not stop once in the 18 s that we watched. We think that the host takes back memory slowly there, but have not proven it.
 
 **Over the real internet:** a rented server in Amsterdam moved to Virtax in Frankfurt, 14 ms away, three times, while eight clients ordered from it by its public address. The copy took four to five minutes, and about 200 orders a second came in all the time. At the landing the clients went 5.5, 5.3 and 5.6 s without an order, and then on at the same address. None of the 274,323 confirmed orders was lost ([first](results/20261228T0051-boxd-internet-ubuntu-24.04/results.txt), [second](results/20261228T0121-boxd-internet-ubuntu-24.04/results.txt) and [third](results/20261228T0207-boxd-internet-ubuntu-24.04/results.txt) time). Our Virtax machine has no public address, so a WireGuard link stood in between, and that showed us [a mistake](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt): after the landing the old server passed on the packets of its own link too, which cut it. Touchdown now finds such a link and leaves it open.
 
