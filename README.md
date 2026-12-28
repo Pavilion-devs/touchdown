@@ -38,7 +38,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
 - **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. In our tests two or three copies ran less than a second after that moment was kept, and ten after 3.4 s. But the server itself stands still meanwhile. On our small test machine that was [9](results/20261228T1447-boxd-forks-3/results.txt) to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and [65 s](results/20261228T1607-boxd-forks-10/results.txt) for ten.
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. In our tests two or three copies ran less than a second after that moment was kept, and ten after 3.4 s. But the server itself stands still meanwhile. On our small test machine that was 9 to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and [65 s](results/20261228T1607-boxd-forks-10/results.txt) for ten.
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
 
 ## What's hard about it
@@ -65,7 +65,9 @@ export VIRTAX_API=… VIRTAX_API_KEY=…
 touchdown check root@old.example.com
 ```
 
-`check` changes nothing. It says whether your server can be moved, and why not. Then begin:
+If your shell doesn't find `touchdown`, `~/.local/bin` isn't in its `PATH` yet: the installer prints the line to add.
+
+`check` changes nothing. It says whether your server can be moved, and why not. Swap has to be off, for example: `swapoff -a`. Then begin:
 
 ```bash
 touchdown approach root@old.example.com --name shop --open 80 --open 443
@@ -116,7 +118,7 @@ The diagram is a real Excalidraw file: open [`site/drawings/parts.excalidraw`](s
 
 | Where | When | What |
 |---|---|---|
-| Old server | Until the landing | Nothing on its disk |
+| Old server | Until the landing | Nothing that stays. To see that its kernel reports every write, one small file without a name is written, and is gone at once |
 | Old server | At the landing | A small program and two systemd services, so that it stays closed and leads people on after a restart, too. They're removed if the landing is called off |
 | The copy | Before it starts | Another way to boot, the network card and the address, and what you told it to `fix` |
 

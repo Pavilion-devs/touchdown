@@ -7,7 +7,7 @@ There's also a [demo video of 2:38](https://github.com/Pavilion-devs/touchdown/r
 ## The path
 
 1. **[Replay](https://usetouchdown.xyz/replay/): press Play.** A Debian 12 server with PostgreSQL lands on Virtax while eight clients order from it. The orders stop on the old server and go on at the new one 4.0 seconds later. All 77,131 orders that the old server had confirmed came along.
-2. **Pick "Kill Touchdown".** In the middle of a landing, the program is killed. The old server goes on by itself after 0.7 seconds, and no order is lost.
+2. **Pick "Kill Touchdown".** In the middle of a landing, the program is killed. The old server goes on by itself after 0.6 seconds, and no order is lost.
 3. **[Tests](https://usetouchdown.xyz/tests/).** Every test we ran, with the failed ones in red. Pick a red one to read what was wrong. The chart shows each kill at the moment it came, and how it ended.
 4. **[A run on GitHub](https://github.com/Pavilion-devs/touchdown/actions/runs/52213844669).** Ten moves into real Virtax, each on a runner of its own, all passed.
 5. **[Architecture](https://usetouchdown.xyz/architecture/).** Which part runs where, and how a landing goes.

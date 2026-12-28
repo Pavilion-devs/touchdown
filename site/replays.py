@@ -20,9 +20,9 @@ def said(name):
 
 
 def replay(name, held, more):
-    """The pause that touchdown spoke of at `held`, with lines of `more(seconds without service, since)`."""
+    """The pause in which `held` was, with lines of `more(seconds without service, since)`. A longer one may come later, from something else."""
     near = [at for at, _ in orders if held - 3 < at < held + 60]
-    gap, last = max((b - a, a) for a, b in zip(near, near[1:]))
+    gap, last = max((b - a, a) for a, b in zip(near, near[1:]) if a < held + 0.2 and b > held - 0.2)
     start = last - BEFORE
     counts = {who: [0] * int(LONG / EACH) for who in ("old", "new")}
     for at, who in orders:
@@ -54,5 +54,6 @@ runs = {
     "off": replay("broken", typed, lambda gap, since: [(since(typed), "You call it off"), (gap, "The old server goes on, and the new one is thrown away")]),
 }
 (pathlib.Path(__file__).parent / "replays.json").write_text(json.dumps({"from": folder.name, "runs": runs}, ensure_ascii=False, separators=(",", ":")) + "\n")
+assert all(BEFORE <= line[0] <= run["over"] for run in runs.values() for line in run["log"]), "something is told that was not in the pause"
 for name, run in runs.items():
     print(name, run["gap"], "s without service;", sum(run["old"]), "orders by the old server,", sum(run["new"]), "by the new one;", *(f"\n  {line[1]} {line[2]}" for line in run["log"]))
