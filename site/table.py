@@ -1,10 +1,11 @@
-"""Puts both tables into the README, out of tests.json, which collect.py made. So no number in them was typed by anybody.
-table.py SINCE   The table of pauses has only the landings since then, which are those of this version, such as 2026-12-27T21:32."""
+"""Puts the tables into README.md and TESTS.md, out of tests.json, which collect.py made. So no number in them was typed by anybody.
+table.py [SINCE]   The pauses are only of landings since then, which are those of this version (2026-12-27T21:32)."""
 import json
 import pathlib
 import re
 import sys
 
+SINCE = sys.argv[1] if len(sys.argv) > 1 else "2026-12-27T21:32"
 tests = json.loads((pathlib.Path(__file__).parent / "tests.json").read_text())
 checks = [(test, check) for test in tests for check in test["checks"]]
 
@@ -44,20 +45,38 @@ measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " |
 
 KINDS = [("Debian 12", r"^(rehearse|words-debian-12|agent-debian-12|old-address-debian-12$|kills)"), ("Debian 13", r"^(old-address|pause|words)-debian-13"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
          ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04(?!-lvm)"), ("Ubuntu 26.04", r"^(old-address|pause|words)-ubuntu-26.04"), ("Ubuntu Server 24.04 with LVM, as its own installer makes it", r"^(lvm|old-address-ubuntu-24.04-lvm)"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big-disk"), ("64 GiB, of which 22 MiB are written each second", r"^big-64"), ("A rented server at a hosting company in Amsterdam, over the internet", r"^internet")]
+longest = {}  # for each kind and place: all its pauses
 pauses = ["| | At GitHub | At boxd, in a machine inside a machine inside a machine |", "| - | - | - |"]
 for name, which in KINDS:
     found = {True: set(), False: set()}
     for test in tests:
         # A short pause counts for nothing if something else went wrong.
-        if re.search(which, test["name"]) and test["at"] >= sys.argv[1] and all(check["ok"] for check in test["checks"]):
+        if re.search(which, test["name"]) and test["at"] >= SINCE and all(check["ok"] for check in test["checks"]):
             found["run" in test].update(test.get("pauses", []))
+    longest |= {(name, where): found[where] for where in found if found[where]}
     if found[True] | found[False]:
         pauses.append(f"| {name} | " + " | ".join(", ".join(f"{pause:.1f}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in (True, False)) + " |")
 
-readme = pathlib.Path(__file__).parent.parent / "README.md"
-text = readme.read_text()
-for name, table in ("measured", measured), ("pauses", pauses):
-    text, put = re.subn(rf"(<!-- {name} -->\n).*?(<!-- end -->)", lambda at: at[1] + "\n".join(table) + "\n" + at[2], text, flags=re.S)
-    assert put == 1, f"the README has {put} places for the table {name}"
+INTERNET, BUSY = KINDS[-1][0], KINDS[-2][0]
+github = set().union(*(found for (_, where), found in longest.items() if where))
+rented = set().union(*(found for (name, where), found in longest.items() if not where and name not in (INTERNET, BUSY)))
+far = [(test, int(found[1])) for test in tests if test["name"].startswith("internet") and all(check["ok"] for check in test["checks"]) for check in test["checks"] if (found := re.search(r"^all (\d+) orders that the old", check["what"]))]
+between = lambda pauses: f"{min(pauses):.1f} to {max(pauses):.1f} s"
+results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, how in [
+    ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings)} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
+    ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
+    ("The worst pause", f"**{max(longest[BUSY, False]):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
+    ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, False])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),
+    ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed two mistakes, both mended."),
+    ("Killed in the lab", f"**{agents[0]:,} of {agents[0] + agents[1]:,}** ended right, the last {agents[2]:,} in a row. There the copy goes to a plain disk, so a round is quicker."),
+    ("The copy", f"**{sum(same)} of {len(same)}** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test."),
+    ("Everything", f"{len(tests)} test runs, {sum(check['ok'] for _, check in checks):,} checks passed and {sum(not check['ok'] for _, check in checks)} failed. Those are [there too](https://usetouchdown.xyz/tests/)."),
+])]
+assert len(same) - sum(same) == 1
+
+for file, name, table in ("README.md", "results", results), ("TESTS.md", "measured", measured), ("TESTS.md", "pauses", pauses):
+    file = pathlib.Path(__file__).parent.parent / file
+    text, put = re.subn(rf"(<!-- {name} -->\n).*?(<!-- end -->)", lambda at: at[1] + "\n".join(table) + "\n" + at[2], file.read_text(), flags=re.S)
+    assert put == 1, f"{file.name} has {put} places for the table {name}"
     print("\n".join(table) + "\n")
-readme.write_text(text)
+    file.write_text(text)

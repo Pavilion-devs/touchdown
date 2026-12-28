@@ -1,0 +1,28 @@
+# Judging Touchdown in 2 minutes
+
+Everything below works in your browser. There's nothing to install, and you need no server and no key. The replays are recordings of real landings on a real Virtax cluster, played at real speed.
+
+## The path
+
+1. **[Replay](https://usetouchdown.xyz/replay/): press Play.** A Debian 12 server with PostgreSQL lands on Virtax while eight clients order from it. The orders stop on the old server and go on at the new one 4.0 seconds later. All 77,131 orders that the old server had confirmed came along.
+2. **Pick "Kill Touchdown".** In the middle of a landing, the program is killed. The old server goes on by itself after 0.7 seconds, and no order is lost.
+3. **[Tests](https://usetouchdown.xyz/tests/).** Every test we ran, with the failed ones in red. Pick a red one to read what was wrong. The chart shows each kill at the moment it came, and how it ended.
+4. **[A run on GitHub](https://github.com/Pavilion-devs/touchdown/actions/runs/52213844669).** Ten moves into real Virtax, each on a runner of its own, all passed.
+5. **[Architecture](https://usetouchdown.xyz/architecture/).** Which part runs where, and how a landing goes.
+
+## If you'd rather read code
+
+- [`agent/ebpf/src/main.rs`](agent/ebpf/src/main.rs) sees every write to the disk, in the old server's kernel.
+- [`agent/src/copier.rs`](agent/src/copier.rs) makes one moment out of a disk that never stands still.
+- [`agent/src/fence.rs`](agent/src/fence.rs) sees to it that the two servers never both serve.
+- [`touchdown/src/landing.rs`](touchdown/src/landing.rs) lands a server on Virtax, or goes around.
+
+[docs/ENGINEERING.md](docs/ENGINEERING.md) says what was hard about it, and what we did.
+
+## Also worth a look
+
+- **[A whole move as it was printed](results/20261227T2343-boxd-words-debian-12/words.txt):** the first rehearsal finds a service that somebody once started by hand, one line puts it right, and the server lands.
+- **[A move over MCP](results/20261228T0515-boxd-agent-debian-12/results.txt), as a coding agent would do it:** a test plays the agent, and gets everything done but the landing. For that, Touchdown asks the person.
+- **[A mistake that a move over the internet showed](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt):** what went wrong, and what we changed.
+
+To move a server of your own, see [Try it](README.md#try-it).
