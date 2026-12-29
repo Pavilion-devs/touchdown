@@ -1,0 +1,36 @@
+      shop: first round: 1557 MiB in 102.9 s
+ok    it does not land without a rehearsal
+ok    no copy is made when the command that is to run before it fails
+      rehearsed: up 5.2 s after the copy got its disk
+ok    nor when the old server has changed since:  `systemctl enable extra.service` there
+ok    nor when that command fails in the landing. From here on it would still fail, and is not run any more
+ok    the new server lacks something in the last moment, and the old one goes on: the new server lacks something that it had in the rehearsal: `[ ! -e /root/broken ]` fails
+ok    told to go around while the old server is held: people are served again after 0.8 s
+== the receiver cannot be reached any more in the middle of a landing
+ok    it goes around 18.0 s later, and the old server serves
+ok    the copy is not lost: the old server reaches the receiver again 18.6 s after the line broke
+== touchdown is killed while the old server is held
+ok    the old server goes on by itself, and people are served again after 0.2 s
+ok    settle finds out that nothing was committed, and removes 18 things from Virtax
+== the line breaks just when the old server is told that it is over
+      store: first round: 1569 MiB in 88.5 s
+      nobody was served for 10.5 s: copy 0.03, fence 5.78, fit 0.5, last blocks 0.11, open 0.04, plug 0, reach 0.03, start 4.05 s
+ok    nobody heard the old server's answer (the agent does not answer), it was asked again, and the new one serves
+ok    all 22663 orders that the old server confirmed are on the new one, which confirmed 223 more. No number was given twice, and the clients went 10.9 s without an order
+ok    settle after that changes nothing
+ok    settle under the name of another move changes nothing, and says which move closed the old server
+ok    all 22663 orders that the old server confirmed are on the new one, which confirmed 668 more. No number was given twice, and the clients went 10.9 s without an order
+== the new server is lost for good, and the old one takes over again
+ok    it does not do so unasked, and with --take-back it serves as before
+ok    and its public ports are given back
+== the agent on the old server is killed just after that one was closed for good, and before it leads anybody on
+      fourth: first round: 1579 MiB in 76.1 s
+      nobody was served for 4.9 s: copy 0.05, fence 0.02, fit 0.64, last blocks 0.11, open 0.03, plug 0.01, reach 0.02, start 4.02 s
+ok    Touchdown starts another, and who comes to the old address is served by the new server
+== the old server is told, and touchdown is killed before it lets anybody to the new one
+      fifth: first round: 1586 MiB in 106.5 s
+ok    with --take-back the old server serves again, and the new one, which nobody had reached, is gone
+== told to stop in the middle of a rehearsal
+      third: first round: 1588 MiB in 56.1 s
+ok    all is gone from Virtax 1.2 s later
+PASSED
