@@ -3,15 +3,11 @@
 # try.sh BIN_DIR OUT_DIR   The page is server.py, which looks at the files in OUT_DIR. It needs what the tests need: see common.sh.
 O=$(realpath "$2"); stage(){ echo "$(date +%s.%N) $1 ${2:-}" >> "$O/stages.txt"; }
 . "$(dirname "$0")/../touchdown/test/common.sh"
-TESTS=$(dirname "$0")/../touchdown/test
 fail(){ stage failed; say "FAILED: $*"; tail -5 "$O/events.txt" "$O/touchdown.err" 2> /dev/null | cut -c1-300; sleep 90; exit 1; }
 LONGEST=1500 # seconds that it waits for somebody to press something
 pressed(){ sed -n "$1p" "$O/pressed.txt" 2> /dev/null; }
 
 stage server; own_address debian-12; old_server "$URL" virtio-blk-pci "$CARD"; shop
-# clients() is written for the tests' folder.
-clients(){ : > "$O/clients.txt"; for _ in $(seq 100); do folk bash -c "exec 3<> /dev/tcp/$OLD_AT/80" 2> /dev/null && break; sleep .1; done
-  for _ in $(seq 8); do folk python3 "$TESTS/client.py" "http://$OLD_AT/" "$W/new-url" "$PATIENCE" >> "$O/clients.txt" 2>> "$O/clients.err" & done; for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in"; }
 there(){ # new|old: the orders that this one has
   for _ in $(seq 5); do $1 "cd /; su postgres -c \"psql -qAtc 'select id from orders'\"" > "$O/there.txt" && return; sleep 1; done; fail "the $1 server does not say which orders it has"; }
 clients; WAS=$(street curl -s -m 5 -o /dev/null -D - "http://$OLD_AT/" -d '' | tr -d '\r' | sed -n 's/^X-Start: //p'); [ -n "$WAS" ] || fail "the old server does not say who it is"

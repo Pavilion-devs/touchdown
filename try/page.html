@@ -33,7 +33,7 @@
 .key { display: flex; flex-wrap: wrap; gap: 4px 22px; }
 .key span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 4px; background: var(--c); }
 #chart { width: 100%; height: auto; overflow: visible; }
-#chart text { font: 500 13px "Madefor", sans-serif; fill: var(--text-soft); }
+.when { display: flex; justify-content: space-between; margin-top: 8px; color: var(--text-soft); font-size: 0.88rem; }
 .mine { max-height: 268px; overflow-y: auto; }
 .mine li { padding: 7px 0; line-height: 1.35; }
 .mine b { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -76,7 +76,8 @@
       <div>
         <h2>Orders in the last minute</h2>
         <p class="key"><span style="--c: var(--old)">by the old server</span><span style="--c: var(--new)">by the new one</span></p>
-        <svg id="chart" viewBox="0 0 600 186" role="img" aria-label="Orders confirmed to eight customers in each half second of the last minute"></svg>
+        <svg id="chart" viewBox="0 0 600 154" role="img" aria-label="Orders confirmed to eight customers in each half second of the last minute"></svg>
+        <p class="when" aria-hidden="true"><span>a minute ago</span><span>30 s ago</span><span>now</span></p>
       </div>
       <div><h2>Your orders</h2><p id="none">None yet. Place one, and see where it ends up.</p><ol class="mine" id="mine"></ol></div>
       <div><h2>What happened</h2><ol class="log" id="log"></ol></div>

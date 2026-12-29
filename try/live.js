@@ -71,8 +71,7 @@
 
   function chart() {
     const top = Math.max(20, ...now.bars.map(([a, b]) => a + b));
-    $("chart").innerHTML = now.bars.map(([a, b], i) => { const all = a + b, h = Math.max(2, (all / top) * 140); return `<rect x="${i * 5}" y="${(152 - h).toFixed(1)}" width="4" height="${h.toFixed(1)}" rx="1.500" fill="var(--${!all ? "quiet" : b ? "new" : "old"})"/>`; }).join("") +
-      [["start", 0, "a minute ago"], ["middle", 300, "30 s ago"], ["end", 600, "now"]].map(([where, x, words]) => `<text x="${x}" y="178" text-anchor="${where}">${words}</text>`).join("");
+    $("chart").innerHTML = now.bars.map(([a, b], i) => { const all = a + b, h = Math.max(2, (all / top) * 140); return `<rect x="${i * 5}" y="${(152 - h).toFixed(1)}" width="4" height="${h.toFixed(1)}" rx="1.500" fill="var(--${!all ? "quiet" : b ? "new" : "old"})"/>`; }).join("");
   }
   // Only what changed is written, so that a list keeps its place while somebody reads it.
   const list = (id, html) => { if ($(id).dataset.is !== html) { $(id).dataset.is = html; $(id).innerHTML = html; return true; } };

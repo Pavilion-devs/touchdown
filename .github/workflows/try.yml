@@ -21,7 +21,7 @@ jobs:
       # The link takes a minute to work, and what the server needs is made ready next to it.
       - name: The page, and a link to it
         run: |
-          mkdir -p out; (bash try/ready.sh out > /tmp/ready.txt 2>&1; echo $? > /tmp/ready) &
+          mkdir -p out; (bash try/ready.sh out; echo $? > /tmp/ready) > /tmp/ready.txt 2>&1 &
           bash try/page.sh out
       - uses: actions/upload-artifact@v4
         with: { name: link, path: out/link/, retention-days: 1 }
