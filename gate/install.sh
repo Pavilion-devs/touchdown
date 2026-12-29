@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a one-server Virtax cluster on this machine. Meant for a throwaway machine, such as a CI runner.
 set -euo pipefail
-V=${VIRTAX_VERSION:-0.1.25}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
+V=${VIRTAX_VERSION:-0.1.26}; D=$HOME/virtax-one; R=https://github.com/boxd-sh/virtax/releases/download/v$V
 mkdir -p "$D" "$HOME/.local/bin"; cd "$D"
 # An update in the middle of a test would restart Virtax.
 sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2> /dev/null || true
