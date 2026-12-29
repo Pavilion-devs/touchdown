@@ -12,6 +12,17 @@ There's also a [demo video of 2:38 on YouTube](https://youtu.be/_JJmG5o2wQI). It
 4. **[A run on GitHub](https://github.com/Pavilion-devs/touchdown/actions/runs/52337562721).** Thirteen tests with real Virtax, each on a runner of its own, all passed. Eleven of them land a whole server.
 5. **[Architecture](https://usetouchdown.xyz/architecture/).** Which part runs where, and how a landing goes.
 
+## Land a server yourself
+
+This is no recording. GitHub gives you a machine with a live server and a Virtax cluster on it, and you press the buttons. It takes about 5 minutes, most of it waiting, and you need only a GitHub account.
+
+1. [Fork the repository](https://github.com/Pavilion-devs/touchdown/fork), open *Actions* in your fork, and allow workflows there.
+2. Pick *land a server yourself*, press *Run workflow*, and open the run. Its page shows a link as soon as Cloudflare gives one, mostly within two minutes, sometimes only after ten.
+3. Place an order. Then press *Land it, and kill Touchdown halfway*: the old server goes on by itself, with your order.
+4. Press *Land it*. Your orders are on the new server now, and the old address still works.
+
+The link is a free tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/). Whoever has it can press the buttons, until the run ends by itself.
+
 ## If you'd rather read code
 
 - [`agent/ebpf/src/main.rs`](agent/ebpf/src/main.rs) sees every write to the disk, in the old server's kernel.

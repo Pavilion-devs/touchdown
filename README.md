@@ -55,6 +55,14 @@ What we did about each of these, and what we got wrong at first, is in [docs/ENG
 
 **See it now: [usetouchdown.xyz/replay](https://usetouchdown.xyz/replay/).** Three recorded landings: one goes well, one is killed halfway, one is called off. Nothing to install.
 
+**Land one yourself, on GitHub's machines.** You need a GitHub account, and nothing else:
+
+1. [Fork this repository](https://github.com/Pavilion-devs/touchdown/fork), open *Actions* in your fork, and allow workflows there.
+2. Pick *land a server yourself* and press *Run workflow*.
+3. After a few minutes the run's page shows a link. It leads to a live server that eight customers order from. Order something too, kill Touchdown in the middle of the landing, then land it, and see where your orders are.
+
+The link is a free tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons. It mostly comes within two minutes, but Cloudflare can take up to ten. What runs there is in [`try`](try).
+
 The 2-minute path for judges is in [JUDGE.md](JUDGE.md).
 
 To move a server, you need a Virtax cluster and its key, with as much free memory as the server has plus about 1.5 GB, and SSH to the server as root or as somebody who may use `sudo` without a password. Touchdown runs on x86-64 Linux and on Macs with an Apple processor:
