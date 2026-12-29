@@ -932,11 +932,23 @@ mod tests {
             said(json!({"event": "way_on", "wanted": true, "met": false, "to": "192.0.2.1:30001", "ended": 0}));
         assert!(not_yet.contains("UDP to 192.0.2.1:30001") && !not_yet.contains("connections"), "{not_yet}");
         let who = json!([{"from": "192.0.2.7", "connections": 11, "seconds_ago": 300}]);
-        let came = json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true, "who": who, "others": 1});
+        let came = json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true, "who": who, "others": 1,
+            "counted_for": 7200, "anew": false});
         let came = said(came);
-        assert!(came.starts_with("12 connections") && came.contains("5 minutes ago\n  11 from 192.0.2.7, "), "{came}");
+        assert!(came.starts_with("12 connections came by the old address in the last 2 hours, the last") && came.contains("5 minutes ago\n  11 from 192.0.2.7, "), "{came}");
         assert!(came.contains("and from 1 more\n  once nobody"), "{came}");
-        assert!(!said(json!({"event": "visitors", "number": 0, "seconds_ago": null, "met": true})).contains("ago"));
+        let nobody = |counted: u64, anew: bool| {
+            let nobody = json!({"event": "visitors", "number": 0, "seconds_ago": null, "met": true, "who": []});
+            let counted = json!({"counted_for": counted, "anew": anew});
+            let all = [nobody, counted].into_iter().flat_map(|part| part.as_object().unwrap().clone());
+            said(all.collect::<serde_json::Map<_, _>>().into())
+        };
+        let week = nobody(8 * 86400, false);
+        assert!(week.starts_with("nobody came by the old address in the last 8 days\n") && !week.contains("ago"), "{week}");
+        assert!(week.contains("can be turned off") && !week.contains("anew"), "{week}");
+        // The old server was started again, so what it says tells little.
+        let short = nobody(300, true);
+        assert!(short.contains("in the last 5 minutes. It was started again then") && short.contains("look again"));
         assert!(!read("approach old --name x --no-way-on --open 17462/udp").unwrap().way_on);
         assert!(read("approach old --name x --open 17462/udp").is_err());
     }

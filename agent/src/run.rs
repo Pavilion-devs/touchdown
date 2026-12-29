@@ -172,13 +172,14 @@ fn visitors() -> Result<()> {
     const NAMED: usize = 20;
     let (number, last, all) = way::visitors()?;
     let met = tunnel::state()?.unwrap_or_default().met;
+    let (counted_for, anew) = way::counted_for();
     let who: Vec<Value> = all
         .iter()
         .take(NAMED)
         .map(|who| json!({"from": who.from, "connections": who.connections, "seconds_ago": who.seconds_ago}))
         .collect();
     say(json!({"event": "visitors", "number": number, "seconds_ago": last, "met": met, "who": who,
-        "others": all.len().saturating_sub(NAMED)}));
+        "others": all.len().saturating_sub(NAMED), "counted_for": counted_for, "anew": anew}));
     Ok(())
 }
 

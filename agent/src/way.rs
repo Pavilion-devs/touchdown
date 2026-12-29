@@ -236,6 +236,25 @@ fn checksum(bytes: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+/// For how many seconds those have been counted who come by the old address, and whether that began anew after the landing,
+/// as the kernel forgets them when the server stops.
+pub fn counted_for() -> (u64, bool) {
+    let up = now();
+    match fence::committed_ago() {
+        // The clock may have been set in between, which is not a start.
+        Some(ago) if ago < up + 60 => (ago, false),
+        landed => (up, landed.is_some()),
+    }
+}
+
+/// In seconds since the server's start.
+fn now() -> u64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: the time is written to where it says, which lives across the call.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) };
+    now.tv_sec as u64
+}
+
 /// Who still came by the old address.
 pub struct Visitor {
     pub from: Ipv4Addr,
@@ -249,10 +268,8 @@ pub fn visitors() -> Result<(u64, Option<u64>, Vec<Visitor>)> {
     let (number, last) = (passed.get(&0, 0)?, passed.get(&1, 0)?);
     let comers = Map::LruHashMap(MapData::from_pin(Path::new(PINS).join("COMERS")).context("COMERS")?);
     let comers: aya::maps::HashMap<_, u32, [u64; 2]> = comers.try_into()?;
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: the time is written to where it says, which lives across the call.
-    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) };
-    let ago = |then: u64| (now.tv_sec as u64).saturating_sub(then / 1_000_000_000);
+    let now = now();
+    let ago = |then: u64| now.saturating_sub(then / 1_000_000_000);
     // One may be forgotten while they are read, and is not missed.
     let mut all: Vec<Visitor> = comers
         .iter()

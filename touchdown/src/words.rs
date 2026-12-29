@@ -103,14 +103,24 @@ pub fn in_words(event: &Value) -> Option<String> {
             });
             let others = event["others"].as_u64().filter(|others| *others > 0);
             let others = others.map_or_else(String::new, |others| format!("\n  and from {others} more"));
-            let end = if who.is_empty() {
-                ""
-            } else {
-                "\n  once nobody of these matters to you, the old server can be turned off"
+            let counted = event["counted_for"].as_u64().unwrap_or_default();
+            // A week has every day in it on which somebody may have something to do.
+            let end = match (who.is_empty(), counted) {
+                (false, _) => "\n  once nobody of these matters to you, the old server can be turned off",
+                (true, 604_800..) => {
+                    "\n  so the old server can be turned off, unless somebody comes less often than that"
+                }
+                (true, _) => "\n  look again when that is a week, before you turn the old server off",
+            };
+            let anew = if event["anew"] == true { ". It was started again then, and counts anew since" } else { "" };
+            let number = match event["number"].as_u64() {
+                Some(0) => "nobody".into(),
+                Some(1) => "1 connection".into(),
+                number => format!("{} connections", number.unwrap_or_default()),
             };
             format!(
-                "{} connections came by the old address since the old server last started{last}{tunnel}{who}{others}{end}",
-                event["number"]
+                "{number} came by the old address in the last {}{last}{tunnel}{anew}{who}{others}{end}",
+                long(counted)
             )
         }
         "went_around" => format!("went around, and the old server goes on: {}", text("why")),
@@ -158,11 +168,15 @@ pub fn in_words(event: &Value) -> Option<String> {
 
 /// How long ago something was, as people say it.
 fn since(seconds: u64) -> String {
+    format!("{} ago", long(seconds))
+}
+
+fn long(seconds: u64) -> String {
     match seconds {
-        0..=119 => format!("{seconds} s ago"),
-        120..=7199 => format!("{} minutes ago", seconds / 60),
-        7200..=172_799 => format!("{} hours ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86400),
+        0..=119 => format!("{seconds} s"),
+        120..=7199 => format!("{} minutes", seconds / 60),
+        7200..=172_799 => format!("{} hours", seconds / 3600),
+        _ => format!("{} days", seconds / 86400),
     }
 }
 

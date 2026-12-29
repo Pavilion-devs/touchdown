@@ -379,6 +379,12 @@ pub fn remember() -> Result<()> {
     Ok(fs::File::open(KEPT)?.sync_all()?)
 }
 
+/// How many seconds ago the landing was committed, if the clock of this server tells.
+pub fn committed_ago() -> Option<u64> {
+    let when = fs::metadata(MARK).and_then(|mark| mark.modified()).ok()?;
+    when.elapsed().ok().map(|ago| ago.as_secs())
+}
+
 /// What a server that starts does when it finds what `keep` wrote.
 pub fn at_start(ssh: &str) -> Result<()> {
     // Better a fence that keeps the tunnel out than none.

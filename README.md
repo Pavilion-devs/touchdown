@@ -100,7 +100,7 @@ The diagram is a real Excalidraw file: open [`site/drawings/parts.excalidraw`](s
 1. **Copy.** A small agent goes to the old server over SSH and runs from memory. It sends the whole disk, and then again and again what has changed.
 2. **Rehearse.** Writes are held for about 0.1 s so that the copy is one moment. That copy starts, is compared, and is thrown away.
 3. **Land.** The old server is fenced and held, the last blocks go over, and the waiting machine gets its disk. Once everything that ran before runs again, the old server is closed for good and serves nobody itself any more.
-4. **Lead people on.** The old server only passes on whoever still comes to its address. `touchdown visitors` lists them, so you know when to switch the old one off.
+4. **Lead people on.** The old server only passes on whoever still comes to its address. `touchdown visitors` lists them and says for how long it has counted, so you know when to switch the old one off.
 
 ### What we use of Virtax, and why
 
