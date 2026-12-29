@@ -146,14 +146,14 @@ A server that takes orders all the time is moved into real Virtax, and every con
 <!-- results -->
 | What | Result |
 |---|---|
-| Orders | **None lost** of 6,993,253 confirmed ones in 226 landings on real Virtax, and no number given twice. Eight clients order all the time. |
-| Pause | The clients go **2.2 to 6.8 s** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
+| Orders | **None lost** of 8,452,534 confirmed ones in 288 landings on real Virtax, and no number given twice. Eight clients order all the time. |
+| Pause | The clients go **2.2 to 6.9 s** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
 | The worst pause | **41.1 s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server. |
 | Over the internet | A rented server in Amsterdam landed in Frankfurt three times: **5.3 to 5.6 s**, and none of 274,323 confirmed orders lost. |
-| Killed on real Virtax | **217 of 222** kills at a random moment ended right, the last 95 in a row. The 5 others showed three mistakes, all mended. |
+| Killed on real Virtax | **250 of 255** kills at a random moment ended right, the last 128 in a row. The 5 others showed three mistakes, all mended. |
 | Killed in the lab | **1,540 of 1,544** ended right, the last 1,380 in a row. There the copy goes to a plain disk, so a round is quicker. |
-| The copy | **129 of 130** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 552 test runs, 3,814 checks passed and 124 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| The copy | **144 of 145** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
+| Everything | 635 test runs, 4,687 checks passed and 125 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. In the lab there is no Virtax to ask, so after a loss of power the test tells the old server itself.
@@ -167,7 +167,7 @@ python3 -I site/table.py
 git diff --stat
 ```
 
-**With a real Virtax cluster, on GitHub.** Fork the repo, open **Actions**, pick **into virtax** and press **Run workflow**. Each test gets a runner with an old server and a Virtax cluster of its own. [This run](https://github.com/Pavilion-devs/touchdown/actions/runs/52337562721) had thirteen tests, and all passed.
+**With a real Virtax cluster, on GitHub.** Fork the repo, open **Actions**, pick **into virtax** and press **Run workflow**. Each test gets a runner with an old server and a Virtax cluster of its own. [This run](https://github.com/Pavilion-devs/touchdown/actions/runs/52522094540) had fifteen tests on Virtax 0.1.26, and all passed.
 
 ## What is new, and what is not
 

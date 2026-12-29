@@ -4,7 +4,6 @@
 name: land a server yourself
 on:
   workflow_dispatch:
-  push: { branches: [build/try] }
 permissions:
   contents: read
 jobs:

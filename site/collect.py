@@ -54,7 +54,7 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
         run = {"at": at, "commit": "", "name": where}
     else:
         run = runs.get(int(number))
-    if not run:
+    if not run or run["name"] == "land a server yourself":  # somebody tried it out, which is no test
         continue
     # As the clients saw it. Touchdown's own count begins when it closes the old server and ends when the new one is open, which is less.
     checks, pauses = [], [float(found) for found in re.findall(r"clients went ([\d.]+) s without an order", file.read_text(errors="replace"))]
