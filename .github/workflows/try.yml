@@ -7,9 +7,6 @@ on:
   push: { branches: [build/try] }
 permissions:
   contents: read
-concurrency:
-  group: try-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   server:
     name: the server, until you have landed it
@@ -18,17 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      # The link takes a minute to work, and what the server needs is made ready next to it.
+      # The link takes a minute to work. Next to that the old server starts, and next to that one Virtax is installed.
       - name: The page, and a link to it
         run: |
-          mkdir -p out; (bash try/ready.sh out; echo $? > /tmp/ready) > /tmp/ready.txt 2>&1 &
+          mkdir -p out; nohup bash try/ready.sh out > out/ready.txt 2>&1 &
+          nohup bash -c 'until [ -e out/begun ]; do sleep .5; done; bash try/try.sh "$(cat /tmp/bin)" out; echo $? > out/ended' > out/try.txt 2>&1 &
           bash try/page.sh out
       - uses: actions/upload-artifact@v4
         with: { name: link, path: out/link/, retention-days: 1 }
-      - name: Touchdown as everybody gets it, and Virtax, with an outside world next to it
-        run: until [ -s /tmp/ready ]; do sleep 1; done; cat /tmp/ready.txt; exit "$(cat /tmp/ready)"
       - name: The old server, and you
-        run: bash try/try.sh "$(cat /tmp/bin)" out
+        run: tail -f -n +1 out/try.txt & until [ -s out/ended ]; do sleep 1; done; exit "$(cat out/ended)"
       - name: Say on the page that it went wrong
         if: failure()
         run: tail -1 out/stages.txt | grep -q failed || { echo "$(date +%s.%N) failed" >> out/stages.txt; sleep 60; }
@@ -44,13 +40,13 @@ jobs:
   link:
     name: the link to it
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     permissions:
       actions: read
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - run: |
-          for _ in $(seq 100); do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n link -D link 2> /dev/null && break; sleep 4; done
+          for _ in $(seq 200); do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n link -D link 2> /dev/null && break; sleep 4; done
           LINK=$(cat link/link)
-          printf '## [Open your server](%s)\n\n%s\n\nIn about 4 minutes it is copied and you can land it. It waits 25 minutes for you, and is gone after that. The link is a tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons.\n' "$LINK" "$LINK" >> "$GITHUB_STEP_SUMMARY"
+          printf '## [Open your server](%s)\n\n%s\n\nIn about 3 minutes it is ready to land. It waits 25 minutes for you, and is gone after that. The link is a tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons.\n' "$LINK" "$LINK" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Open your server::$LINK"

@@ -16,8 +16,7 @@ SITE, OLD = HERE.parent / "site", "http://198.51.100.10/"
 FILES = {"/": (HERE / "page.html", "text/html; charset=utf-8"), "/live.js": (HERE / "live.js", "text/javascript; charset=utf-8")}
 FILES |= {f"/{name}": (SITE / name, kind) for name, kind in (("style.css", "text/css"), ("scene.js", "text/javascript; charset=utf-8"))}
 FILES |= {f"/fonts/{font.name}": (font, "font/woff2") for font in (SITE / "fonts").glob("*.woff2")}
-# When which button does something.
-BUTTONS = {"rehearse": {"ready", "rehearsed"}, "land": {"ready", "rehearsed"}, "kill": {"ready", "rehearsed"}}
+BUTTONS = {"land", "kill"}
 SHOWN, STEP = 60, 0.5  # seconds in the chart, and that one bar stands for
 
 
@@ -30,6 +29,8 @@ class Follow:
     def new(self):
         try:
             with open(self.path) as file:
+                if file.seek(0, 2) < self.at:
+                    self.at, self.rest = 0, ""  # another file by that name
                 file.seek(self.at)
                 text = self.rest + file.read()
                 self.at = file.tell()
@@ -43,26 +44,35 @@ class Shop:
     """All that is known, and those who order from the page."""
 
     def __init__(self):
-        self.lock, self.stages, self.orders = threading.Lock(), [], []
-        self.start, self.pressed = None, 0
-        self.visitor, self.waiting, self.mine = None, {}, collections.defaultdict(list)
+        # The orders are those of the last minutes, as there are hundreds each second.
+        self.lock, self.stages, self.orders, self.count = threading.Lock(), [], collections.deque(), collections.Counter()
+        self.start, self.pressed, self.gaps = None, 0, {}
+        self.visitor, self.waiting, self.mine, self.copied = None, {}, {}, 0
         self.there, self.recent = None, collections.deque()
-        self.files = Follow("stages.txt"), Follow("clients.txt")
+        self.files = Follow("stages.txt"), Follow("clients.txt"), Follow("events.txt")
         threading.Thread(target=self.follow, daemon=True).start()
 
     def follow(self):
         while True:
-            stages, orders = (file.new() for file in self.files)
+            stages, orders, events = (file.new() for file in self.files)
             with self.lock:
                 for line in stages:
                     when, name, more = (line.split(" ", 2) + [""])[:3]
                     self.stages.append((float(when), name, json.loads(more or "{}")))
-                    self.start = self.stages[-1][2].get("start", self.start)
+                    if name == "open":
+                        self.start = self.stages[-1][2]["start"]
+                    if name == "copying":
+                        self.copied = 0
                     if name == "checked":
                         self.there = {int(number) for number in (OUT / "there.txt").read_text().split()}
+                for done, of in re.findall(r'"done":(\d+),"event":"progress","of":(\d+)', "\n".join(events)):
+                    self.copied = int(done) / int(of)
                 # Those that begin with # tell of trouble.
                 for when, who, number in (line.split() for line in orders if re.fullmatch(r"[\d.]+ (old|new) \d+", line)):
-                    self.orders.append((float(when), who, int(number)))
+                    self.orders.append((float(when), who))
+                    self.count[who] += 1
+                while self.orders and self.orders[0][0] < time.time() - 200:
+                    self.orders.popleft()
             time.sleep(0.1)
 
     def phase(self):
@@ -74,7 +84,7 @@ class Shop:
             now = time.time()
             while self.recent and self.recent[0] < now - 1:
                 self.recent.popleft()
-            if len(self.recent) >= 20 or len(self.mine[me]) >= 300 or len(self.mine) > 500:
+            if len(self.recent) >= 20:
                 return {"error": "too many orders at once"}
             if not self.start or self.phase() in ("failed", "closed"):
                 return {"error": "the shop is not open"}
@@ -91,50 +101,65 @@ class Shop:
             answer = self.waiting.pop(word)[1]
             if answer is None:
                 return {"error": "nobody answered"}
-            self.mine[me].append(answer)
+            # Who has not ordered for the longest is forgotten first.
+            self.mine[me] = [*self.mine.pop(me, [])[-99:], answer]
+            while len(self.mine) > 500:
+                del self.mine[next(iter(self.mine))]
             return answer
 
     def answers(self, visitor):
         for line in visitor.stdout:
-            word, number, start, seconds, tries = line.split()
+            word, number, start, seconds, tries, when = line.split()
             with self.lock:
+                if int(number):
+                    with open(OUT / "visitors.txt", "a") as file:
+                        file.write(f"{when} {'old' if start == self.start else 'new'} {number}\n")
                 if word in self.waiting and int(number):
-                    self.waiting[word][1] = {"number": int(number), "by": "old" if start == self.start else "new", "seconds": float(seconds), "tries": int(tries)}
+                    self.waiting[word][1] = {"number": int(number), "by": "old" if start == self.start else "new", "start": start[:8], "seconds": float(seconds), "tries": int(tries)}
                 if word in self.waiting:
                     self.waiting[word][0].set()
 
     def press(self, button):
         with self.lock:
             # One press for each time that there is something to press, whoever is first.
-            if self.phase() not in BUTTONS[button] or self.pressed == len(self.stages):
+            if self.phase() != "ready" or self.pressed == len(self.stages):
                 return {"error": "not now"}
             self.pressed = len(self.stages)
             with open(OUT / "pressed.txt", "a") as file:
                 file.write(button + "\n")
             return {"pressed": button}
 
-    def gap(self, since):
-        """The longest that the customers went without an order from then on, once they have one again."""
-        times = [when for when, *_ in self.orders if when > since - 2]
-        return max((after - before for before, after in zip(times, times[1:]) if after > since), default=None)
+    def gap(self):
+        """How long the customers went without an order at the last landing, once they have one again."""
+        held = next((when for when, name, _ in reversed(self.stages) if name == "held"), None)
+        if held is None or held in self.gaps:
+            return self.gaps.get(held)
+        around = sorted((when, who) for when, who in self.orders if held - 2 < when < held + 90)
+        first = next((when for when, who in around if who == "new"), None)
+        if first:
+            gap = first - max((when for when, who in around if who == "old"), default=first)
+        else:
+            # The old one went on by itself. What comes after that does not count any more.
+            end = next((when for when, name, _ in self.stages if name == "went_on" and when > held), held + 90)
+            gap = max((after - before for (before, _), (after, _) in zip(around, around[1:]) if held < after < end), default=None)
+        if gap is not None and self.phase() in ("checked", "settled"):
+            self.gaps[held] = gap
+        return gap
 
     def state(self, me):
         with self.lock:
             now = time.time()
             first = int(now / STEP) - int(SHOWN / STEP) + 1
             bars = [[0, 0] for _ in range(int(SHOWN / STEP))]
-            count = collections.Counter(who for _, who, _ in self.orders)
-            for when, who, _ in reversed(self.orders):
+            for when, who in reversed(self.orders):
                 at = int(when / STEP) - first
                 if at < 0:
                     break
                 if at < len(bars):
                     bars[at][who == "new"] += 1
-            held = next((when for when, name, _ in reversed(self.stages) if name == "held"), None)
-            state = {"phase": self.phase(), "waits": self.pressed == len(self.stages) and self.pressed > 0, "now": now, "old": count["old"], "new": count["new"], "bars": bars,
-                     "stages": [[when, name, more] for when, name, more in self.stages], "gap": self.gap(held) if held else None,
-                     "last_old": next((when for when, who, _ in reversed(self.orders) if who == "old"), None) if count["new"] else None}
-            state["mine"] = [{**order, **({"there": order["number"] in self.there} if self.there is not None and order["by"] == "old" else {})} for order in self.mine.get(me, [])[-50:]]
+            state = {"phase": self.phase(), "waits": self.pressed == len(self.stages) and self.pressed > 0, "now": now, "old": self.count["old"], "new": self.count["new"], "bars": bars,
+                     "stages": [[when, name, more] for when, name, more in self.stages], "gap": self.gap(), "copied": self.copied}
+            state["mine"] = [{**order, **({"there": order["number"] in self.there} if self.there is not None and order["by"] == "old" else {})} for order in self.mine.get(me, [])]
             return state
 
 
