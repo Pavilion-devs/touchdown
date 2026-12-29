@@ -111,7 +111,7 @@ jobs:
       matrix:
         server: ${{ fromJSON(inputs.systems || '["debian-12", "ubuntu-22.04", "ubuntu-24.04"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

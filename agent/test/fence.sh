@@ -39,7 +39,7 @@ done; moving && ok "asked 6 times how it ended, up to 0.16 s after the fence wen
 
 # Whoever puts up a fence or takes one away does so alone. Else one who found none, and cleans up, could take away that of a server
 # which has moved in the meantime.
-N=$(grep -c '"event":"landed"' "$O/events.txt"); old 'flock /run/touchdown-fence.lock sleep 4' & sleep .5; echo 'leave 9' >&3; sleep 2; [ -z "$(traces)" ] || fail "a landing did not wait for its turn: $(traces)"
+N=$(grep -c '"event":"landed"' "$O/events.txt"); old 'flock /run/touchdown-fence.lock sh -c "echo held; sleep 4"' > "$W/turn" & soon grep -q held "$W/turn" || fail "nobody else gets to the fence"; echo 'leave 9' >&3; sleep 2; [ -z "$(traces)" ] || fail "a landing did not wait for its turn: $(traces)"
 event landed 20 $((N + 1)) > /dev/null && echo thaw >&3 && event thawed 10 > /dev/null || fail "a landing that had to wait for its turn did not go on"; soon moving; free "after a wait"
 ok "a landing waits while somebody else is at the fence, and then goes on"
 
