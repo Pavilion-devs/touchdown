@@ -14,6 +14,6 @@ for try in 1 2 3 4; do
     # Asked for too soon, a name that is not there yet is taken for one that does not exist, for minutes.
     sleep 5; for _ in $(seq 20); do sleep 2; curl -fsS -m 5 --doh-url https://1.1.1.1/dns-query -o /dev/null "$LINK/" 2> /dev/null && { echo "$LINK" > "$O/link/link"; echo "the page is open"; exit; }; done
   fi
-  kill $T || true; echo "no link at try $try"; sleep 5
+  kill $T || true; echo "no link at try $try${LINK:+, as $LINK does not answer}"; grep -E "ERR|WRN|failed|rror" /tmp/tunnel.txt | cut -c1-300 | tail -5; sleep 5
 done
 exit 1
