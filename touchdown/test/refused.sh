@@ -13,10 +13,10 @@ grep -q "does not get the image docker.io/library/busybox:1.37: .*refused.*--ima
 [ "$(left refused)" = 0 ] && ok "nothing is left on Virtax" || bad "$(left refused) things are left on Virtax"
 [ -z "$(traces)" ] && moving && ok "nothing is left on the old server, which serves" || bad "the old server is not as before: $(traces)"
 
-t=$(now); approach elsewhere --image public.ecr.aws/docker/library/busybox:1.37 && ok "with an image from another registry the copy was made, while Docker Hub still refused"
+t=$(now); approach elsewhere --image mirror.gcr.io/library/busybox:1.37 && ok "with an image from another registry the copy was made, while Docker Hub still refused"
 # The first rehearsal needs a machine too, and has to get over it when that one cannot be made.
 # Not sooner than 2 minutes after the last download: when it was half a minute, Virtax still got the image, maybe by a connection from before.
-again; refuse public.ecr.aws; took=$(since "$t"); [ "${took%.*}" -ge 120 ] || sleep $((120 - ${took%.*})); echo rehearse >&3; E=$(event rehearsed 200); [ "$(of "$E" passed)" = false ] && grep -q "does not get the image public.ecr.aws" <<< "$E" && ok "when that one refused as well, the rehearsal told why" || bad "the rehearsal without an image: $E"
+again; refuse mirror.gcr.io; took=$(since "$t"); [ "${took%.*}" -ge 120 ] || sleep $((120 - ${took%.*})); echo rehearse >&3; E=$(event rehearsed 200); [ "$(of "$E" passed)" = false ] && grep -q "does not get the image mirror.gcr.io" <<< "$E" && ok "when that one refused as well, the rehearsal told why" || bad "the rehearsal without an image: $E"
 kill -0 $T && moving && ok "the move went on, and the old server served" || bad "the move ended, or the old server does not serve"
 again; echo rehearse >&3; E=$(event rehearsed 500 2) && [ "$(of "$E" passed)" = true ] && ok "and once it answered again, the next rehearsal passed" || bad "the rehearsal: $E"
 echo stop >&3; event removed 60 > /dev/null || bad "it does not clean up"; [ "$(left elsewhere)" = 0 ] || bad "$(left elsewhere) things are left on Virtax"; end

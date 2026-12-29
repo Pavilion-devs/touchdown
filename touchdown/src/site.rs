@@ -33,8 +33,8 @@ const PORT: u16 = 9000;
 /// The receiver is sent into the running machine, so it does not have to be in an image or in a registry.
 const RECEIVER: &str = "/touchdown-receiver";
 const KEY: &str = "/touchdown-key";
-/// An image with a shell in a registry other than Docker's.
-const ELSEWHERE: &str = "public.ecr.aws/docker/library/busybox:1.37";
+/// An image with a shell in registries other than Docker's. Any of them may refuse as well, after many downloads from one address.
+const ELSEWHERE: [&str; 2] = ["mirror.gcr.io/library/busybox:1.37", "public.ecr.aws/docker/library/busybox:1.37"];
 
 pub struct Plan {
     pub name: String,
@@ -236,7 +236,8 @@ pub async fn from_image(client: &Client, of: &str, image: &str, name: String) ->
             DiskState::Making { waiting: None } => {}
         }
     };
-    bail!("Virtax does not get the image {image}: {why}. `--image` takes one from elsewhere, such as {ELSEWHERE}")
+    let other = ELSEWHERE.iter().find(|other| **other != image).unwrap_or(&ELSEWHERE[0]);
+    bail!("Virtax does not get the image {image}: {why}. `--image` takes one from elsewhere, such as {other}")
 }
 
 /// The machine that was waited for, if it runs.
