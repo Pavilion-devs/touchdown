@@ -111,11 +111,13 @@ class Shop:
         for line in visitor.stdout:
             word, number, start, seconds, tries, when = line.split()
             with self.lock:
+                who = "old" if start == self.start else "new"
                 if int(number):
+                    self.count[who] += 1
                     with open(OUT / "visitors.txt", "a") as file:
-                        file.write(f"{when} {'old' if start == self.start else 'new'} {number}\n")
+                        file.write(f"{when} {who} {number}\n")
                 if word in self.waiting and int(number):
-                    self.waiting[word][1] = {"number": int(number), "by": "old" if start == self.start else "new", "start": start[:8], "seconds": float(seconds), "tries": int(tries)}
+                    self.waiting[word][1] = {"number": int(number), "by": who, "start": start[:8], "seconds": float(seconds), "tries": int(tries)}
                 if word in self.waiting:
                     self.waiting[word][0].set()
 

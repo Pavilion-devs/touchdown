@@ -26,7 +26,7 @@ went_on(){ sleep 1; stage went_on
   told | grep -v "^#" | cut -d ' ' -f 3 | sort -u > "$O/told.txt"; there old; lost=$(sort -u "$O/there.txt" | comm -23 "$O/told.txt" - | wc -l); [ "$lost" = 0 ] || fail "$lost orders are lost"
   stage settled "{\"orders\": $(wc -l < "$O/told.txt")}"; say "killed in the middle of a landing. The old server went on, and has all $(wc -l < "$O/told.txt") orders"; sleep 8; copy; }
 land(){ stage landing; echo land >&3; event waiting 300 > /dev/null || fail "the new server does not start"; event holding 120 > /dev/null || fail "the old server is not held"; stage held
-  if [ "$1" = kill ]; then sleep .5; kill -9 "$T"; stage killed; flows 1200 || fail "nobody is served after that"; went_on; return; fi
+  if [ "$1" = kill ]; then sleep 1.5; kill -9 "$T"; stage killed; flows 1200 || fail "nobody is served after that"; went_on; return; fi
   E=$(event landed 200) || fail "the landing"; stage landed; steps "$E"; wait "$T"; arrived; }
 copy; until=$((SECONDS + WAIT))
 # As long as somebody orders it does not end.

@@ -89,7 +89,7 @@
     chart();
     const id = (start) => (start ? `boot ID <span>${start.slice(0, 8)}</span>` : ""), done = last("checked")?.[2];
     list("oi", id(last("open")?.[2].start)); list("ni", done ? id(done.start) : "");
-    list("mine", now.mine.toReversed().map((o) => `<li><b>No. ${number(o.number)}</b>${"there" in o ? (o.there ? "<mark>on the new server</mark>" : "<mark>missing</mark>") : ""}<small>by the ${o.by} server after ${o.seconds.toFixed(o.seconds < 1 ? 2 : 1)} s, ${id(o.start)}</small></li>`).join(""));
+    list("mine", now.mine.toReversed().map((o) => `<li><b>No. ${number(o.number)}</b>${"there" in o ? (o.there ? "<mark>on the new server</mark>" : "<mark>missing</mark>") : ""}<small>by the ${o.by} server after ${o.seconds.toFixed(o.seconds < 1 ? 2 : 1)} s, <i>${id(o.start)}</i></small></li>`).join(""));
     const began = now.stages[0]?.[0] ?? now.now, clock = (at) => { const s = Math.round(at - began); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
     if (list("log", now.stages.map(([at, name, it]) => `<li><time>${clock(at)}</time><span>${TOLD[name](it)}</span></li>`).join(""))) $("log").scrollTop = $("log").scrollHeight;
   }

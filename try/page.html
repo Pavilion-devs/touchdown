@@ -11,7 +11,7 @@
 <style>
 .head { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 26px 0 0; }
 .head h1 { font-size: clamp(2.1rem, 4.6vw, 3.9rem); }
-.head p { margin-top: 10px; font-size: 1.12rem; min-height: 3em; max-width: 62ch; text-wrap: pretty; }
+.head p { margin-top: 10px; font-size: 1.12rem; min-height: 3em; max-width: 82ch; text-wrap: pretty; }
 .head .dark { min-width: 172px; white-space: nowrap; }
 .dark:disabled { background: #d3dbe4; color: var(--text-soft); cursor: default; }
 
@@ -35,6 +35,7 @@
 #chart { width: 100%; height: auto; overflow: visible; }
 .id { display: block; margin-top: 6px; }
 .id:empty { display: none; }
+.mine i { font-style: normal; white-space: nowrap; }
 .id span, .mine span { font: 500 0.94em "Hyperlegible Mono", monospace; }
 .when { display: flex; justify-content: space-between; margin-top: 8px; color: var(--text-soft); font-size: 0.88rem; }
 .mine { max-height: 268px; overflow-y: auto; }
@@ -42,7 +43,7 @@
 .mine b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .mine small { display: block; font-size: 0.9rem; color: var(--text-soft); }
 .mine mark { background: var(--serving); color: var(--text); border-radius: 6px; padding: 0 6px; margin-left: 6px; font-size: 0.9rem; font-weight: 500; }
-.log { max-height: 292px; overflow-y: auto; margin-top: 10px; }
+.log { max-height: 316px; overflow-y: auto; margin-top: 10px; }
 .log li { display: grid; grid-template-columns: 58px 1fr; gap: 10px; padding: 7px 0; line-height: 1.4; }
 .log time { white-space: nowrap; font: 500 0.92rem/1.5 "Hyperlegible Mono", monospace; color: var(--text-soft); }
 .note { padding: 20px 0 56px; color: var(--text-soft); font-size: 0.94rem; max-width: 78ch; }
