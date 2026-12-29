@@ -76,16 +76,19 @@ function play() {
     if (t < 16) frame = requestAnimationFrame(tick); else frame = 0; draw(); };
   frame = requestAnimationFrame(tick); draw();
 }
-$("play").onclick = () => { if (frame) { stop(); draw(); } else play(); };
-if ($("at")) $("at").oninput = (e) => { stop(); t = +e.target.value; draw(); };
-document.querySelectorAll(".pass").forEach((b) => (b.onclick = () => { stop(); choose(b.dataset.k); t = 4; play(); }));
-fetch("/replays.json").then((r) => r.json()).then((all) => {
-  RUNS = all.runs;
-  // The bars stand for the busiest quarter of a second of all three.
-  most = Math.max(...Object.values(RUNS).flatMap((r) => r.old.map((v, i) => v + r.new[i])));
-  for (const [name, r] of Object.entries(RUNS)) document.querySelectorAll(`[data-gap="${name}"]`).forEach((e) => (e.textContent = `${r.gap.toFixed(1)} s`));
-  const want = new URLSearchParams(location.search); choose(want.get("run") in RUNS ? want.get("run") : "land"); t = Math.min(16, +(want.get("t") || 0)); build(); draw();
-  addEventListener("resize", () => { build(); draw(); });
-  // On the first page it lands by itself, once, when it is in sight.
-  if (document.querySelector(".scene[data-lands]") && !matchMedia("(prefers-reduced-motion: reduce)").matches) new IntersectionObserver((seen, watch) => { if (seen.some((s) => s.isIntersecting)) { watch.disconnect(); t = 3; play(); } }, { threshold: 0.5 }).observe($("sky"));
-});
+// The page of `try` only takes the drawings and the small helpers from here.
+if ($("play")) {
+  $("play").onclick = () => { if (frame) { stop(); draw(); } else play(); };
+  if ($("at")) $("at").oninput = (e) => { stop(); t = +e.target.value; draw(); };
+  document.querySelectorAll(".pass").forEach((b) => (b.onclick = () => { stop(); choose(b.dataset.k); t = 4; play(); }));
+  fetch("/replays.json").then((r) => r.json()).then((all) => {
+    RUNS = all.runs;
+    // The bars stand for the busiest quarter of a second of all three.
+    most = Math.max(...Object.values(RUNS).flatMap((r) => r.old.map((v, i) => v + r.new[i])));
+    for (const [name, r] of Object.entries(RUNS)) document.querySelectorAll(`[data-gap="${name}"]`).forEach((e) => (e.textContent = `${r.gap.toFixed(1)} s`));
+    const want = new URLSearchParams(location.search); choose(want.get("run") in RUNS ? want.get("run") : "land"); t = Math.min(16, +(want.get("t") || 0)); build(); draw();
+    addEventListener("resize", () => { build(); draw(); });
+    // On the first page it lands by itself, once, when it is in sight.
+    if (document.querySelector(".scene[data-lands]") && !matchMedia("(prefers-reduced-motion: reduce)").matches) new IntersectionObserver((seen, watch) => { if (seen.some((s) => s.isIntersecting)) { watch.disconnect(); t = 3; play(); } }, { threshold: 0.5 }).observe($("sky"));
+  });
+}
