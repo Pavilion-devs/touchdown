@@ -240,11 +240,8 @@ fn checksum(bytes: &[u8]) -> u16 {
 /// as the kernel forgets them when the server stops.
 pub fn counted_for() -> (u64, bool) {
     let up = now();
-    match fence::committed_ago() {
-        // The clock may have been set in between, which is not a start.
-        Some(ago) if ago < up + 60 => (ago, false),
-        landed => (up, landed.is_some()),
-    }
+    // The clock may have been set since.
+    fence::committed_ago().map_or((up, true), |ago| (ago.min(up), false))
 }
 
 /// In seconds since the server's start.

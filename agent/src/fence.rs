@@ -374,15 +374,23 @@ fn forget() -> Result<()> {
 
 /// Writes down that the landing was committed, once the server's disk takes writes again.
 pub fn remember() -> Result<()> {
-    let file = fs::File::create(MARK)?;
+    let mut file = fs::File::create(MARK)?;
+    // That the file is there is what counts, and on a full disk there may be no room for more.
+    let _ = file.write_all(boot().as_bytes());
     file.sync_all()?;
     Ok(fs::File::open(KEPT)?.sync_all()?)
 }
 
-/// How many seconds ago the landing was committed, if the clock of this server tells.
+/// How many seconds ago the landing was committed, if this server has not started again since.
 pub fn committed_ago() -> Option<u64> {
-    let when = fs::metadata(MARK).and_then(|mark| mark.modified()).ok()?;
+    let mark = fs::read_to_string(MARK).ok().filter(|mark| *mark == boot() && !mark.is_empty());
+    let when = mark.and_then(|_| fs::metadata(MARK).and_then(|mark| mark.modified()).ok())?;
     when.elapsed().ok().map(|ago| ago.as_secs())
+}
+
+/// What the kernel calls this start of the server. It is another one each time.
+fn boot() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default()
 }
 
 /// What a server that starts does when it finds what `keep` wrote.

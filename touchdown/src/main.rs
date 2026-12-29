@@ -935,7 +935,11 @@ mod tests {
         let came = json!({"event": "visitors", "number": 12, "seconds_ago": 300, "met": true, "who": who, "others": 1,
             "counted_for": 7200, "anew": false});
         let came = said(came);
-        assert!(came.starts_with("12 connections came by the old address in the last 2 hours, the last") && came.contains("5 minutes ago\n  11 from 192.0.2.7, "), "{came}");
+        assert!(
+            came.starts_with("12 connections came by the old address in the last 2 hours, the last")
+                && came.contains("5 minutes ago\n  11 from 192.0.2.7, "),
+            "{came}"
+        );
         assert!(came.contains("and from 1 more\n  once nobody"), "{came}");
         let nobody = |counted: u64, anew: bool| {
             let nobody = json!({"event": "visitors", "number": 0, "seconds_ago": null, "met": true, "who": []});
@@ -944,7 +948,10 @@ mod tests {
             said(all.collect::<serde_json::Map<_, _>>().into())
         };
         let week = nobody(8 * 86400, false);
-        assert!(week.starts_with("nobody came by the old address in the last 8 days\n") && !week.contains("ago"), "{week}");
+        assert!(
+            week.starts_with("nobody came by the old address in the last 8 days\n") && !week.contains("ago"),
+            "{week}"
+        );
         assert!(week.contains("can be turned off") && !week.contains("anew"), "{week}");
         // The old server was started again, so what it says tells little.
         let short = nobody(300, true);
