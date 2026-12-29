@@ -49,10 +49,10 @@
   // Where the plane wants to be, as a part of the width, how high, and how it is tilted.
   function heading(phase, clock) {
     const ground = W < 900 ? 244 : 231, sway = Math.sin(clock * 1.3) * 3;
-    if (OVER.includes(phase) || (phase === "closed" && now?.new)) return { x: 0.78, y: ground, angle: 0, pace: 1.1 };
-    if (phase === "held") return { x: 0.62, y: ground - 34, angle: 5, pace: 1.6 };
+    if (OVER.includes(phase) || (phase === "closed" && now?.new)) return { x: W < 900 ? 0.72 : 0.655, y: ground, angle: 0, pace: 1.1 };
+    if (phase === "held") return { x: 0.57, y: ground - 34, angle: 5, pace: 1.6 };
     if (["killed", "went_on", "settled"].includes(phase)) return { x: 1.35, y: -80, angle: -13, pace: 1.5 };
-    if (phase === "landing") return { x: W < 900 ? 0.55 : 0.52, y: 80 + sway, angle: 0, pace: 6 };
+    if (phase === "landing") return { x: 0.5, y: 80 + sway, angle: 0, pace: 6 };
     if (BEFORE.includes(phase)) return { x: ["copying", "rehearsing"].includes(phase) ? 0.4 : -0.2, y: 88 + sway, angle: 0, pace: 3 };
     return { x: 0.45, y: 88 + sway, angle: 0, pace: 3 };
   }
