@@ -1,0 +1,10 @@
+1 touchdown 4647 ms, after 'holding', and 0.0 s later touchdown had ended: old
+2 machine 4309 ms, after 'holding', and 29.3 s later touchdown had ended: old
+3 connection 2106 ms, after 'fence', and 3.9 s later touchdown had ended: old
+4 connection 1652 ms, after 'fence', and 2.7 s later touchdown had ended: old
+5 touchdown 4770 ms, after 'holding', and 0.0 s later touchdown had ended: old
+6 receiver 1499 ms, after 'fence', and 22.5 s later touchdown had ended: old
+7 machine 647 ms, after 'round', and 41.3 s later touchdown had ended: old
+8 machine 6808 ms, after 'holding', and 27.5 s later touchdown had ended: old
+9 touchdown 7173 ms, after 'holding', and 0.0 s later touchdown had ended: old
+10 touchdown 4785 ms, after 'holding', and 0.0 s later touchdown had ended: old

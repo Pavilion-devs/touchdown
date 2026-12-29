@@ -1,0 +1,23 @@
+== ubuntu-26.04, Linux 7.0.0-48-generic
+      shop: first round: 2475 MiB in 104.7 s
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+      nobody was served for 9.1 s: copy 0.02, fence 0.02, fit 0.74, last blocks 0.1, open 0.02, plug 0, reach 0.02, start 8.21 s
+ok    visitors who know only the old address are served by the new server. 8 of their requests failed, and the longest wait was less than 1 s
+            8 ConnectionResetError(104, 'Connection reset by peer')
+ok    the new server sees who they are
+ok    all 38636 orders that the old server confirmed are on the new one, which confirmed 338 more. No number was given twice, and the clients went 9.4 s without an order
+ok    we still reach the old server by SSH
+ok    others who come by SSH get to the new server, though that port was not asked for by name
+ok    it counted 585 of them, the last one 0 s ago
+ok    and says who still comes: [{"connections":585,"from":"192.0.2.7","seconds_ago":0}]
+== the old server is started again, and after that the new one
+ok    the old server lost its power and started again, and passes people on 30.9 s later
+ok    so does the new one, and people get there again after 61.3 s
+ok    and after its network was set up again in the middle of it all, 0.9 s later
+== the new server is lost for good, and the old one takes over again
+ok    it serves by itself, and nothing is left on it
+PASSED

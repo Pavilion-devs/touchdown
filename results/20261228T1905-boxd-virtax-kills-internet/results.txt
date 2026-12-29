@@ -1,0 +1,14 @@
+== Ubuntu 24.04.3 LTS, Linux 6.8.0-155-generic, 2 processors, 2090 MiB, 12G disk, 14.918 ms away
+      shop1: first round: 3066 MiB in 970.2 s
+      shop2: first round: 3076 MiB in 960.7 s
+      shop3: first round: 3086 MiB in 958.6 s
+      shop4: first round: 3099 MiB in 940.8 s
+      shop5: first round: 3110 MiB in 945.6 s
+      shop6: first round: 3117 MiB in 922.9 s
+      shop7: first round: 3133 MiB in 953.9 s
+      shop8: first round: 3148 MiB in 957.0 s
+      shop9: first round: 3161 MiB in 958.1 s
+      shop10: first round: 3172 MiB in 975.9 s
+ok    10 times something was killed in the middle of a landing (connection 1, power 5, touchdown 2, machine 1, receiver 1), in 11859 s
+ok    10 times the old server served in the end, with nothing left on it, and 0 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

@@ -1,0 +1,9 @@
+ok    it gave up after 61.4 s, and told why
+ok    nothing is left on Virtax
+ok    nothing is left on the old server, which serves
+      elsewhere: first round: 1568 MiB in 94.9 s
+ok    with an image from another registry the copy was made, while Docker Hub still refused
+ok    when that one refused as well, the rehearsal told why
+ok    the move went on, and the old server served
+ok    and once it answered again, the next rehearsal passed
+PASSED

@@ -9,9 +9,9 @@ You can also click through all of them at [usetouchdown.xyz/tests](https://useto
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 193 landings | 5,932,549 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 226 landings | 6,993,253 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,544 kills | 1,540 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,380 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 144 kills | 139 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. Since all three are mended, 17 in a row were right |
+| The same with a whole landing on real Virtax, and the new machine too | 222 kills | 217 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. Since all three are mended, 95 in a row were right |
 | The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 130 times | 129 the same, 1 not compared because of a mistake in our first test |
 | A copy is taken in the middle of all that, and checked | 328 copies | All file systems clean, all confirmed writes there. 130 of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test |
 <!-- end -->
@@ -23,14 +23,14 @@ The longest that the clients went without an order, with a database that takes o
 <!-- pauses -->
 | | At GitHub | At boxd, in a machine inside a machine inside a machine |
 | - | - | - |
-| Debian 12 | 2.2, 2.4, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.3, 3.4, 3.7 s | 3.8, 4.0, 4.1, 4.2, 4.3, 4.4, 5.4, 6.2 s |
-| Debian 13 | 2.9, 3.0, 3.2 s | 6.4, 7.4 s |
-| Ubuntu 22.04 | 2.6, 3.1, 3.5, 4.9 s | 5.5, 5.9 s |
+| Debian 12 | 2.2, 2.4, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.3, 3.4, 3.7 s | 3.8, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 5.2, 5.4, 6.2 s |
+| Debian 13 | 2.9, 3.0, 3.2 s | 6.4, 7.4, 8.4 s |
+| Ubuntu 22.04 | 2.6, 3.1, 3.5, 4.9 s | 5.5, 5.9, 6.2 s |
 | Ubuntu 24.04 | 2.6, 2.7, 3.9, 4.2, 4.7 s | 6.3, 6.5, 7.4, 10.5 s |
-| Ubuntu 26.04 | 5.7, 6.8 s | 8.9, 10.0 s |
+| Ubuntu 26.04 | 5.7, 6.8 s | 8.9, 9.4, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 5.9, 6.0 s |
-| Debian 12, the shop in containers | 3.6, 4.1, 4.7, 4.8 s | 7.7 s |
-| The company's server | 5.1, 6.1, 6.7 s | 9.1 s |
+| Debian 12, the shop in containers | 3.6, 4.1, 4.7, 4.8 s | 6.9, 7.7 s |
+| The company's server | 5.1, 6.1, 6.7 s | 8.4, 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 5.6 s |
 | 64 GiB, of which 22 MiB are written each second |  | 41.1 s |
 | A rented server at a hosting company in Amsterdam, over the internet |  | 5.3, 5.5, 5.6 s |

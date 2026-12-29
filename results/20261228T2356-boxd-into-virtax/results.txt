@@ -1,0 +1,18 @@
+== the old server: Debian 12, Linux 6.1.0-59-cloud-amd64, BIOS, 20.231 ms away
+== touchdown approach
+      receiver running in Virtax 13.1 s after asking, at 203.0.113.1:30539
+      first round: 1559 MiB in 52.4 s; 27487 orders confirmed so far
+      cut: writes held for 61 ms, 14 chunks left, try 1, disk copied in 31 ms
+      first: answers from the outside 49.9 s after asking for the machine; 6.1.0-59-cloud-amd64 kvm UEFI 
+ok    first: a second server in Virtax with all 28045 confirmed orders, database sound, system running 
+== the way between them breaks for five seconds, and then the server is held
+ok    a thaw that comes before the disk is copied is not listened to
+      hold: writes held for 146 ms until all was there and checked, disk copied in 23 ms more
+ok    last: another machine in Virtax reads all 5 GiB of it, and they are the old server's: 70f6de574c3ad1452aaac6f47c5b9fd3
+      last: answers from the outside 41.6 s after asking for the machine; 6.1.0-59-cloud-amd64 kvm UEFI 
+ok    last: a second server in Virtax with all 60135 confirmed orders, database sound, system running 
+ok    after the move nothing of it is left on Virtax
+== touchdown is killed in the middle of a copy
+ok    on the old server nothing is left of it, and orders go on
+ok    touchdown abort finds and removes the 6 things it left on Virtax
+PASSED

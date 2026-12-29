@@ -1,0 +1,50 @@
+      touchdown check: sda can be moved while it runs: 5.0 GiB, Debian GNU/Linux 12 (bookworm), Linux 6.1.0-59-amd64, starts by BIOS
+== the old server: Debian 12, Linux 6.1.0-59-amd64, BIOS, ens3 UP 192.0.2.10/24 metric 100 0 virtio_blk in its start-up image
+      shop: first round: 1732 MiB in 121.7 s
+      the new server will be at 203.0.113.1:30371, and drops what arrives there until it has landed
+== first rehearsal
+        changed: /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+        changed: the network card is called ens3, as before
+        changed: ens3 asks for its address, as Virtax gives one
+        changed: the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+        changed: what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+        changed: those who still come to 192.0.2.10 are let in by a tunnel from the old server
+        changed: cloud-init is off, as it would set the server up again as a new one
+        changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+        changed: the start-up image of 6.1.0-59-amd64 was made again, as it lacked the drivers of Virtax's disks
+        bad:     worker.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable worker.service` there
+        bad:     nothing answers on port 3000: python3 was started by hand on the old server, and nothing starts it when the server starts
+      prepared in 109.0 s. It waited longest for postgresql@15-main.service 1.2 s
+ok    it fails, for the two things that somebody started by hand and nothing else
+ok    the old server's writes were held for 106 ms for that
+== second rehearsal, after what the first one said was put right on the old server
+        changed: /data is no longer needed to start, as UUID=0dead000-0000-4000-8000-000000000000 is a disk that is not here
+        changed: the network card is called ens3, as before
+        changed: ens3 asks for its address, as Virtax gives one
+        changed: the old address 192.0.2.10 stays as one of its own, as it is named in /etc/shop.conf:1
+        changed: what comes to port 8080 is led to 192.0.2.10, the only address its program uses
+        changed: those who still come to 192.0.2.10 are let in by a tunnel from the old server
+        changed: cloud-init is off, as it would set the server up again as a new one
+        changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+        changed: the start-up image of 6.1.0-59-amd64 was made again, as it lacked the drivers of Virtax's disks
+        changed: ran `echo rehearsed > /etc/motd`
+      prepared in 5.0 s, and it had all that the old server has 6.6 s after it got its disk. It waited longest for postgresql@15-main.service 1.7 s, networking.service 0.3 s
+ok    it passes
+ok    a fix of the user's was made on the copy, and not on the old server
+ok    the old server is as it was, and orders go on
+== the landing
+      nobody was served for 4.9 s: copy 0.02, fence 0.02, fit 0.61, last blocks 0.16, open 0.02, plug 0.01, reach 0.02, start 3.99 s
+ok    the clients are served again, 6272 orders since the word to land
+ok    it has the old one's keys, the fix, and the shop that knows the old address only
+ok    it reaches others, which the copies could not
+ok    all 43390 orders that the old server confirmed are on the new one, which confirmed 482 more. No number was given twice, and the clients went 5.2 s without an order
+ok    PostgreSQL wrote out what it had before each cut, in 0.71 0.58 0.56 s
+ok    on Virtax there is the new server, and nothing else of the move
+ok    who still comes to the old address gets to the new server, and to its shop
+ok    the old one knows that it moved, and lets us in
+ok    systemd looks after PostgreSQL as on any server
+ok    started again, the new server comes up by its own boot menu and serves, and what was only for the landing is gone: before fitted redirect-0 tunnel tunnel.json 
+ok    after a restart of both the old address still leads to the new server
+ok    started again, the old one runs all it did, and serves nobody itself
+ok    all 43390 orders that the old server confirmed are on the new one, which confirmed 3553 more. No number was given twice, and the clients went 5.2 s without an order
+PASSED
