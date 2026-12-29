@@ -18,23 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      # The link takes a minute to work, and what the server needs is made ready next to it.
       - name: The page, and a link to it
-        run: bash try/page.sh out
+        run: |
+          mkdir -p out; (bash try/ready.sh out > /tmp/ready.txt 2>&1; echo $? > /tmp/ready) &
+          bash try/page.sh out
       - uses: actions/upload-artifact@v4
         with: { name: link, path: out/link/, retention-days: 1 }
-      - name: Tools, and Touchdown as everybody gets it
-        run: |
-          sh release/install.sh; dirname "$(readlink -f ~/.local/bin/touchdown)" > /tmp/bin
-          uname -r; nproc; free -h | sed -n 2p; df -h / | tail -1; sudo chmod 666 /dev/kvm
-          # space for the pool, freed while the next steps run
-          sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
-          get() { sudo timeout -k 5 120 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools fdisk && break; done
-          sudo chmod 666 /dev/kvm # which installing QEMU sets back
-      - name: Virtax, with an outside world next to it
-        run: |
-          echo "$(date +%s.%N) virtax" >> out/stages.txt; sudo bash touchdown/test/world.sh 10
-          CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
+      - name: Touchdown as everybody gets it, and Virtax, with an outside world next to it
+        run: until [ -s /tmp/ready ]; do sleep 1; done; cat /tmp/ready.txt; exit "$(cat /tmp/ready)"
       - name: The old server, and you
         run: bash try/try.sh "$(cat /tmp/bin)" out
       - name: Say on the page that it went wrong

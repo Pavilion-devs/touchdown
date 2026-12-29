@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# What a machine of GitHub needs before it can have an old server and a Virtax cluster on it.   ready.sh OUT_DIR
+set -euo pipefail
+sh release/install.sh; dirname "$(readlink -f ~/.local/bin/touchdown)" > /tmp/bin
+uname -r; nproc; free -h | sed -n 2p; df -h / | tail -1; sudo chmod 666 /dev/kvm
+# space for the pool, freed while the next steps run
+sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
+get() { sudo timeout -k 5 120 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
+for try in 1 2 3; do get update && get install -y openssh-server jq bc qemu-system-x86 qemu-utils mtools dosfstools fdisk && break; done
+sudo chmod 666 /dev/kvm # which installing QEMU sets back
+echo "$(date +%s.%N) virtax" >> "$1/stages.txt"; sudo bash touchdown/test/world.sh 10
+CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
