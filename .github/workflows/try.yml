@@ -46,7 +46,12 @@ jobs:
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - run: |
-          for _ in $(seq 200); do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n link -D link 2> /dev/null && break; sleep 4; done
+          # Cloudflare mostly gives it within two minutes, and sometimes takes ten.
+          for _ in $(seq 210); do
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n link -D link 2> /dev/null && break; sleep 4
+            [ -z "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name != "the link to it") | .conclusion // empty' 2> /dev/null)" ] || break
+          done
+          [ -s link/link ] || { echo "## There is no link this time" >> "$GITHUB_STEP_SUMMARY"; echo "::error title=No link this time::Cloudflare gave none, or the server did not start. Please run it again."; exit 1; }
           LINK=$(cat link/link)
           printf '## [Open your server](%s)\n\n%s\n\nIn about 3 minutes it is ready to land. It waits 25 minutes for you, and is gone after that. The link is a tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons.\n' "$LINK" "$LINK" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Open your server::$LINK"
