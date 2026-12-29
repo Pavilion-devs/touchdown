@@ -1,0 +1,1 @@
+The test machine's Virtax had 8.7 GiB for all its machines, and ten copies need more. Since 0.1.25 Virtax promises no more memory than it has, unless it's told to, so it refused, and Touchdown said why. The landing before it was right. With six copies the test passed on the same day.
