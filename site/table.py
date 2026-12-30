@@ -51,27 +51,36 @@ measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " |
 KINDS = [("Debian 12", r"^(rehearse|words-debian-12|agent-debian-12|old-address-debian-12$|kills)"), ("Debian 13", r"^(old-address|pause|words)-debian-13"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
          ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04(?!-lvm)"), ("Ubuntu 26.04", r"^(old-address|pause|words)-ubuntu-26.04"), ("Ubuntu Server 24.04 with LVM, as its own installer makes it", r"^(lvm|old-address-ubuntu-24.04-lvm)"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big-disk"), ("64 GiB, of which 22 MiB are written each second", r"^big-64"), ("A rented server at a hosting company in Amsterdam, over the internet", r"^internet")]
 longest = {}  # for each kind and place: all its pauses
-pauses = ["| | At GitHub | At boxd, in a machine inside a machine inside a machine |", "| - | - | - |"]
+PLACES = {"github": "At GitHub, in a virtual machine", "metal": "On a real server, with nothing in between", "boxd": "At boxd, in a machine inside a machine inside a machine"}
+pauses = ["| | " + " | ".join(PLACES.values()) + " |", "| - | - | - | - |"]
 for name, which in KINDS:
-    found = {True: set(), False: set()}
+    found = {place: set() for place in PLACES}
     for test in tests:
         # A short pause counts for nothing if something else went wrong.
         if re.search(which, test["name"]) and test["at"] >= SINCE and all(check["ok"] for check in test["checks"]):
-            found["run" in test].update(test.get("pauses", []))
+            found["github" if "run" in test else test["of"]].update(test.get("pauses", []))
     longest |= {(name, where): found[where] for where in found if found[where]}
-    if found[True] | found[False]:
-        pauses.append(f"| {name} | " + " | ".join(", ".join(f"{pause:.1f}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in (True, False)) + " |")
+    if any(found.values()):
+        pauses.append(f"| {name} | " + " | ".join(", ".join(f"{pause:.1f}" for pause in sorted(found[where])) + (" s" if found[where] else "") for where in PLACES) + " |")
 
 INTERNET, BUSY = KINDS[-1][0], KINDS[-2][0]
-github = set().union(*(found for (_, where), found in longest.items() if where))
-rented = set().union(*(found for (name, where), found in longest.items() if not where and name not in (INTERNET, BUSY)))
+# Here the old server's first hello to the new one was lost, and people waited five seconds longer. docs/ENGINEERING.md tells of it.
+LATE = {(52540350810, "words-debian-12"), (52650760750, "old-address-ubuntu-26.04"), (52663228046, "old-address-ubuntu-22.04")}
+late = {pause for test in tests if (test.get("run"), test["name"]) in LATE for pause in test["pauses"]}
+assert len(late) == 3
+github = set().union(*(found for (_, where), found in longest.items() if where == "github")) - late
+metal = set().union(*(found for (name, where), found in longest.items() if where == "metal" and name != BUSY))
+rented = set().union(*(found for (name, where), found in longest.items() if where == "boxd" and name not in (INTERNET, BUSY)))
 far = [(test, int(found[1])) for test in tests if test["name"].startswith("internet") and all(check["ok"] for check in test["checks"]) for check in test["checks"] if (found := re.search(r"^all (\d+) orders that the old", check["what"]))]
+iron = {(at, number) for at, number in landings if at in {test["at"] for test in tests if test["of"] == "metal"}}
+struck = sum(len(test.get("kills", [])) for test in tests if test["of"] == "metal")  # kills() above knows of each that did not end right
 between = lambda pauses: f"{min(pauses):.1f} to {max(pauses):.1f} s"
 results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, how in [
     ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings)} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
-    ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners. On our rented test machine, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
-    ("The worst pause", f"**{max(longest[BUSY, False]):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
-    ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, False])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),
+    ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners, and {between(metal)} on a real server. Three more times it was {between(late)} at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
+    ("On real hardware", f"{len(iron)} of these landings were on a rented server with no virtual machine under Virtax: **{between(metal)}** when nothing was broken on purpose, and none of {sum(int(number) for _, number in iron):,} confirmed orders lost. {struck} times we killed something in the middle, and each ended right."),
+    ("The worst pause", f"**{max(longest[BUSY, 'boxd']):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
+    ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, 'boxd'])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),
     ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed three mistakes, all mended."),
     ("Killed in the lab", f"**{agents[0]:,} of {agents[0] + agents[1]:,}** ended right, the last {agents[2]:,} in a row. There the copy goes to a plain disk, so a round is quicker."),
     ("The copy", f"**{sum(same)} of {len(same)}** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test."),

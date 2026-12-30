@@ -1,0 +1,15 @@
+      shop: first round: 1560 MiB in 68.9 s
+      nobody was served for 2.4 s: copy 0.07, fence 0.02, fit 0.1, last blocks 0.11, open 0.04, plug 0.01, reach 0.01, start 2 s
+ok    all 25223 orders that the old server confirmed are on the new one, which confirmed 307 more. No number was given twice, and the clients went 2.5 s without an order
+      one moment of the server was kept after 9.9 s. The longest that its people went without an order meanwhile: 0.3 s, from 0.0 s after that began
+      and without a page that needs no disk: 0.3 s, from 0.0 s after that began
+      while the 10 copies started, without an order: 0.2 s, from 1.4 s after that began
+      the last of them ran after 10.9 s, and took its first order after 12.1 s, both with the time for that moment
+ok    10 copies were made of that one moment. Each goes on where the server was, without a start, has all 25833 orders up to then, and takes orders of its own
+ok    the server itself goes on serving
+== a copy has the server's keys, and must not be taken for it
+ok    it reaches nobody: not the old server, not the cluster and not the internet
+ok    100 of 100 who come to the old address are served, and none of their orders lands in a copy
+ok    more copies are only made once these are gone
+ok    10 copies of shop are gone 5.0 s later, nothing of them is left, and the server serves
+PASSED

@@ -1,0 +1,19 @@
+      shop1: first round: 1557 MiB in 65.2 s
+      shop2: first round: 1559 MiB in 48.2 s
+      shop3: first round: 1562 MiB in 44.2 s
+      shop4: first round: 1574 MiB in 74.2 s
+ok    all 21789 orders that the old server confirmed are on the new one, which confirmed 577 more. No number was given twice, and the clients went 2.6 s without an order
+      shop5: first round: 1576 MiB in 45.5 s
+ok    all 6803 orders that the old server confirmed are on the new one, which confirmed 459 more. No number was given twice, and the clients went 2.6 s without an order
+      shop6: first round: 1575 MiB in 45.5 s
+ok    all 10999 orders that the old server confirmed are on the new one, which confirmed 1100 more. No number was given twice, and the clients went 2.4 s without an order
+      shop7: first round: 1578 MiB in 44.4 s
+ok    all 11797 orders that the old server confirmed are on the new one, which confirmed 555 more. No number was given twice, and the clients went 2.5 s without an order
+      shop8: first round: 1581 MiB in 61.8 s
+      shop9: first round: 1583 MiB in 41.4 s
+ok    all 8686 orders that the old server confirmed are on the new one, which confirmed 538 more. No number was given twice, and the clients went 2.6 s without an order
+      shop10: first round: 1588 MiB in 50.3 s
+ok    all 8012 orders that the old server confirmed are on the new one, which confirmed 600 more. No number was given twice, and the clients went 2.5 s without an order
+ok    10 times something was killed in the middle of a landing (connection 2, power 1, touchdown 1, machine 2, receiver 4), in 939 s
+ok    4 times the old server served in the end, with nothing left on it, and 6 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

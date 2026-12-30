@@ -1,0 +1,38 @@
+      NAME                      MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+      fd0                         2:0    1    4K  0 disk 
+      sr0                        11:0    1 1024M  1 rom  
+      vda                       253:0    0   16G  0 disk 
+      ├─vda1                    253:1    0    1M  0 part 
+      ├─vda2                    253:2    0  1.8G  0 part /boot
+      └─vda3                    253:3    0 14.2G  0 part 
+        ├─ubuntu--vg-ubuntu--lv 252:0    0 10.5G  0 lvm  /
+        └─ubuntu--vg-data       252:1    0   64M  0 lvm  /data
+      vdb                       253:16   0    1M  1 disk 
+== what cannot be moved
+ok    a volume with a snapshot is refused: ubuntu--vg-data is a volume of LVM of the kind snapshot-origin, and only plain ones can be moved
+ok    an encrypted volume is refused: hidden is encrypted, or mapped in another way than by LVM, and cannot be moved yet
+ok    without both it can be moved
+== the landing
+      shop: first round: 4079 MiB in 82.5 s
+      rehearsed: up 3.0 s after the copy got its disk
+      changed: the network card is called ens3, as before
+      changed: ens3 asks for its address, as Virtax gives one
+      changed: those who still come to 198.51.100.10 are let in by a tunnel from the old server
+      changed: cloud-init is off, as it would set the server up again as a new one
+      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+ok    after the volumes changed it does not land: the volumes of LVM changed while the disk was copied; undo that, or start again
+      nobody was served for 2.8 s: copy 0.08, fence 0.02, fit 0.12, last blocks 0.14, open 0.05, plug 0.01, reach 0, start 2.37 s
+ok    all 14454 orders that the old server confirmed are on the new one, which confirmed 387 more. No number was given twice, and the clients went 2.9 s without an order
+ok    the new server has both volumes under their names, and LVM knows them
+      NAME                      MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+      vda                       253:0    0  512M  0 disk 
+      └─vda1                    253:1    0  511M  0 part 
+      vdb                       253:16   0   16G  0 disk 
+      ├─vdb1                    253:17   0    1M  0 part 
+      ├─vdb2                    253:18   0  1.8G  0 part /boot
+      └─vdb3                    253:19   0 14.2G  0 part 
+        ├─ubuntu--vg-data       252:0    0   64M  0 lvm  /data
+        └─ubuntu--vg-ubuntu--lv 252:1    0 10.5G  0 lvm  /
+ok    it can make new ones, too
+ok    and after a restart, where LVM finds them by itself
+PASSED

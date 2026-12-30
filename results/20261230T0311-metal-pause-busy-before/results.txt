@@ -1,0 +1,12 @@
+      m1: first round: 1556 MiB in 37.8 s
+== busy+before (up 2.3 s in the rehearsal, which waited longest for postgresql@15-main.service 0.4 s)
+      nobody was served for 2.3 s: copy 0.08, fence 0.02, fit 0.11, last blocks 0.12, open 0.05, plug 0.01, reach 0, start 1.92 s
+      of fit: mount 0.01, network 0, old address 0, way in 0, old host 0, old start-up image 0, boot menu 0, fixes 0, report 0, unmount 0.01 s
+ok    all 19821 orders that the old server confirmed are on the new one, which confirmed 290 more. No number was given twice, and the clients went 2.5 s without an order
+      m2: first round: 2148 MiB in 54.0 s
+== busy+before (up 3.4 s in the rehearsal, which waited longest for postgresql@15-main.service 1.4 s)
+      nobody was served for 2.4 s: copy 0.07, fence 0.02, fit 0.1, last blocks 0.13, open 0.05, plug 0.01, reach 0, start 2.04 s
+      of fit: mount 0.01, network 0, old address 0, way in 0, old host 0, old start-up image 0, boot menu 0, fixes 0, report 0, unmount 0.01 s
+ok    all 13925 orders that the old server confirmed are on the new one, which confirmed 248 more. No number was given twice, and the clients went 2.6 s without an order
+      busy+before: 2.3, 2.4 s, of that for the start 1.9, 2 s
+PASSED

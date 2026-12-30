@@ -1,0 +1,1 @@
+This was the test, and nothing had begun to move. To make a server with LVM it needs xorriso, which was not on this machine. It says so now, and passed later on the same server.

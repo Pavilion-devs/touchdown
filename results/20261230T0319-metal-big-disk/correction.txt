@@ -1,0 +1,7 @@
+The program that writes did run. But the new server did not take the connection by which we asked, and this was no mistake of the test: Touchdown's own rules had its kernel begin to keep a list of all connections, which the old server did not have. With 1 GiB of memory there is room for 8,192, each stays for two minutes, and after 77 s with 150 new ones a second it was full. From then on most of those who came were dropped. It was so in versions 0.1.0 and 0.1.1. Since then a new server only keeps such a list if the old one did.
+
+Orders that the eight clients had confirmed in each second, from 70 s after the landing until they were stopped:
+this run                     162 166 111 162 163 156 127 8 9 4 6 9 9 12 24
+20261230T0702-metal-big-disk 151 127 152 155 58 29 32 11
+20261230T0720-metal-big-disk 125 155 153 155 148 119 36 40 39 51 49 35 44 46 40 37 22 26 12
+The last number of each is of a second that was not over.

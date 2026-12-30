@@ -77,7 +77,7 @@ function open(kind, tests, at) {
   const box = kind.querySelector(".one") || kind.appendChild(Object.assign(document.createElement("div"), { className: "one" })), test = tests[at];
   kind.querySelectorAll(".runs button").forEach((b, i) => b.setAttribute("aria-pressed", i === at));
   const note = test.note ? `<p class="note"><strong>What we found:</strong> ${safe(test.note)}</p>` : "";
-  box.innerHTML = `<h3>${safe(test.name.replace(/-/g, " "))}, ${when(test.at)}</h3><p>${test.run ? `<a href="https://github.com/Pavilion-devs/touchdown/actions/runs/${test.run}">Run ${test.run} on GitHub</a>, version ${test.commit}` : `On our own machine at ${test.of}`}</p>${note}<ul>` +
+  box.innerHTML = `<h3>${safe(test.name.replace(/-/g, " "))}, ${when(test.at)}</h3><p>${test.run ? `<a href="https://github.com/Pavilion-devs/touchdown/actions/runs/${test.run}">Run ${test.run} on GitHub</a>, version ${test.commit}` : test.of === "metal" ? "On a real server that we rented, with no virtual machine in between" : `On our own machine at ${test.of}`}</p>${note}<ul>` +
     (test.checks.length ? "" : `<li>${DASH}<span>It only measured something, or was stopped before its first check.</span></li>`) + test.checks.map((c) => `<li>${c.ok ? YES : NO}<span>${c.on ? safe(c.on) + ": " : ""}${c.ok ? "" : "<strong>Failed.</strong> "}${safe(c.what)}</span></li>`).join("") + (test.kills || []).map((k) => `<li><span></span><code>${safe(k)}</code></li>`).join("") + "</ul>";
 }
 fetch("/tests.json").then((r) => r.json()).then((all) => {

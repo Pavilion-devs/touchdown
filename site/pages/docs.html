@@ -53,6 +53,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <p>Install it for yourself. This needs no password, checks that the download arrived whole, and renews an older one:</p>
         <copy>curl -fsSL https://usetouchdown.xyz/install.sh | sh</copy>
         <p class="note">It goes to <code>~/.local/share/touchdown</code>, with a link in <code>~/.local/bin</code>. If your shell doesn’t find <code>touchdown</code> afterwards, that folder isn’t in its <code>PATH</code> yet, and the script has told you the line to add. To remove it, delete both. You can <a href="/install.sh">read the script</a> first.</p>
+        <p>The version that this gives you is 0.1.1. Don’t use it for a server with many visitors yet: about a minute after a landing, a small new server that got 150 new connections a second began to turn most of them away. <a href="https://github.com/Pavilion-devs/touchdown/blob/main/docs/ENGINEERING.md#a-new-server-must-not-keep-a-list-that-the-old-one-did-not-have">That is mended</a> in the repository, and comes with the next version.</p>
         <closed><p><strong>The download opens soon, together with the code.</strong> Until then this line stops and says that it could not be downloaded.</p>
 </closed>        <p>Say where your cluster is, and give its key:</p>
         <copy>export VIRTAX_API=192.0.2.1 VIRTAX_API_KEY=…</copy>
@@ -101,6 +102,8 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
           <li>It passes people on again after a restart, and so does the new one.</li>
           <li>You still reach the old server by SSH, from the address that you moved it from. Everyone else who comes by SSH gets to the new one. If your own address changes, only your hosting company’s console gets you to the old server.</li>
           <li>The old server sends UDP to the cluster for this. If something in between does not let that through, Touchdown says so and goes on trying.</li>
+          <li>A program that takes UDP on all addresses, and doesn’t say from which it answers, isn’t heard at the old address. Some game servers are like that. TCP isn’t affected.</li>
+          <li>Containers that you add after the landing answer at the new address only, if the old server had neither containers nor a firewall that keeps track of connections.</li>
           <li><code>--no-way-on</code> does without all of it. Then nobody gets anywhere at the old address.</li>
         </ul>
       </section>
@@ -113,7 +116,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
           <li>A copy has no way out, and that can’t be changed. It has all of your server’s keys and open connections, so anything it sent would look like your server.</li>
           <li>Only the ports that you name with <code>--open</code> lead to it, and everyone may reach those.</li>
           <li>All copies begin in the same state, also that of their random numbers. Don’t make a key or a password on one that you mean to use elsewhere.</li>
-          <li>Your server stands still while Virtax takes that moment. On our small test machine that was 9 to 24 seconds for two or three copies, and 65 seconds for ten. That is far more than for a landing, so try it at a quiet hour first, and with few copies.</li>
+          <li>Your server stands still while Virtax takes that moment. On a real server that was 0.3 to 0.4 seconds, also with ten copies. If your Virtax runs in a virtual machine itself, it can be far longer: 9 to 24 seconds for two or three copies on our small test machine, and 65 to 70 seconds for ten. Try it at a quiet hour first there, and with few copies.</li>
           <li>Each copy may use as much memory as the server has, so the cluster needs that much free for each.</li>
         </ul>
         <p>This removes all of its copies, and leaves the server alone:</p>

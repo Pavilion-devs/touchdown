@@ -1,0 +1,174 @@
+A landing that was led from a phone, on 30 December 2026, as the session wrote it down. A person had the Claude app on their phone. Claude Code ran on a machine at boxd, reached by Remote Control, with Touchdown's MCP server (0.1.1). The old server is one that we rent in Amsterdam, with a test shop and eight clients that order all the time. The new one runs on Virtax 0.1.26 on a real server that we rent in Lithuania.
+
+In front: the time (UTC). Two public addresses are replaced by NEW-ADDRESS and VISITORS-ADDRESS. Left out are only the loading of the tools, Claude's look at what runs on the old server, repeated lines, and the lines that count the copy's percents.
+
+02:03:44  person    Move my server amsterdam-shop into Virtax with touchdown. Call it shop and open port 80. Rehearse it, then ask
+                      me before you land.
+
+02:03:47  calls     check {"server": "amsterdam-shop"}
+
+02:03:47  calls     moves {}
+
+02:03:47  touchdown There are no moves.
+
+02:03:49  touchdown vda can be moved while it runs: 12.0 GiB, Ubuntu 24.04.3 LTS, Linux 6.8.0-155-generic, starts by BIOS
+
+02:03:53  claude    The server can be moved while it runs, and no earlier moves exist. Before starting the copy, I'll take a
+                      read-only look at what it serves, so the rehearsal can test something meaningful.
+
+02:03:58  claude    The server runs `orders.service` (Python, port 80) backed by PostgreSQL 16, and `GET /` returns 200. I'll
+                      require those on the copy and start copying.
+
+02:03:59  calls     approach {"server": "amsterdam-shop", "name": "shop", "open": ["80"], "checks": ["curl -fsS -m 10
+                      http://127.0.0.1/ >/dev/null", "systemctl is-active orders.service postgresql@16-main.service", "runuser -u
+                      postgres -- psql -Atc 'select 1'"]}
+
+02:04:44  touchdown The disk is copied for the first time, 17% so far. People are served meanwhile. Call `wait` for more.
+                    Since the last order:
+                    the receiver runs on Virtax, at NEW-ADDRESS:32675. The new server will be at NEW-ADDRESS:31865 for port 80
+                    the agent sees every write from now on
+
+02:04:45  calls     wait {"name": "shop"}
+
+02:05:30  touchdown The disk is copied for the first time, 27% so far. People are served meanwhile. Call `wait` for more.
+
+02:05:32  calls     wait {"name": "shop"}
+
+02:06:17  touchdown The disk is copied for the first time, 51% so far. People are served meanwhile. Call `wait` for more.
+
+02:06:18  calls     wait {"name": "shop"}
+
+02:06:59  touchdown The copy is kept up to date. The next step is a rehearsal.
+                    first round done: 3.2 GiB in 173 s
+
+02:07:00  calls     rehearse {"name": "shop"}
+
+02:07:24  touchdown The copy is kept up to date, and the last rehearsal passed: it can land.
+                    still catching up: 1 MiB had changed on the old server, and sending that took 7 s
+                    rehearsing: the copy is fitted and started, which takes a minute or so
+                      changed: the network card is called ens3, as before
+                      changed: ens3 asks for its address, as Virtax gives one
+                      changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+                      changed: cloud-init is off, as it would set the server up again as a new one
+                      changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+                    rehearsal passed: 2.5 s after it got its disk the copy had all that the old server has. What it waited for
+                      longest: postgresql@16-main.service 0.7 s, apparmor.service 0.3 s
+
+02:07:33  claude    The rehearsal passed on the first try, and **I haven't landed**. `amsterdam-shop` is still serving, and the
+                      copy is being kept up to date.
+
+                    **Rehearsal result**
+                    - The throwaway copy had everything the old server has, 2.5 s after it got its disk. The longest wait was
+                      PostgreSQL, at 0.7 s.
+                    - My three checks were required to pass: `GET /` on port 80, `orders.service` and PostgreSQL both active, and
+                      a test query on the database.
+
+                    **What changes on the copy**
+
+                    I didn't need to fix anything. Touchdown made these adjustments itself:
+                    - The network card keeps the name `ens3` and gets its address from Virtax.
+                    - cloud-init is turned off, so it doesn't set the server up again as a new one.
+                    - PostgreSQL's first start counts as finished as soon as it's ready, not two seconds later.
+                    - A tunnel from the old server passes on visitors who still come to `10.3.245.3`.
+
+                    **Before you decide**
+                    - **Address:** port 80 on `shop` will be reached at `NEW-ADDRESS:31865`, so links or DNS that assume port 80
+                      on that IP won't work as they are.
+                    - **Old server:** landing closes it, but don't delete or power it off yet, because the tunnel for the old
+                      address runs through it. After landing, I can check who still uses that address.
+                    - **Downtime:** visitors aren't served during the switch. If that lasts more than 60 seconds, the landing is
+                      called off by itself.
+                    - **SSH:** I opened only port 80 to everyone, not port 22.
+
+                    Touchdown will also ask you to confirm the landing itself. If you'd rather not go ahead, I can stop the move,
+                      which removes the copy and leaves `amsterdam-shop` as the server.
+
+                    Do you want me to land the move now, so that `shop` on Virtax takes over and `amsterdam-shop` is closed?
+
+02:07:55  person    Shop
+
+02:07:59  claude    I'm not sure whether "Shop" means go ahead, so I haven't landed. `amsterdam-shop` is still serving.
+
+                    Reply **"land"** to switch over now. `amsterdam-shop` will be closed, `shop` will take over at
+                      `NEW-ADDRESS:31865`, and Touchdown will ask you to confirm. If you meant something else about `shop`, such
+                      as its name or address, tell me what.
+
+                    Should I land the move now, so that `shop` takes over and `amsterdam-shop` is closed?
+
+02:08:13  person    Land
+
+02:08:14  calls     land {"name": "shop"}
+
+02:08:14  touchdown Nothing was done yet. The person has to allow this. Show them these words as they are:
+                    Land shop? amsterdam-shop is closed, and its copy on Virtax takes its place. People wait for some seconds
+                      meanwhile. Rehearsal 1 passed: the copy had all that the old server has, 2.5 s after it got its disk.
+                    Run on the copy to see that it is well: curl -fsS -m 10 http://127.0.0.1/ >/dev/null
+                    Run on the copy to see that it is well: systemctl is-active orders.service postgresql@16-main.service
+                    Run on the copy to see that it is well: runuser -u postgres -- psql -Atc 'select 1'
+                    Ports that everyone can reach then: 80
+                    To allow it, send only this word as your next message: shop
+                    End your turn with that, and leave it to them. When they have sent it, call land again with the same
+                      arguments. Another answer allows nothing, and then they have to be asked anew. Touchdown looks whether they
+                      were shown these very words.
+
+02:08:17  claude    Touchdown needs your approval. These are its words as written:
+
+                    ```
+                    Land shop? amsterdam-shop is closed, and its copy on Virtax takes its place. People wait for some seconds
+                      meanwhile. Rehearsal 1 passed: the copy had all that the old server has, 2.5 s after it got its disk.
+                    Run on the copy to see that it is well: curl -fsS -m 10 http://127.0.0.1/ >/dev/null
+                    Run on the copy to see that it is well: systemctl is-active orders.service postgresql@16-main.service
+                    Run on the copy to see that it is well: runuser -u postgres -- psql -Atc 'select 1'
+                    Ports that everyone can reach then: 80
+
+                    To allow it, send only this word as your next message: shop
+                    ```
+
+                    Nothing has landed yet, and `amsterdam-shop` is still serving.
+
+02:08:37  person    shop
+
+02:08:39  calls     land {"name": "shop"}
+
+02:08:50  touchdown It has landed: the new server serves.
+                    landing: a machine starts on Virtax, and waits for the server's last state
+                    it waits. Now a fence is put in place around the old server, still open
+                    the old server is held, and nobody is served from now on
+                    landed: shop serves on Virtax, and the old server is fenced. Nobody was served for 2.9 s
+                      in seconds: copy 0.1, fence 0.0, fit 0.2, last blocks 0.1, open 0.1, plug 0.0, reach 0.0, start 2.3
+                      port 80 is at NEW-ADDRESS:31865
+                    who still comes to the old address is passed on to the new server. 6 connections with the old server were
+                      ended, so that they come again
+                    removed 10 things from Virtax
+
+02:08:52  claude    It has landed. I'll check the new address from outside.
+
+02:08:53  runs      curl -sS -m 15 -o /dev/null -w "GET / -> %{http_code} in %{time_total}s\n" http://NEW-ADDRESS:31865/
+
+02:08:53  calls     visitors {"server": "amsterdam-shop"}
+
+02:08:53            GET / -> 200 in 0.067175s
+
+02:08:53  touchdown 382 connections came by the old address in the last 5 s, the last one 0 s ago
+                      382 from VISITORS-ADDRESS, the last one 0 s ago
+                      once nobody of these matters to you, the old server can be turned off
+
+02:08:57  claude    `shop` is now serving on Virtax at `http://NEW-ADDRESS:31865/`. Nobody was served for 2.9 s during the switch,
+                      and a `GET /` from outside the server just returned 200.
+
+                    - **Old server:** `amsterdam-shop` is fenced off and passes visitors to the old address on to `shop`. 6 open
+                      connections to it were ended so that they'd reconnect.
+                    - **Don't turn the old server off yet.** 382 connections came to the old address in the last 5 seconds, all
+                      from `VISITORS-ADDRESS`. If that's your monitoring, a load test, a proxy or a client of yours, point it at
+                      the new address. If you don't recognize it, look into it, since that's a lot of traffic from one source.
+                    - **Next step:** update DNS records, links and clients to use `NEW-ADDRESS`, port `31865`. A DNS record can't
+                      carry a port number, so anything that expects port 80 will need the port added or something in front that
+                      forwards to it.
+
+                    Once nothing you care about uses the old address, you can turn the old server off. I can check the visitors
+                      again before you do.
+
+Afterwards we compared the list that the clients had kept with the new server's database:
+
+all 186555 orders that the old server confirmed are on the new one, which confirmed 1744 more. No number was given
+twice, and the clients went 3.1 s without an order

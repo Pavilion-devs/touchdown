@@ -1,0 +1,9 @@
+== a disk of 40 GiB with 16 GiB on it, to which 10 MiB are written each second
+      shop: first round: 15817 MiB in 614.3 s
+      nobody was served for 2.7 s: copy 0.08, fence 0.02, fit 0.11, last blocks 0.14, open 0.1, plug 0.01, reach 0, start 2.19 s
+ok    all 68548 orders that the old server confirmed are on the new one, which confirmed 1419 more. No number was given twice, and the clients went 3.2 s without an order
+      14 rounds after the first one sent 268 MiB of what had changed meanwhile
+ok    all 12 GiB are on the new server as they were on the old one
+      it could not be asked: ssh: connect to host 203.0.113.1 port 32452: Connection timed out
+ok    the program that writes goes on there, as the 2th question told us
+PASSED
