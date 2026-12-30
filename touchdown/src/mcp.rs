@@ -284,10 +284,12 @@ impl Server {
         }
         if only_chat && self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
             return Ok(format!(
-                "Nothing was done yet. The person has to allow this. Show them these words as they are:\n\n{words}\n\nTo \
-                 allow it, send only this word as your next message: {name}\n\nEnd your turn with that, and leave it to them. \
+                "Nothing was done yet. The person has to allow this. Show them these words as they are, in a quote as here \
+                 and not as a block of code, which a phone cuts off:\n\n{}\n\nTo allow it, send only this word as your next \
+                 message: {name}\n\nEnd your turn with that, and leave it to them. \
                  When they have sent it, call {tool} again with the same arguments. Another answer allows nothing, and then \
-                 they have to be asked anew. Touchdown looks whether they were shown these very words."
+                 they have to be asked anew. Touchdown looks whether they were shown these very words.",
+                heard::set(words)
             ));
         }
         let phone = if only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };

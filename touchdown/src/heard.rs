@@ -149,6 +149,23 @@ impl Chat {
     }
 }
 
+/// A question as it is best shown in a chat: in a quote, as a phone cuts off long lines of code. What was not written by us is set
+/// as it is, and not as Markdown that could hide a part of it.
+pub fn set(question: &str) -> String {
+    const THEIRS: [&str; 3] =
+        ["Changed on the copy by: ", "Run on the copy to see that it is well: ", "The rehearsal notes: "];
+    let line = |line: &str| match THEIRS.iter().find_map(|ours| Some((ours, line.strip_prefix(ours)?))) {
+        Some((ours, theirs)) if theirs.contains('`') => {
+            let longest = theirs.split(|c| c != '`').map(str::len).max().unwrap_or_default();
+            let around = "`".repeat(longest + 1);
+            format!("> {ours}{around} {theirs} {around}")
+        }
+        Some((ours, theirs)) => format!("> {ours}`{theirs}`"),
+        None => format!("> {line}"),
+    };
+    question.lines().map(line).collect::<Vec<_>>().join("\n>\n")
+}
+
 /// Words without what an agent may set them with: Markdown, other quotation marks, and line breaks elsewhere.
 fn bare(words: &str) -> String {
     let mut words = words.to_owned();
@@ -244,6 +261,19 @@ mod tests {
 
     fn sent(message: &str, shown: &str) -> Sent {
         Sent { message: message.into(), shown: shown.into(), session: "one".into(), afar: false }
+    }
+
+    #[test]
+    fn a_question_counts_as_it_is_set_for_a_chat() {
+        let question = "Land shop? It is closed.\nChanged on the copy by: echo `date` > /srv/*_a\nRun on the copy to see that it is \
+                        well: ls <!-- x --> /srv\nPorts that everyone can reach then: 80";
+        let shown = set(question);
+        assert_eq!(
+            shown,
+            "> Land shop? It is closed.\n>\n> Changed on the copy by: `` echo `date` > /srv/*_a ``\n>\n> Run on the copy to see \
+             that it is well: `ls <!-- x --> /srv`\n>\n> Ports that everyone can reach then: 80"
+        );
+        assert_eq!(bare(&shown), bare(question));
     }
 
     #[test]
