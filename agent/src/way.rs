@@ -153,21 +153,32 @@ fn array<T: aya::Pod>(name: &str) -> Result<Array<MapData, T>> {
     Ok(Map::Array(map).try_into()?)
 }
 
+/// For how many milliseconds it waits for an answer to each hello. A longer time follows, as the new server may be far away.
+const HELLOS: [u64; 5] = [300, 600, 1200, 2400, 3500];
+
 /// Lets people through, now that the new server is open. Answers whether that one was met.
 pub fn open(end: &End) -> Result<bool> {
-    // Again, as it tries only every five seconds, and may have tried just before.
-    tunnel::meet(end, Some(far(end)?)).context("meeting the new server")?;
-    array::<u32>("OPEN")?.set(0, &1, 0)?;
-    let began = Instant::now();
-    while began.elapsed() < Duration::from_secs(8) {
-        if tunnel::state()?.is_some_and(|state| state.met) {
-            // Whoever is not knocked for does so again by themselves.
-            let _ = knock();
-            return Ok(true);
+    // By itself WireGuard says hello again only after five seconds, and people wait. In 2 of 274 landings the first one was
+    // lost, or its answer.
+    let mut met = false;
+    for wait in HELLOS.map(Duration::from_millis) {
+        tunnel::meet(end, Some(far(end)?)).context("meeting the new server")?;
+        let said = Instant::now();
+        while !met && said.elapsed() < wait {
+            thread::sleep(Duration::from_millis(20));
+            met = tunnel::state()?.is_some_and(|state| state.met);
         }
-        thread::sleep(Duration::from_millis(20));
+        if met {
+            break;
+        }
     }
-    Ok(false)
+    // Not before, as the first packets of those who come are kept until then, and would be lost with a hello.
+    array::<u32>("OPEN")?.set(0, &1, 0)?;
+    if met {
+        // Whoever is not knocked for does so again by themselves.
+        let _ = knock();
+    }
+    Ok(met)
 }
 
 /// The first packets that arrived while nobody got in.
