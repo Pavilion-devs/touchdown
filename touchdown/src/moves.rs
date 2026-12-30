@@ -66,7 +66,7 @@ pub fn plain(words: &str) -> Result<()> {
     Ok(())
 }
 
-fn home() -> Result<PathBuf> {
+pub fn home() -> Result<PathBuf> {
     let of = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let state = of("XDG_STATE_HOME").or_else(|| Some(of("HOME")?.join(".local/state")));
     Ok(state.context("neither HOME nor XDG_STATE_HOME says where to keep the moves")?.join("touchdown"))

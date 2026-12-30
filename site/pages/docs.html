@@ -157,6 +157,16 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
   }
 }</copy>
         <p class="note">Each of them keeps your cluster’s key in its own configuration. SSH has to work without a password, by a key or an SSH agent. Options such as <code>--ssh</code> or <code>--at</code> go after <code>mcp</code>, and only you can set those.</p>
+        <h3 id="phone">From your phone</h3>
+        <p>Claude Code can run on a machine while you talk to it in the Claude app, by <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>. That app shows the chat, but not Touchdown’s question. So there you allow a landing by sending the name of the move as a message. For that, Claude Code has to tell Touchdown what you send. Put this into <code>~/.claude/settings.json</code> on that machine:</p>
+        <copy>{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "$HOME/.local/bin/touchdown heard" }] }
+    ]
+  }
+}</copy>
+        <p class="note">Only a message that is the name and nothing else counts. It counts once, for what you were shown, and for ten minutes. Touchdown keeps none of your other messages.</p>
         <h3>Then say what you want</h3>
         <copy whole>Move root@old.example.com into Virtax with touchdown. Call it shop, and open ports 80 and 443. Rehearse until it passes, and tell me what you changed.</copy>
         <h3>What it can do</h3>
@@ -168,7 +178,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <h3>When the agent is gone</h3>
         <p>The copying goes on when the agent’s session ends, and the next one finds it again. So can you:</p>
         <copy>touchdown moves</copy>
-        <p>You can also give the orders yourself. This is how you allow a landing when your agent’s program can’t show you a question:</p>
+        <p>You can also give the orders yourself. This is how you allow a landing when your agent’s program can’t show you a question, and it isn’t set up <a href="#phone">for your phone</a>:</p>
         <copy>touchdown tell shop land</copy>
       </section>
       <section id="command">

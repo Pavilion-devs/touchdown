@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+use crate::heard::{self, Chat};
 use crate::tools::{self, INSTRUCTIONS, Outcome, Question, Tools};
 
 const NEWEST: &str = "2026-07-28";
@@ -48,8 +49,14 @@ struct Asked {
     when: Instant,
 }
 
+/// The person has allowed it in the chat.
+struct Allowed;
+
 struct Server {
     tools: Tools,
+    /// The person sees the chat and no form.
+    only_chat: bool,
+    chat: Chat,
     out: mpsc::UnboundedSender<Value>,
     /// Set by a handshake.
     session: Mutex<Option<Speaks>>,
@@ -68,6 +75,8 @@ pub async fn serve(options: Vec<String>) -> Result<()> {
     let (out, mut said) = mpsc::unbounded_channel::<Value>();
     let server = Arc::new(Server {
         tools: Tools { options },
+        only_chat: heard::only_chat(),
+        chat: Chat::open()?,
         out,
         session: Mutex::default(),
         running: Mutex::default(),
@@ -235,13 +244,14 @@ impl Server {
                 Ok(Outcome::Ask(question)) => question,
                 Err(why) => return Ok(said(&format!("{why:#}"), true)),
             };
-            if !speaks.asks {
-                let words = format!(
-                    "Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into \
-                     a terminal of their own:\n\n{}\n\nLeave that to them. What they have to know:\n{}",
-                    question.command, question.words
-                );
-                return Ok(said(&words, true));
+            if !speaks.asks || self.only_chat {
+                match self.by_chat(tool, &question) {
+                    Ok(words) => return Ok(said(&words, true)),
+                    Err(Allowed) => {
+                        allowed = Some(question.words);
+                        continue;
+                    }
+                }
             }
             let form = form(&question);
             if speaks.newest {
@@ -260,6 +270,24 @@ impl Server {
         Ok(said(
             "Nothing was done, as the move changed while the person was asked. See where it stands with `wait`.",
             true,
+        ))
+    }
+
+    /// What to do where the person sees no form: they allow it by a message in the chat, if we hear what they send.
+    fn by_chat(&self, tool: &str, Question { words, name, command }: &Question) -> Result<String, Allowed> {
+        if self.chat.allowed(name, words) {
+            return Err(Allowed);
+        }
+        if self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
+            return Ok(format!(
+                "Nothing was done yet. The person has to allow this. Show them these words as they are:\n\n{words}\n\nTo \
+                 allow it, send only this word as your next message: {name}\n\nEnd your turn with that, and leave it to them. \
+                 When they have sent it, call {tool} again with the same arguments. Another answer allows nothing."
+            ));
+        }
+        Ok(format!(
+            "Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a \
+             terminal of their own:\n\n{command}\n\nLeave that to them. What they have to know:\n{words}"
         ))
     }
 

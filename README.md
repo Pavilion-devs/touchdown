@@ -89,7 +89,7 @@ It copies the server and keeps the copy up to date for as long as it runs. Type 
 claude mcp add touchdown -e VIRTAX_API="$VIRTAX_API" -e VIRTAX_API_KEY="$VIRTAX_API_KEY" -- touchdown mcp
 ```
 
-It can check, copy, rehearse and fix, but it can't land: Touchdown wants you to type the name of the move, in your agent's program or, if that can't show you the question, in a terminal. That holds back an agent that uses these tools. One that may run any command on your computer also has your keys within reach, so read what it wants to run.
+It can check, copy, rehearse and fix, but it can't land: Touchdown wants you to type the name of the move, in your agent's program or, if that can't show you the question, in a terminal. With Claude Code's Remote Control you can also [send it from your phone](https://usetouchdown.xyz/docs/#phone). That holds back an agent that uses these tools. One that may run any command on your computer also has your keys within reach, so read what it wants to run.
 
 **Build it yourself.** The command's own tests need no server, only [rustup](https://rustup.rs), which gets the right Rust by itself:
 

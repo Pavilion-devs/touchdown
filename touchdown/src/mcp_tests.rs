@@ -1,9 +1,15 @@
 use super::*;
 
 fn server() -> (Arc<Server>, mpsc::UnboundedReceiver<Value>) {
+    server_with(false, "none")
+}
+
+fn server_with(only_chat: bool, chat: &str) -> (Arc<Server>, mpsc::UnboundedReceiver<Value>) {
     let (out, said) = mpsc::unbounded_channel();
     let server = Server {
         tools: Tools { options: vec![] },
+        only_chat,
+        chat: Chat::at(std::env::temp_dir().join(format!("touchdown-{chat}-{}", std::process::id()))),
         out,
         session: Mutex::default(),
         running: Mutex::default(),
@@ -148,4 +154,28 @@ async fn arguments_that_do_not_fit_are_told_to_the_agent() {
         assert_eq!(told["result"]["isError"], true, "{tool} {given}: {told}");
     }
     assert_eq!(call("format", json!({})).await["error"]["code"], -32602);
+}
+
+#[tokio::test]
+async fn who_sees_only_the_chat_allows_it_by_a_message() {
+    let (server, mut said) = server_with(true, "chat");
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "settle", "arguments": take_back(), "_meta": meta(NEWEST)}});
+    let mut told = async || {
+        let told = answer(&server, &mut said, call.clone()).await["result"].take();
+        assert!(told["isError"] == true, "it is no form: {told}");
+        told["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    // Nobody tells us what they send, so a terminal is all there is.
+    assert!(told().await.contains("touchdown settle 'root@old' --name shop --take-back"));
+    server.chat.hear("take the shop back").unwrap();
+    for _ in 0..2 {
+        let told = told().await;
+        assert!(told.contains("is lost") && told.contains("next message: shop"), "{told}");
+    }
+    server.chat.hear("Shop").unwrap();
+    let question = "Take shop back to root@old? The old server serves again, as it was when it landed. What people did on \
+                    the new server since then is lost.";
+    assert!(server.chat.allowed("shop", question));
+    assert!(told().await.contains("next message: shop"), "it counts once");
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("touchdown-chat-{}", std::process::id())));
 }

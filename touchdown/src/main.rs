@@ -4,6 +4,7 @@
 
 mod forks;
 mod hangar;
+mod heard;
 mod landing;
 mod mcp;
 mod moves;
@@ -64,6 +65,9 @@ const USAGE: &str = "usage:
   touchdown mcp [OPTIONS]
       serves a coding agent, by the Model Context Protocol on standard input and output. It can do all of the above, but
       a landing has to be allowed by you. The options go along with all that it does
+  touchdown heard
+      for Claude Code, which runs this with each message that you send (its hook UserPromptSubmit). So you can allow a
+      landing by sending the name of the move, where the app shows no form, as on a phone
   touchdown moves
       the moves that an agent began on this computer, and where each stands
   touchdown tell NAME ORDER
@@ -119,6 +123,7 @@ async fn run() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let agents = match &words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["mcp", ..] => Some(mcp(&words[1..]).await),
+        ["heard"] => Some(heard::heard()),
         ["moves"] => Some(moves()),
         ["tell", name, order @ ..] if !order.is_empty() => Some(tell(name, &order.join(" ")).await),
         _ => None,
