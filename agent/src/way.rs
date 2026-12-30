@@ -153,12 +153,13 @@ fn array<T: aya::Pod>(name: &str) -> Result<Array<MapData, T>> {
     Ok(Map::Array(map).try_into()?)
 }
 
-/// For how many milliseconds it waits for an answer to each hello. A longer time follows, as the new server may be far away.
-const HELLOS: [u64; 5] = [300, 600, 1200, 2400, 3500];
+/// For how many milliseconds it waits for the answer to each hello. One that comes later finds nobody who said that hello, so
+/// the first of them is enough for the far side of the earth, and the others for a line that is slower still.
+const HELLOS: [u64; 4] = [500, 1000, 2000, 4000];
 
 /// Lets people through, now that the new server is open. Answers whether that one was met.
 pub fn open(end: &End) -> Result<bool> {
-    // By itself WireGuard says hello again only after five seconds, and people wait. In 2 of 274 landings the first one was
+    // By itself WireGuard says hello again only after five seconds, and people wait. In 3 of our landings the first one was
     // lost, or its answer.
     let mut met = false;
     for wait in HELLOS.map(Duration::from_millis) {
@@ -174,10 +175,8 @@ pub fn open(end: &End) -> Result<bool> {
     }
     // Not before, as the first packets of those who come are kept until then, and would be lost with a hello.
     array::<u32>("OPEN")?.set(0, &1, 0)?;
-    if met {
-        // Whoever is not knocked for does so again by themselves.
-        let _ = knock();
-    }
+    // Whoever is not knocked for does so again by themselves.
+    let _ = if met { knock() } else { forget() };
     Ok(met)
 }
 
