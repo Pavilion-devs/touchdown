@@ -52,7 +52,7 @@ On 30 December 2026 a person moved a server with the Claude app on their phone. 
 
 Touchdown said that it had landed 5 minutes and 6 seconds after the first message. Nobody was served for 2.9 s, and the eight clients went 3.1 s without an order. Each of them had one request that got no answer. All 186,555 orders that they had seen confirmed were in the new server's database, each once. [This is the whole conversation](docs/phone-landing.txt). It isn't counted in the tables above.
 
-It also showed us a mistake: the person had to answer three times. Claude asked in its own words first, and the phone cut off Touchdown's question, because Claude showed it as a block of code. Since then Touchdown tells the agent to leave the question to it, and gives it in a form that a phone shows in full. That is in the repository, but not yet in version 0.1.1.
+It also showed us a mistake: the person had to answer three times. Claude asked in its own words first, and the phone cut off Touchdown's question, because Claude showed it as a block of code. Since then Touchdown tells the agent to leave the question to it, and gives it in a form that a phone shows in full. That came with version 0.1.2.
 
 ## A company's server
 

@@ -180,7 +180,6 @@ Copying a disk while it changes and sending only the changes is old: DRBD does i
 
 ## Limits
 
-- **Version 0.1.1 isn't for a server with many visitors.** About a minute after a landing, a new server with 1 GiB of memory that got 150 new connections a second began to turn most of them away. [That's mended](docs/ENGINEERING.md#a-new-server-must-not-keep-a-list-that-the-old-one-did-not-have) in this repository, but not yet in the version that `install.sh` gives you.
 - **Memory stays behind.** A program starts on the new server as it does after a loss of power. A database that writes a lot needs longer for that; `before` can run a checkpoint right before the landing.
 - **Tested systems only.** Debian 12 and 13, and Ubuntu 22.04, 24.04 and 26.04, on x86-64, with ext4 on one disk, on partitions or on LVM as Ubuntu Server's installer sets it up. XFS, RAID, encrypted disks, and LVM volumes that have a snapshot or lie on several disks are refused at the start, with the reason.
 - **Swap has to be off** on the old server while it's copied.
