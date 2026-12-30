@@ -68,21 +68,20 @@ impl Chat {
         Ok(fs::rename(new, self.0.join(name))?)
     }
 
-    fn last(&self) -> Option<Value> {
-        let file = self.0.join(".heard");
-        let when = fs::metadata(&file).and_then(|file| file.modified()).ok()?;
-        (when.elapsed().unwrap_or_default() < LATELY).then_some(())?;
-        serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    /// Whether this file was written in the last day.
+    fn lately(&self, name: &str) -> bool {
+        let last = fs::metadata(self.0.join(name)).and_then(|file| file.modified());
+        last.is_ok_and(|last| last.elapsed().unwrap_or_default() < LATELY)
     }
 
     /// Whether what the person sends is heard here.
     pub fn is_heard(&self) -> bool {
-        self.last().is_some()
+        self.lately(".heard")
     }
 
     /// Whether the person has begun to follow this session from elsewhere.
     pub fn is_afar(&self, session: Option<&str>) -> bool {
-        session.is_some() && self.last().is_some_and(|last| last["afar"] == true && last["session"].as_str() == session)
+        session.is_some_and(|session| self.lately(&format!(".afar-{session}")))
     }
 
     /// Puts a question, in the place of an earlier one about this move.
@@ -99,13 +98,25 @@ impl Chat {
 
     /// Hears a message, and says what the agent has to know of it.
     pub fn hear(&self, sent: &Sent) -> Result<Option<String>> {
-        self.write(".heard", &json!({"session": sent.session, "afar": sent.afar}).to_string())?;
+        self.write(".heard", "")?;
+        // Each session has its own mark, as several may go on.
+        if sent.session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            let mark = format!(".afar-{}", sent.session);
+            if sent.afar {
+                self.write(&mark, "")?;
+            } else {
+                let _ = fs::remove_file(self.0.join(mark));
+            }
+        }
         // A phone begins with a capital, and may end with a full stop.
         let word = sent.message.trim().trim_end_matches('.').to_ascii_lowercase();
         let mut told = None;
         for file in fs::read_dir(&self.0)?.filter_map(Result::ok) {
             let Ok(name) = file.file_name().into_string() else { continue };
             if name.starts_with('.') {
+                if name.starts_with(".afar-") && !self.lately(&name) {
+                    let _ = fs::remove_file(file.path());
+                }
                 continue;
             }
             let Some(asked) = read(&file.path()) else { continue };
@@ -128,6 +139,10 @@ impl Chat {
             } else if here {
                 // They have something else to say now, so what they send later is no answer to this, and a yes is none.
                 fs::remove_file(file.path())?;
+                told = Some(format!(
+                    "This message allows nothing that touchdown asked about {name}, and that question is withdrawn. If the \
+                     person wants it done after all, use the tool once more first, so that they are asked anew."
+                ));
             }
         }
         Ok(told)
@@ -258,14 +273,15 @@ mod tests {
         let chat = chat("next");
         for other in ["yes", "no, hold on", "land the shop", "shoe", "", "../shop", "shop shop"] {
             chat.ask("shop", QUESTION).unwrap();
-            assert!(chat.hear(&sent(other, QUESTION)).unwrap().is_none(), "{other}");
+            assert!(chat.hear(&sent(other, QUESTION)).unwrap().unwrap().contains("allows nothing"), "{other}");
             assert!(chat.hear(&sent("shop", QUESTION)).unwrap().is_none(), "the question was gone after {other}");
             assert!(!chat.allowed("shop", QUESTION));
         }
         // A yes is taken back by what they send after it.
         chat.ask("shop", QUESTION).unwrap();
         assert!(chat.hear(&sent("shop", QUESTION)).unwrap().is_some());
-        assert!(chat.hear(&sent("no, wait", "One moment.")).unwrap().is_none() && !chat.allowed("shop", QUESTION));
+        let taken_back = chat.hear(&sent("no, wait", "One moment.")).unwrap().unwrap();
+        assert!(taken_back.contains("allows nothing") && !chat.allowed("shop", QUESTION));
         // What is sent in another chat, where nobody saw it, leaves it alone.
         let elsewhere = |message: &str| Sent { session: "two".into(), ..sent(message, "Hello") };
         chat.ask("shop", QUESTION).unwrap();
@@ -283,6 +299,10 @@ mod tests {
         assert!(!chat.is_afar(Some("one")));
         chat.hear(&Sent { afar: true, ..sent("hello", "") }).unwrap();
         assert!(chat.is_afar(Some("one")) && !chat.is_afar(Some("two")) && !chat.is_afar(None));
+        chat.hear(&Sent { session: "two".into(), ..sent("hello", "") }).unwrap();
+        assert!(chat.is_afar(Some("one")), "another session is none of its business");
+        chat.hear(&sent("I am back", "")).unwrap();
+        assert!(!chat.is_afar(Some("one")));
         fs::remove_dir_all(chat.0).unwrap();
     }
 

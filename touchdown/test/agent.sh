@@ -36,7 +36,7 @@ sends(){
 }
 shows(){ by_phone agent newest nobody land "$ONE" || true; }
 by_phone refuses 'touchdown tell shop land' newest yes land "$ONE"; [ -z "$(sends 'land it')" ] || fail "a message before any question counts"
-for word in 'yes, land it' another; do by_phone refuses 'next message: shop' newest yes land "$ONE"; [ -z "$(sends "$word" "$(shows)")$(sends shop)" ] || fail "'$word' allows a landing, or a name that is sent after it"; done
+for word in 'yes, land it' another; do by_phone refuses 'next message: shop' newest yes land "$ONE"; sends "$word" "$(shows)" | grep -q 'allows nothing' && [ -z "$(sends shop)" ] || fail "'$word' allows a landing, or a name that is sent after it"; done
 by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends shop 'May I land shop?' | grep -q 'does not count yet' || fail "the name counts for a question that was only shown before"; by_phone refuses 'next message: shop' newest nobody land "$ONE"
 touchdown tell shop land < /dev/null > "$W/none" 2>&1 && fail "it lands for somebody who is at no terminal"; grep -q 'at a terminal' "$W/none" || fail "it is refused for another reason: $(cat "$W/none")"
 [ "$(landings)" = 0 ] || fail "it was told to land, and nobody had allowed that"
