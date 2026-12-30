@@ -122,7 +122,8 @@ jobs:
           chmod +x bin/*; sudo chmod 666 /dev/kvm
           # The mirror sometimes stands still, and then the job would too.
           get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools tcpdump conntrack && break; done
+          for try in 1 2 3 4 5; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools wireguard-tools tcpdump conntrack && break; sudo dpkg --configure -a; sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt || true; done
+          command -v qemu-system-x86_64 > /dev/null || { echo 'Ubuntu gave us no packages, so nothing was tested'; exit 1; }
           agent/test/live-server.sh bin out ${{ matrix.server }} ${{ inputs.only && 'way-on' }}
       - name: Summary
         if: always()
@@ -151,7 +152,9 @@ jobs:
         run: |
           chmod +x bin/*; sudo chmod 666 /dev/kvm
           get() { sudo timeout -k 5 90 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=60 "$@" > /dev/null; }
-          for try in 1 2 3; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools && break; done; sudo chmod 666 /dev/kvm
+          for try in 1 2 3 4 5; do get update && get install -y qemu-system-x86 qemu-utils mtools dosfstools && break; sudo dpkg --configure -a; sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt || true; done
+          command -v qemu-system-x86_64 > /dev/null || { echo 'Ubuntu gave us no packages, so nothing was tested'; exit 1; }
+          sudo chmod 666 /dev/kvm
           for place in 0 1 2; do agent/test/kills.sh bin "out/$place" "$ROUNDS" $((GITHUB_RUN_NUMBER * 100 + PART * 10 + place)) $place > "$place.txt" 2>&1 & all="$all $!"; done
           bad=0; for one in $all; do wait "$one" || bad=1; done; tail -n 40 ?.txt; exit $bad
       - name: Summary
