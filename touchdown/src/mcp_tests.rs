@@ -89,6 +89,9 @@ async fn an_answer_counts_once_and_only_for_what_was_asked() {
     }
     let one = state(&server).await;
     assert!(server.came_back(&one, "settle", &take_back(), &yes["allow"]).unwrap().contains("Take shop back"));
+    let one = state(&server).await;
+    let by_phone = json!({"action": "accept", "content": {"name": "Shop "}});
+    assert!(server.came_back(&one, "settle", &take_back(), &by_phone).is_ok(), "it writes the first letter as a capital");
     assert!(server.came_back("made up", "settle", &take_back(), &yes["allow"]).is_err());
     // An answer to no question allows nothing, and is asked for again.
     let asked = answer(&server, &mut said, call(json!({"inputResponses": yes}))).await;

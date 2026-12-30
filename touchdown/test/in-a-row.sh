@@ -19,6 +19,10 @@ tidy(){ # what own_address() and road() in common.sh, and refused.sh, leave behi
   while sudo ip netns exec world iptables -t nat -D POSTROUTING -o up1 -j MASQUERADE; do :; done
   while sudo ip netns exec world iptables -t nat -D POSTROUTING -o wan1 -j MASQUERADE; do :; done
   for card in wan0 wan1; do in=; [ $card = wan1 ] && in="ip netns exec world"; sudo $in tc qdisc replace dev $card root netem delay "${DELAY:-10}ms" limit 20000; done
+  # A test that failed leaves its things on Virtax, and the next one wants its names and the room.
+  sudo sed -i '/^203\.0\.114\.9 /d' /etc/hosts; while sudo iptables -D OUTPUT -d 203.0.114.9 -j REJECT; do :; done
+  ( . "$HOME/virtax-one/env"; for what in machine port disk network; do for one in $(vx $what list --json | jq -r '.. | objects | select(.labels? | tostring | contains("touchdown")) | .id? // empty'); do
+    [ $what = machine ] && vx machine stop "$one" --force --wait; vx $what remove "$one"; done; done )
 } > /dev/null 2>&1
 ready
 # What it runs on, as a virtual machine is slower than a server, and one inside another slower still.

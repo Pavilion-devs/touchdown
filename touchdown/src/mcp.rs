@@ -344,7 +344,8 @@ fn says_yes(answer: &Value, name: &str) -> Result<(), String> {
                 .into(),
         );
     }
-    if answer["content"]["name"].as_str().map(str::trim) != Some(name) {
+    // A phone writes the first letter as a capital, and a name has only small ones.
+    if !answer["content"]["name"].as_str().is_some_and(|typed| typed.trim().eq_ignore_ascii_case(name)) {
         return Err(format!("Nothing was done: the person has to type {name} to allow it, and typed something else."));
     }
     Ok(())
