@@ -31,7 +31,9 @@ land(){ stage landing; echo land >&3; event waiting 300 > /dev/null || fail "the
 copy; until=$((SECONDS + WAIT))
 # As long as somebody orders it does not end.
 used(){ local at; at=$(stat -c %Y "$O/visitors.txt" 2> /dev/null) && [ $(($(date +%s) - at)) -lt 300 ]; }
-while [ $SECONDS -lt $MOST ] && { [ $SECONDS -lt $until ] || used; }; do
+# The time for the first press begins when there is a link. Without one the run presses the buttons itself (alone.py), and is over when that is.
+while [ $SECONDS -lt $MOST ] && [ ! -e "$O/alone" ] && { [ $SECONDS -lt $until ] || used; }; do
+  [ -s "$O/link/link" ] || until=$((SECONDS + WAIT))
   what=$(pressed $((press + 1))); [ -n "$what" ] || { sleep .2; continue; }; press=$((press + 1)); [ -n "$landed" ] || land "$what"
   [ $((until - SECONDS)) -ge $AGAIN ] && [ -z "$landed" ] || until=$((SECONDS + AGAIN))
 done

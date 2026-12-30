@@ -1,7 +1,8 @@
 """A link from the internet to a port of this machine: a quick tunnel by Cloudflare, which needs no account.
 tunnel.py CLOUDFLARED PORT   Says the link once it works, and leaves its tunnel open.
 
-A tunnel has a name at once, but the name exists for others only some time after that: mostly within a minute, sometimes after eight.
+A tunnel has a name at once, but the name exists for others only some time after that: mostly within three minutes, but on
+30 December 2026 only after ten to thirteen, for all tunnels alike and however many there were.
 Whoever asks too early is told that there is no such name, and all who share their name server are told so for a minute, too. So
 several are opened, only the name servers that hold the names are asked, and the first one that works is the link."""
 import json
@@ -14,7 +15,7 @@ import tempfile
 import time
 import urllib.request
 
-HOW_MANY, LONGEST = 4, 780  # tunnels, and seconds
+HOW_MANY, LONGEST = 4, 900  # tunnels, and seconds
 HOLDERS = ("kevin.ns.cloudflare.com", "marjory.ns.cloudflare.com")
 
 
@@ -75,6 +76,7 @@ while time.time() - began < LONGEST:
             if other is not tunnel:
                 other.terminate()
         sys.exit(print(f"https://{name}"))
-for _, said in tunnels:
+for tunnel, said in tunnels:
+    tunnel.terminate()
     print(*[line[:300] for line in open(said.name) if " ERR " in line][-3:], file=sys.stderr)
 sys.exit(f"no link after {LONGEST} s")

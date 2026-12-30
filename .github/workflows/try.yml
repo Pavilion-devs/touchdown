@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      # The link takes a minute to work. Next to that the old server starts, and next to that one Virtax is installed.
+      # The link takes some minutes to work, and if there is none after 15, the run presses the buttons itself. Next to that the old server starts, and next to that one Virtax is installed.
       - name: The page, and a link to it
         run: |
           mkdir -p out; nohup bash try/ready.sh out > out/ready.txt 2>&1 &
@@ -30,7 +30,7 @@ jobs:
       - name: Logs
         if: always()
         run: |
-          sudo chmod -R a+rX out; rm -rf out/link; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
+          sudo chmod -R a+rX out; rm -rf out/link; cat out/alone.txt >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || true; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
           sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -39,17 +39,21 @@ jobs:
   link:
     name: the link to it
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 22
     permissions:
       actions: read
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - run: |
-          # Cloudflare mostly gives it within three or four minutes, and sometimes takes ten.
-          for _ in $(seq 210); do
+          # Cloudflare mostly gives it within three or four minutes, and sometimes takes ten or more.
+          for _ in $(seq 260); do
             gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n link -D link 2> /dev/null && break; sleep 4
             [ -z "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name != "the link to it") | .conclusion // empty' 2> /dev/null)" ] || break
           done
+          if [ -e link/none ]; then
+            printf '## Cloudflare gave no link this time\n\nSo nobody can press the buttons. The run now does that itself: it kills a landing halfway, and then lands. In about 5 minutes this page says what came of it.\n\nTo press them yourself, run it again.\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=No link this time::Cloudflare gave none. The run presses the buttons itself, and says here in about 5 minutes what came of it."; exit
+          fi
           [ -s link/link ] || { echo "## There is no link this time" >> "$GITHUB_STEP_SUMMARY"; echo "::error title=No link this time::Cloudflare gave none, or the server did not start. Please run it again."; exit 1; }
           LINK=$(cat link/link)
           printf '## [Open your server](%s)\n\n%s\n\nIn about 3 minutes it is ready to land. It waits 25 minutes for you, and is gone after that. The link is a tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons.\n' "$LINK" "$LINK" >> "$GITHUB_STEP_SUMMARY"
