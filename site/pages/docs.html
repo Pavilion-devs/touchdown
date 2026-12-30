@@ -140,7 +140,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
       <section id="agents">
         <h2>Coding agents</h2>
         <p>Touchdown is also an MCP server, so a coding agent such as Claude Code, Codex or Cursor can prepare the whole move: check the server, copy it, rehearse, put right what the copy lacks, and rehearse again. Your old server serves people all the while.</p>
-        <p>The landing is yours. Touchdown asks you itself, not through the agent, and only lands once you have typed the name of the move.</p>
+        <p>The landing is yours. Touchdown asks you itself, and only lands once you have typed the name of the move.</p>
         <h3>Install it</h3>
         <p>Install Touchdown as <a href="#start">above</a>, and set <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code>. Then add it to Claude Code:</p>
         <copy>claude mcp add touchdown -e VIRTAX_API="$VIRTAX_API" -e VIRTAX_API_KEY="$VIRTAX_API_KEY" -- touchdown mcp</copy>
@@ -162,11 +162,11 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <copy>{
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "$HOME/.local/bin/touchdown heard" }] }
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/touchdown\" heard || true" }] }
     ]
   }
 }</copy>
-        <p class="note">Only a message that is the name and nothing else counts. It counts once, for what you were shown, and for ten minutes. Touchdown keeps none of your other messages.</p>
+        <p class="note">The agent shows you Touchdown’s question there, and Touchdown looks whether you were shown it word for word. Then only your very next message counts, and only if it is the name and nothing else. It counts once and for ten minutes. Touchdown keeps none of what you send. When you remove Touchdown, take this out as well.</p>
         <h3>Then say what you want</h3>
         <copy whole>Move root@old.example.com into Virtax with touchdown. Call it shop, and open ports 80 and 443. Rehearse until it passes, and tell me what you changed.</copy>
         <h3>What it can do</h3>

@@ -28,9 +28,13 @@ for era in newest handshake; do
   refuses 'touchdown tell shop land' $era nobody land "$ONE"; refuses 'did not allow it' $era no land "$ONE"; refuses 'typed something else' $era other land "$ONE"
 done
 # On a phone the person sees the chat and no form. They send the name, and Claude Code tells us of each message that they send.
-by_phone(){ local CLAUDE_CODE_ENVIRONMENT_KIND=bridge; export CLAUDE_CODE_ENVIRONMENT_KIND; "$@"; }; sends(){ jq -nc --arg prompt "$1" '{$prompt}' | touchdown heard; }
+by_phone(){ local CLAUDE_CODE_ENVIRONMENT_KIND=bridge; export CLAUDE_CODE_ENVIRONMENT_KIND; "$@"; }; 
+# What the agent said to them is in a file, as Claude Code writes it. Here it shows them what touchdown says, or less than that.
+sends(){ [ -z "${2:-}" ] || jq -nc --arg text "$2" '{type: "assistant", message: {content: [{type: "text", $text}]}}' >> "$W/session"; jq -nc --arg prompt "$1" --arg path "$W/session" '{$prompt, transcript_path: $path}' | touchdown heard; }
+shows(){ by_phone agent newest nobody land "$ONE" || true; }
 by_phone refuses 'touchdown tell shop land' newest yes land "$ONE"; [ -z "$(sends 'land it')" ] || fail "a message before any question counts"
-for word in 'yes, land it' another; do by_phone refuses 'next message: shop' newest yes land "$ONE"; [ -z "$(sends "$word")" ] || fail "'$word' allows a landing"; done; by_phone refuses 'next message: shop' newest nobody land "$ONE"
+for word in 'yes, land it' another; do by_phone refuses 'next message: shop' newest yes land "$ONE"; [ -z "$(sends "$word" "$(shows)")$(sends shop)" ] || fail "'$word' allows a landing, or a name that is sent after it"; done
+rm "$W/session"; by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends shop 'May I land shop?' | grep -q 'does not count yet' || fail "the name counts for a question that was never shown"; by_phone refuses 'next message: shop' newest nobody land "$ONE"
 touchdown tell shop land < /dev/null > "$W/none" 2>&1 && fail "it lands for somebody who is at no terminal"; grep -q 'at a terminal' "$W/none" || fail "it is refused for another reason: $(cat "$W/none")"
 [ "$(landings)" = 0 ] || fail "it was told to land, and nobody had allowed that"
 for order in ' land' 'land ' $'land\t'; do script -qec "touchdown tell shop '$order'" /dev/null <<< no >> "$TOLD" 2>&1; done
@@ -53,7 +57,7 @@ does 'The old server serves' newest yes settle '{"server": "old-server", "name":
 ok "a landing in the middle of which touchdown was killed is settled, once a person says so"
 
 approaches handshake; agent newest nobody fix '{"name": "shop", "command": "systemctl enable reports.service"}' > /dev/null; agent newest nobody rehearse "$ONE" > /dev/null; until_said newest 'it can land'
-by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends 'Shop' | grep -q 'Call the same tool again' || fail "the name does not allow it"
+by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends 'Shop' "$(shows)" | grep -q 'Call the same tool again' || fail "the name does not allow it"
 WHEN=$(served); by_phone agent newest nobody land "$ONE" > "$W/land" || { cat "$W/land"; fail "it does not land"; }; until_said newest 'It has landed: the new server serves\.$'
 for _ in $(seq 200); do [ "$(served)" -gt $((WHEN + 200)) ] && break; sleep .1; done; does '^[1-9][0-9]* connections' newest nobody visitors '{"server": "old-server"}'
 sudo pkill -f test/client.py; sleep 1; new(){ street ssh $KEY "root@$OLD_AT" "$@"; }; judge

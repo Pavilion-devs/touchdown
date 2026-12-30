@@ -275,19 +275,21 @@ impl Server {
 
     /// What to do where the person sees no form: they allow it by a message in the chat, if we hear what they send.
     fn by_chat(&self, tool: &str, Question { words, name, command }: &Question) -> Result<String, Allowed> {
-        if self.chat.allowed(name, words) {
+        if self.only_chat && self.chat.allowed(name, words) {
             return Err(Allowed);
         }
-        if self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
+        if self.only_chat && self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
             return Ok(format!(
                 "Nothing was done yet. The person has to allow this. Show them these words as they are:\n\n{words}\n\nTo \
                  allow it, send only this word as your next message: {name}\n\nEnd your turn with that, and leave it to them. \
-                 When they have sent it, call {tool} again with the same arguments. Another answer allows nothing."
+                 When they have sent it, call {tool} again with the same arguments. Another answer allows nothing, and then \
+                 they have to be asked anew. Touchdown looks whether they were shown these very words."
             ));
         }
+        let phone = if self.only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };
         Ok(format!(
             "Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a \
-             terminal of their own:\n\n{command}\n\nLeave that to them. What they have to know:\n{words}"
+             terminal of their own:\n\n{command}\n\nLeave that to them. What they have to know:\n{words}{phone}"
         ))
     }
 
