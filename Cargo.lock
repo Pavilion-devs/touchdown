@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "touchdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -1805,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "touchdown-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aya",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "touchdown-fitter"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "touchdown-receiver"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -1839,7 +1839,7 @@ dependencies = [
 
 [[package]]
 name = "touchdown-wire"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "libc",
