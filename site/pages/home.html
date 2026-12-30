@@ -29,6 +29,14 @@ about: Touchdown copies your running server into Virtax, rehearses the move, and
 .way svg { width: 100%; min-width: 620px; height: auto; }
 .way text { font: 500 16px "Madefor", sans-serif; fill: var(--text-soft); }
 .way .name { font-weight: 600; font-size: 19px; fill: var(--text); }
+.phone { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 32px 64px; align-items: center; }
+.phone h2 { margin-bottom: 20px; }
+.chat { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.chat li { justify-self: start; max-width: min(46ch, 88%); padding: 14px 20px; border-radius: 24px 24px 24px 8px; background: var(--surface); box-shadow: var(--near); overflow-wrap: anywhere; }
+.chat .person { justify-self: end; border-radius: 24px 24px 8px 24px; background: var(--ink); color: var(--on-ink); box-shadow: none; }
+.chat .rest { justify-self: center; padding: 4px 0 0; background: none; box-shadow: none; font-size: 0.94rem; color: var(--text-soft); }
+.chat small { display: block; margin-bottom: 2px; font-size: 0.86rem; color: var(--text-soft); }
+.chat .person small { color: var(--on-ink-soft); }
 .proof { margin-top: clamp(64px, 9vw, 120px); padding: clamp(28px, 5vw, 64px); border-radius: 32px; background: var(--ink); color: var(--on-ink); display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 32px 64px; align-items: end; }
 .proof h2 { font-size: clamp(1.9rem, 3.8vw, 3.1rem); line-height: 1.08; letter-spacing: -0.024em; font-weight: 600; text-wrap: balance; }
 .proof p { margin-top: 16px; color: var(--on-ink-soft); max-width: 54ch; text-wrap: pretty; }
@@ -44,7 +52,7 @@ about: Touchdown copies your running server into Virtax, rehearses the move, and
 .copy { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 12px; background: none; font-weight: 500; flex: none; transition: background 0.2s; }
 .copy:hover { background: var(--surface-blue); }
 @media (max-width: 900px) {
-  .hero, .rehearsal, .address, .proof, .begin { grid-template-columns: minmax(0, 1fr); }
+  .hero, .rehearsal, .address, .phone, .proof, .begin { grid-template-columns: minmax(0, 1fr); }
   .recorded { padding: 20px 16px; } .recorded > span { grid-template-columns: 44px minmax(0, 1fr); }
 }
 </style>
@@ -80,6 +88,18 @@ about: Touchdown copies your running server into Virtax, rehearses the move, and
       <path d="M642 95h150" stroke="#2b2f2f" stroke-width="3" stroke-dasharray="9 7" fill="none"/><path d="M782 87l12 8-12 8" stroke="#2b2f2f" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
       <text x="302" y="74" text-anchor="middle">as ever</text><text x="717" y="74" text-anchor="middle">a tunnel</text>
     </svg></div>
+  </section>
+
+  <section class="part phone">
+    <div><h2>You can lead it from your phone</h2><p>On 30 December we moved a test server of ours from Amsterdam onto Virtax in Lithuania, with the Claude app on a phone. Claude checked, copied and rehearsed. It couldn’t land by itself: for that, Touchdown waits until you send the name of the move.</p><p>It took 5 minutes and 6 seconds from the first message, and the clients went 3.1 seconds of that without an order. <a href="https://github.com/Pavilion-devs/touchdown/blob/main/docs/phone-landing.txt">Read the whole conversation</a>, or <a href="/docs/#phone">set it up for yourself</a>.</p></div>
+    <ul class="chat" role="list" aria-label="Messages from that conversation, shortened">
+      <li class="person"><small>The person, 02:03</small>Move my server amsterdam-shop into Virtax with touchdown. Call it shop and open port 80. Rehearse it, then ask me before you land.</li>
+      <li><small>Claude, 02:07</small>The rehearsal passed on the first try, and I haven’t landed. amsterdam-shop is still serving, and the copy is being kept up to date. …</li>
+      <li><small>Claude, 02:08</small>Touchdown needs your approval. … To allow it, send only this word as your next message: shop …</li>
+      <li class="person"><small>The person, 02:08</small>shop</li>
+      <li><small>Claude, 02:08</small>… Nobody was served for 2.9 s during the switch, and a GET / from outside the server just returned 200. …</li>
+      <li class="rest">Shortened. We had to answer three times, as Claude first asked in its own words.</li>
+    </ul>
   </section>
 </div>
 <div class="wide">

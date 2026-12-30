@@ -38,7 +38,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
 - **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. On a real server ten copies ran 1.0 to 1.3 s after that moment was kept, and its people went [0.3](results/20261230T0315-metal-forks-10/results.txt) to [0.4 s](results/20261230T0908-metal-forks-10/results.txt) without an order. Where Virtax runs in a virtual machine itself, the server can stand still for far longer: on our small test machine up to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and up to [70 s](results/20261228T1128-boxd-forks-10/results.txt) for ten.
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. On a real server it took 9.9 to 15.8 s to keep that moment, and ten copies ran 1.0 to 1.3 s later. Its people went [0.3](results/20261230T0315-metal-forks-10/results.txt) to [0.4 s](results/20261230T0908-metal-forks-10/results.txt) without an order. Where Virtax runs in a virtual machine itself, the server can stand still for far longer: on our small test machine up to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and up to [70 s](results/20261228T1128-boxd-forks-10/results.txt) for ten.
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
 
 ## What's hard about it
@@ -89,7 +89,9 @@ It copies the server and keeps the copy up to date for as long as it runs. Type 
 claude mcp add touchdown -e VIRTAX_API="$VIRTAX_API" -e VIRTAX_API_KEY="$VIRTAX_API_KEY" -- touchdown mcp
 ```
 
-It can check, copy, rehearse and fix, but it can't land: Touchdown wants you to type the name of the move, in your agent's program or, if that can't show you the question, in a terminal. With Claude Code's Remote Control you can also [send it from your phone](https://usetouchdown.xyz/docs/#phone). That holds back an agent that uses these tools. One that may run any command on your computer also has your keys within reach, so read what it wants to run.
+It can check, copy, rehearse and fix, but it can't land: Touchdown wants you to type the name of the move, in your agent's program or, if that can't show you the question, in a terminal. That holds back an agent that uses these tools. One that may run any command on your computer also has your keys within reach, so read what it wants to run.
+
+**From your phone**, with Claude Code's Remote Control: [this is how](https://usetouchdown.xyz/docs/#phone). [We tried it](TESTS.md#led-from-a-phone) with a test server, which ran on Virtax 5 minutes and 6 seconds after the first message. Its clients went 3.1 s without an order.
 
 **Build it yourself.** The command's own tests need no server, only [rustup](https://rustup.rs), which gets the right Rust by itself:
 

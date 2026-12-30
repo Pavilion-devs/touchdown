@@ -48,7 +48,7 @@ Until 30 December every landing of ours went to a Virtax that ran in a virtual m
 
 ## Led from a phone
 
-On 30 December 2026 a person moved a server with the Claude app on their phone. Claude Code ran on a machine at boxd and used Touchdown's MCP server. The old server stood in Amsterdam, and Virtax ran on the real server in Lithuania. Claude checked the server, copied it in 173 s and rehearsed once. Then it had to wait, because Touchdown only lands once the person has sent the name of the move themself.
+On 30 December 2026 we moved a test server of ours with the Claude app on a phone. Claude Code ran on a machine at boxd and used Touchdown's MCP server. The old server stood in Amsterdam, and Virtax ran on the real server in Lithuania. Claude checked the server, copied it in 173 s and rehearsed once. Then it had to wait, because Touchdown only lands once the person has sent the name of the move themself.
 
 Touchdown said that it had landed 5 minutes and 6 seconds after the first message. Nobody was served for 2.9 s, and the eight clients went 3.1 s without an order. Each of them had one request that got no answer. All 186,555 orders that they had seen confirmed were in the new server's database, each once. [This is the whole conversation](docs/phone-landing.txt). It isn't counted in the tables above.
 
