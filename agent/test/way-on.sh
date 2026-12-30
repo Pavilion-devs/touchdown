@@ -139,7 +139,10 @@ for _ in $(seq 40); do is new || fail "one of many was not served"; done; V=$(ol
 # The same with a new server that has no firewall and no container, as the old one had none. Its kernel is not to begin to keep a list
 # of all connections: that has little room on a small server, and once it is full the kernel drops who comes.
 on new nft flush ruleset; end "$B" "$A" eth0 > "$W/plain.json"; on new ip rule del priority 17462; on new "$BIN/touchdown-fitter" tunnel "$W/plain.json" > "$O/tunnel-plain.txt" || fail "the new server's end without a firewall: $(cat "$O/tunnel-plain.txt")"
-sudo conntrack -V > /dev/null 2>&1 || sudo apt-get install -y -qq conntrack > /dev/null 2>&1; on new conntrack -F 2> /dev/null; for _ in $(seq 40); do is new || fail "without a firewall one of many was not served"; done
+sudo conntrack -V > /dev/null 2>&1 || sudo apt-get install -y -qq conntrack > /dev/null 2>&1; on new conntrack -F 2> /dev/null
+# The new server's end is another one now. The old one only notices that after 15 s without an answer, and then says hello.
+t=$SECONDS; until is new; do [ $((SECONDS - t)) -lt 40 ] || fail "without a firewall nobody is served: $(stops 2>&1 | tee "$O/stops.txt" | tail -30)"; done; say "      the two met again after $((SECONDS - t)) s"
+for _ in $(seq 40); do is new || fail "without a firewall one of many was not served: $(stops 2>&1 | tee "$O/stops.txt" | tail -30)"; done
 [ "$(blob 80)" = "$SUM" ] && [ "$(give 80)" = "$SUM" ] && on visitor ping -c 1 -W 2 $OLD > /dev/null && [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] || fail "without a firewall 20 MB do not come and go whole, or no ping, or not at the new address"
 [ "$(on box curl -s -m 3 "http://$OLD/")" = "new 172.30.0.2" ] || fail "who asks for the old address from a network behind the new server gets no answer: $(on new ip rule) $(on new ip route show table all)"
 TRACKED=$(on new cat /proc/sys/net/netfilter/nf_conntrack_count); [ "$TRACKED" = 0 ] && ok "a new server without a firewall is reached both ways too, also from a network of its own, and does not begin to keep track of connections" || fail "the new server keeps track of $TRACKED connections, which the old one did not: $(on new nft list ruleset)"
