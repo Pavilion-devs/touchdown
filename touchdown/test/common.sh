@@ -74,8 +74,10 @@ road(){ # PLACE: the old server is one that a hosting company runs somewhere els
 docker_shop(){ # the same in two containers, one for the orders and one for the database, which has a volume of its own
   # With Docker the kernel remembers each connection for two minutes. At 70 orders a second, with three or four connections for each,
   # the 8,192 for which a server with 1 GB has room are gone after 40 s, and then it drops what comes. So this one gets more, for good.
+  # And some more that no file knows of, so that the new server can only have as much if Touchdown gives it that.
   old 'cat > /root/orders.py; export DEBIAN_FRONTEND=noninteractive; systemctl disable -q --now postgresql; apt-get install -y -qq docker.io > /dev/null 2>&1; set -e; mkdir -p /root/shop
-    echo nf_conntrack > /etc/modules-load.d/many.conf; echo net.netfilter.nf_conntrack_max=131072 > /etc/sysctl.d/90-many.conf; modprobe nf_conntrack; sysctl -qp /etc/sysctl.d/90-many.conf; mv /root/orders.py /root/shop/
+    echo nf_conntrack > /etc/modules-load.d/many.conf; echo net.netfilter.nf_conntrack_max=131072 > /etc/sysctl.d/90-many.conf; modprobe nf_conntrack; sysctl -qp /etc/sysctl.d/90-many.conf
+    sysctl -qw net.netfilter.nf_conntrack_max=200000; mv /root/orders.py /root/shop/
     sed -i "s/\"dbname=postgres\"/\"host=db dbname=postgres user=postgres password=shop\"/" /root/shop/orders.py
     printf "FROM python:3.13-alpine\nRUN pip install -q psycopg2-binary\nCOPY orders.py /\nCMD [\"python3\", \"/orders.py\"]\n" > /root/shop/Dockerfile
     docker network create shop; docker run -d --name db --network shop --restart always -e POSTGRES_PASSWORD=shop -v orders:/var/lib/postgresql/data postgres:17-alpine

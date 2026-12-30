@@ -21,6 +21,8 @@ use touchdown_wire::tunnel::{self, End, NAME, PORT};
 
 /// The number of the routes that lead back, and of the rule that has them used.
 const ROUTES: &str = "17462";
+/// The place of the rule before that one.
+const NEARBY: &str = "17461";
 /// An address that is set apart for being nobody's (RFC 7600).
 const NOBODY: &str = "192.0.0.8/32";
 /// On all that the tunnel itself sends.
@@ -46,6 +48,10 @@ pub fn open(path: &str) -> Result<Value> {
     let (nft, iptables) = (has("nft"), has("iptables"));
     let marks = end.tracks.is_some() && (nft || iptables);
     for one in &who_goes_back(&end, marks) {
+        if !marks {
+            // Who asks from a network of this server's own, such as a VPN that ends here, did not come by the tunnel.
+            rule(NEARBY, one, &["lookup", "main", "suppress_prefixlength", "0"])?;
+        }
         rule(ROUTES, one, &["lookup", ROUTES])?;
     }
     let mtu = fs::read_to_string(format!("/sys/class/net/{NAME}/mtu"))?.trim().parse()?;
@@ -55,7 +61,8 @@ pub fn open(path: &str) -> Result<Value> {
         run("sh", &["-e"], Some(&settings::way_back(mtu, false, marks)))?;
     }
     if let Some(connections) = end.tracks.filter(|_| marks) {
-        run("sh", &["-ec", &settings::room(connections)], None)?;
+        // Better a way in with little room than none.
+        let _ = run("sh", &["-ec", &settings::room(connections)], None);
     }
     between_the_two(&end)?;
     tunnel::meet(&end, None)?;

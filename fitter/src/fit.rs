@@ -548,7 +548,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         let leads = old_address(&order.facts, &mut changes)?;
         clock.step("old address");
         if let Some(end) = &order.tunnel {
-            let tracks = order.facts.tracks.or(leads.then_some(settings::ROOM));
+            let tracks = (leads || order.facts.tracks.is_some()).then_some(room(&order.facts));
             way_in(&tunnel::End { tracks, ..end.clone() }, &mut changes)?;
         }
         clock.step("way in");
@@ -687,7 +687,13 @@ fn asks(card: &Card) -> Result<bool> {
     Ok(true)
 }
 
-/// Programs may be told to use the old address. It stays as one that the server has for itself.
+/// For how many connections a copy that has to keep track of them gets room: as many as the old server had, and never few.
+fn room(facts: &Facts) -> u32 {
+    facts.tracks.unwrap_or_default().max(settings::ROOM)
+}
+
+/// Programs may be told to use the old address. It stays as one that the server has for itself. The answer is whether what
+/// comes to the new address is led there, for which the kernel has to keep track of connections.
 fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<bool> {
     let mut leads = false;
     let Some(card) = &facts.card else {
@@ -732,11 +738,12 @@ fn old_address(facts: &Facts, changes: &mut Vec<String>) -> Result<bool> {
         write(&path, rules, 0o644)?;
         let unit = format!(
             "[Unit]\nDescription=Leads what comes to the new address to programs that wait on the old one\n\
-             After=network-pre.target nftables.service ufw.service netfilter-persistent.service\n\n[Service]\n\
+             After=network-pre.target nftables.service ufw.service netfilter-persistent.service \
+             firewalld.service\n\n[Service]\n\
              Type=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c '{with} {path}'\nExecStart=-/bin/sh {OURS}/room\n\n\
              [Install]\nWantedBy=multi-user.target\n"
         );
-        write(&format!("{OURS}/room"), format!("{}\n", settings::room(facts.tracks.unwrap_or(settings::ROOM))), 0o644)?;
+        write(&format!("{OURS}/room"), format!("{}\n", settings::room(room(facts))), 0o644)?;
         leads = true;
         enable(&format!("touchdown-redirect-{at}.service"), &unit)?;
         let list: Vec<String> = ports.iter().map(u16::to_string).collect();

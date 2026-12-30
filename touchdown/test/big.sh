@@ -43,10 +43,10 @@ fi
 echo land >&3; E=$(event landed 900) || fail "the landing"; steps "$E"; wait $T || fail "touchdown did not end well"; flows 200 || fail "nobody is served by the new server"; LANDED=$SECONDS; judge; tracks "$LIST"
 say "      $(jq -rs 'map(select(.event == "round")) | "\(length) rounds after the first one sent \((map(.sent) | add) / 1048576 | round) MiB of what had changed meanwhile"' "$O/events.txt")"
 S=$(new 'cd /srv/data && sha256sum --quiet -c sums 2>&1 | tail -3; wc -l < sums'); [ "$S" = "$DATA" ] && ok "all $DATA GiB are on the new server as they were on the old one" || bad "what was on the disk is not the same: $S"
-# The new server was asked for all of its data just now, with little memory, and once did not take a connection for five seconds.
-for try in 1 2 3 4 5; do IS=$(new 'systemctl is-active churn.service; free -m >&2; nstat -az TcpExtListenDrops TcpExtListenOverflows TcpExtTCPReqQFullDrop >&2; dmesg | tail -5 >&2' 2> "$O/after.txt"); [ -n "$IS" ] && break; say "      it could not be asked: $(tail -1 "$O/after.txt")"; done
-[ "$IS" = active ] && ok "the program that writes goes on there$([ $try = 1 ] || echo ", as the ${try}th question told us")" || bad "the program that writes does not run: ${IS:-nobody answers}"
+IS=$(new 'systemctl is-active churn.service; free -m >&2; nstat -az TcpExtListenDrops TcpExtListenOverflows >&2; dmesg | tail -5 >&2' 2> "$O/after.txt")
+[ "$IS" = active ] && ok "the program that writes goes on there" || bad "the program that writes does not run: ${IS:-nobody answers}"
 # A list of connections that nobody asked for was full after 77 s, and then nearly all who came were dropped.
 rate(){ awk -v from="$1" -v to="$2" '$2 == "new" { first = first ? first : $1; if ($1 - first >= from && $1 - first < to) n++ } END { printf "%.0f", n / (to - from) }' "$O/clients.txt"; }
-while [ $((SECONDS - LANDED)) -lt 245 ]; do sleep 1; done; A=$(rate 5 35) B=$(rate 210 240); [ "$B" -gt $((A * 6 / 10)) ] && ok "four minutes after the landing it takes $B orders a second, and in the first half minute $A" || bad "four minutes after the landing it takes $B orders a second, and in the first half minute it took $A"
+while [ $((SECONDS - LANDED)) -lt 245 ]; do sleep 1; done; A=$(rate 5 35) B=$(rate 210 240); [ "$A" -gt 20 ] && [ "$B" -gt $((A * 6 / 10)) ] && ok "four minutes after the landing it takes $B orders a second, and in the first half minute $A" || bad "four minutes after the landing it takes $B orders a second, and in the first half minute it took $A"
+FULL=$(new 'dmesg | grep -c "table full"'); [ "$FULL" = 0 ] || bad "the new server's kernel dropped who came: ${FULL:-nobody answers}"
 end
