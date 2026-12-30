@@ -87,6 +87,8 @@ CARD=wan0 ADDRESS=203.0.113.1 bash gate/install.sh
 bash touchdown/test/into-virtax.sh bin out
 ```
 
+This installs Virtax 0.1.27. That version [can't be installed on a boxd machine](https://github.com/boxd-sh/virtax/issues/3104) yet, so put `VIRTAX_VERSION=0.1.26` in front there.
+
 | Test | What it does |
 |---|---|
 | `into-virtax.sh`, `rehearse.sh` | A landing from start to end, and a server that lacks things until they're put right |
