@@ -28,13 +28,16 @@ for era in newest handshake; do
   refuses 'touchdown tell shop land' $era nobody land "$ONE"; refuses 'did not allow it' $era no land "$ONE"; refuses 'typed something else' $era other land "$ONE"
 done
 # On a phone the person sees the chat and no form. They send the name, and Claude Code tells us of each message that they send.
-by_phone(){ local CLAUDE_CODE_ENVIRONMENT_KIND=bridge; export CLAUDE_CODE_ENVIRONMENT_KIND; "$@"; }; 
+by_phone(){ local CLAUDE_CODE_ENVIRONMENT_KIND=bridge; export CLAUDE_CODE_ENVIRONMENT_KIND; "$@"; }
 # What the agent said to them is in a file, as Claude Code writes it. Here it shows them what touchdown says, or less than that.
-sends(){ [ -z "${2:-}" ] || jq -nc --arg text "$2" '{type: "assistant", message: {content: [{type: "text", $text}]}}' >> "$W/session"; jq -nc --arg prompt "$1" --arg path "$W/session" '{$prompt, transcript_path: $path}' | touchdown heard; }
+sends(){
+  [ -z "${2:-}" ] || jq -nc --arg text "$2" '{type: "assistant", message: {content: [{type: "text", $text}]}}' >> "$W/session"
+  jq -nc --arg prompt "$1" --arg path "$W/session" '{$prompt, transcript_path: $path, session_id: "one"}' | touchdown heard; jq -nc --arg content "$1" '{type: "user", message: {$content}}' >> "$W/session"
+}
 shows(){ by_phone agent newest nobody land "$ONE" || true; }
 by_phone refuses 'touchdown tell shop land' newest yes land "$ONE"; [ -z "$(sends 'land it')" ] || fail "a message before any question counts"
 for word in 'yes, land it' another; do by_phone refuses 'next message: shop' newest yes land "$ONE"; [ -z "$(sends "$word" "$(shows)")$(sends shop)" ] || fail "'$word' allows a landing, or a name that is sent after it"; done
-rm "$W/session"; by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends shop 'May I land shop?' | grep -q 'does not count yet' || fail "the name counts for a question that was never shown"; by_phone refuses 'next message: shop' newest nobody land "$ONE"
+by_phone refuses 'next message: shop' newest nobody land "$ONE"; sends shop 'May I land shop?' | grep -q 'does not count yet' || fail "the name counts for a question that was only shown before"; by_phone refuses 'next message: shop' newest nobody land "$ONE"
 touchdown tell shop land < /dev/null > "$W/none" 2>&1 && fail "it lands for somebody who is at no terminal"; grep -q 'at a terminal' "$W/none" || fail "it is refused for another reason: $(cat "$W/none")"
 [ "$(landings)" = 0 ] || fail "it was told to land, and nobody had allowed that"
 for order in ' land' 'land ' $'land\t'; do script -qec "touchdown tell shop '$order'" /dev/null <<< no >> "$TOLD" 2>&1; done

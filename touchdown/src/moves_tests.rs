@@ -70,6 +70,9 @@ fn what_was_cut_off_stays_so_until_it_is_settled() {
     events.extend([told("land"), json!({"event": "again"}), json!({"event": "failed", "why": "no way to the server"})]);
     let failed = Stand::of(events.iter().cloned());
     assert!(failed.in_words().contains("`settle`"), "{}", failed.in_words());
+    let elsewhere = [json!({"event": "again"}), json!({"event": "failed", "why": "no way to the server"})];
+    let unknown = Stand::of(elsewhere.into_iter());
+    assert!(unknown.in_words().contains("is not known here"), "{}", unknown.in_words());
     events.extend([json!({"event": "again"}), json!({"event": "settled", "server": "old", "things": 3})]);
     let settled = Stand::of(events.iter().cloned());
     assert_eq!(settled.in_words(), "The old server serves, and nothing of the move is left.");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::heard::Sent;
 
 fn server() -> (Arc<Server>, mpsc::UnboundedReceiver<Value>) {
     server_with(false, "none")
@@ -9,6 +10,7 @@ fn server_with(only_chat: bool, chat: &str) -> (Arc<Server>, mpsc::UnboundedRece
     let server = Server {
         tools: Tools { options: vec![] },
         only_chat,
+        chat_of: None,
         chat: Chat::at(std::env::temp_dir().join(format!("touchdown-{chat}-{}", std::process::id()))),
         out,
         session: Mutex::default(),
@@ -167,14 +169,15 @@ async fn who_sees_only_the_chat_allows_it_by_a_message() {
     };
     // Nobody tells us what they send, so a terminal is all there is.
     assert!(told().await.contains("touchdown settle 'root@old' --name shop --take-back"));
-    server.chat.hear("take the shop back", "").unwrap();
+    let sent = |message: &str, shown: &str| Sent { message: message.into(), shown: shown.into(), ..Sent::default() };
+    server.chat.hear(&sent("take the shop back", "")).unwrap();
     for _ in 0..2 {
         let told = told().await;
         assert!(told.contains("is lost") && told.contains("next message: shop"), "{told}");
     }
     let question = "Take shop back to root@old? The old server serves again, as it was when it landed. What people did on \
                     the new server since then is lost.";
-    server.chat.hear("Shop", question).unwrap();
+    server.chat.hear(&sent("Shop", question)).unwrap();
     assert!(server.chat.allowed("shop", question));
     assert!(told().await.contains("next message: shop"), "it counts once");
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("touchdown-chat-{}", std::process::id())));

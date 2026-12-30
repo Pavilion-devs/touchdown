@@ -1,10 +1,11 @@
 //! Some apps show an agent's chat, but no form that asks the person: the Claude app on a phone is one, when Claude Code
 //! runs elsewhere. There the person allows something by sending the name of the move as a message. Claude Code tells
-//! `touchdown heard` what they send (its hook `UserPromptSubmit`), before the agent sees it. It is the agent that shows the
-//! question there, so we look whether it did, and an answer is only what they send right after that.
+//! `touchdown heard` what they send (its hook `UserPromptSubmit`), before the agent sees it. It is the agent that shows
+//! the question there, so we look whether it did, and an answer is only what they send right after that. The hook also
+//! runs for a message that an agent had scheduled for itself, and does not say so: the docs do.
 
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,11 +21,27 @@ const WHILE: Duration = Duration::from_secs(600);
 /// Claude Code tells of every message, so if it told of none for so long, it was not set up to, or is no more.
 const LATELY: Duration = Duration::from_secs(24 * 3600);
 /// How much of the end of a session is looked at for what the agent said.
-const LATEST: u64 = 1 << 20;
+const LATEST: u64 = 1 << 22;
 
-/// Whether whoever runs this agent sees it in an app that has only the chat.
+/// Which session this program serves, if Claude Code runs it.
+pub fn session() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID").ok()
+}
+
+/// Whether whoever runs this agent sees it only from afar, in an app that has the chat and no forms.
 pub fn only_chat() -> bool {
     std::env::var("CLAUDE_CODE_ENVIRONMENT_KIND").is_ok_and(|kind| kind == "bridge")
+}
+
+/// A message of a person, and what they had before them when they sent it.
+#[derive(Default)]
+pub struct Sent {
+    pub message: String,
+    /// What the agent has said since their message before.
+    pub shown: String,
+    pub session: String,
+    /// They can follow this session from elsewhere, by Remote Control.
+    pub afar: bool,
 }
 
 /// Questions that were put in the chat, a file for each move.
@@ -51,10 +68,21 @@ impl Chat {
         Ok(fs::rename(new, self.0.join(name))?)
     }
 
+    fn last(&self) -> Option<Value> {
+        let file = self.0.join(".heard");
+        let when = fs::metadata(&file).and_then(|file| file.modified()).ok()?;
+        (when.elapsed().unwrap_or_default() < LATELY).then_some(())?;
+        serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    }
+
     /// Whether what the person sends is heard here.
     pub fn is_heard(&self) -> bool {
-        let last = fs::metadata(self.0.join(".heard")).and_then(|file| file.modified());
-        last.is_ok_and(|last| last.elapsed().unwrap_or_default() < LATELY)
+        self.last().is_some()
+    }
+
+    /// Whether the person has begun to follow this session from elsewhere.
+    pub fn is_afar(&self, session: Option<&str>) -> bool {
+        session.is_some() && self.last().is_some_and(|last| last["afar"] == true && last["session"].as_str() == session)
     }
 
     /// Puts a question, in the place of an earlier one about this move.
@@ -69,34 +97,36 @@ impl Chat {
         yes && fs::remove_file(file).is_ok()
     }
 
-    /// Hears a message, and says what the agent has to know of it. `chat` is what the agent has said to this person.
-    pub fn hear(&self, message: &str, chat: &str) -> Result<Option<String>> {
-        self.write(".heard", "")?;
+    /// Hears a message, and says what the agent has to know of it.
+    pub fn hear(&self, sent: &Sent) -> Result<Option<String>> {
+        self.write(".heard", &json!({"session": sent.session, "afar": sent.afar}).to_string())?;
         // A phone begins with a capital, and may end with a full stop.
-        let sent = message.trim().trim_end_matches('.').to_ascii_lowercase();
+        let word = sent.message.trim().trim_end_matches('.').to_ascii_lowercase();
         let mut told = None;
         for file in fs::read_dir(&self.0)?.filter_map(Result::ok) {
             let Ok(name) = file.file_name().into_string() else { continue };
             if name.starts_with('.') {
                 continue;
             }
-            let Some(asked) = read(&file.path()).filter(|asked| asked["allowed"] == false) else { continue };
+            let Some(asked) = read(&file.path()) else { continue };
             let question = asked["question"].as_str().unwrap_or_default();
             // The agent was to show it, and may have shown something else, or it was asked in another chat.
-            let shown = bare(chat).contains(&bare(question));
-            if name == sent && shown {
-                self.write(&name, &json!({"question": question, "when": now(), "allowed": true}).to_string())?;
+            let here = bare(&sent.shown).contains(&bare(question)) || asked["session"] == sent.session.as_str();
+            if name == word && here {
+                let yes = json!({"question": question, "when": now(), "allowed": true, "session": sent.session});
+                self.write(&name, &yes.to_string())?;
                 told = Some(format!(
                     "The person sent {name}, which allows what touchdown asked them. Call the same tool again, with the \
                      same arguments, and it does it."
                 ));
-            } else if name == sent {
+            } else if name == word && asked["allowed"] == false {
                 told = Some(format!(
-                    "The person sent {name}. If that is meant to allow what touchdown asks, it does not count yet: they were \
-                     not shown the question as it is. Show them these words, and have them send {name} again:\n\n{question}"
+                    "The person sent {name}. If that is meant to allow what touchdown asks, it does not count yet: they \
+                     were not shown the question as it is. Show them these words, and have them send {name} \
+                     again:\n\n{question}"
                 ));
-            } else if shown {
-                // They had something else to say, so what they send later is no answer to this.
+            } else if here {
+                // They have something else to say now, so what they send later is no answer to this, and a yes is none.
                 fs::remove_file(file.path())?;
             }
         }
@@ -104,28 +134,58 @@ impl Chat {
     }
 }
 
-/// Only the letters and digits, as an agent may set words in bold, or break lines elsewhere.
+/// Words without what an agent may set them with: Markdown, other quotation marks, and line breaks elsewhere.
 fn bare(words: &str) -> String {
-    words.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let mut words = words.to_owned();
+    // Nobody sees a comment.
+    while let Some(start) = words.find("<!--") {
+        let end = words[start..].find("-->").map_or(words.len(), |end| start + end + 3);
+        words.replace_range(start..end, "");
+    }
+    let mut bare = String::new();
+    for line in words.lines() {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || ">-*#•".contains(c));
+        bare.extend(line.chars().filter(|c| !c.is_whitespace() && !"*`_\\".contains(*c)).map(|c| match c {
+            '‘' | '’' => '\'',
+            '“' | '”' => '"',
+            c => c,
+        }));
+    }
+    bare
 }
 
-/// What the agent said of late, out of the file where Claude Code writes down the session.
-fn said(transcript: &Path) -> Result<String> {
-    let mut file = fs::File::open(transcript)?;
+/// What the agent has said between this message and the one before, out of the file where Claude Code writes down the session.
+fn shown(transcript: &Path, message: &str) -> Result<String> {
+    let mut file = match fs::File::open(transcript) {
+        // The session begins with this message.
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(String::new()),
+        file => file?,
+    };
     let all = file.metadata()?.len();
     file.seek(SeekFrom::Start(all.saturating_sub(LATEST)))?;
     let mut end = vec![];
     file.read_to_end(&mut end)?;
     let lines = String::from_utf8_lossy(&end);
-    let entries = lines.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
-    let mut said = String::new();
-    for entry in entries.filter(|entry| entry["type"] == "assistant") {
-        for text in entry["message"]["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()) {
-            said += text;
+    // Each message, and what the agent said after it.
+    let (mut before, mut last) = (String::new(), (String::new(), String::new()));
+    for entry in lines.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        if entry["isSidechain"] == true || entry["isMeta"] == true {
+            continue;
         }
-        said.push('\n');
+        let content = &entry["message"]["content"];
+        let parts = || content.as_array().into_iter().flatten();
+        let texts: Vec<_> =
+            content.as_str().into_iter().chain(parts().filter_map(|part| part["text"].as_str())).collect();
+        if entry["type"] == "assistant" {
+            last.1 += &texts.join("\n");
+            last.1.push('\n');
+        } else if entry["type"] == "user" && !parts().any(|part| part["type"] == "tool_result") {
+            before = std::mem::replace(&mut last, (texts.join("\n"), String::new())).1;
+        }
     }
-    Ok(said)
+    // The message itself may be in there already.
+    let there = last.1.trim().is_empty() && last.0.trim() == message.trim();
+    Ok(if there { before } else { last.1 })
 }
 
 fn read(file: &Path) -> Option<Value> {
@@ -141,8 +201,15 @@ fn now() -> u64 {
 /// this prints goes to the agent.
 pub fn heard() -> Result<()> {
     let told: Value = serde_json::from_reader(std::io::stdin()).context("this is run by Claude Code, not by you")?;
-    let said = told["transcript_path"].as_str().and_then(|path| said(Path::new(path)).ok()).unwrap_or_default();
-    if let Some(words) = Chat::open()?.hear(told["prompt"].as_str().unwrap_or_default(), &said)? {
+    let text = |key: &str| told[key].as_str().unwrap_or_default().to_owned();
+    let sent = Sent {
+        // If that cannot be read, nothing is heard here, and a landing is allowed at a terminal.
+        shown: shown(Path::new(&text("transcript_path")), &text("prompt"))?,
+        message: text("prompt"),
+        session: text("session_id"),
+        afar: std::env::var_os("CLAUDE_CODE_BRIDGE_SESSION_ID").is_some(),
+    };
+    if let Some(words) = Chat::open()?.hear(&sent)? {
         println!("{words}");
     }
     Ok(())
@@ -152,7 +219,7 @@ pub fn heard() -> Result<()> {
 mod tests {
     use super::*;
 
-    const QUESTION: &str = "Land shop, from root@old?\n- port 80 will be open";
+    const QUESTION: &str = "Land shop, from root@old?\nChanged by: [ 1 != 2 ]\nPorts: 80";
 
     fn chat(name: &str) -> Chat {
         let folder = std::env::temp_dir().join(format!("touchdown-heard-{name}-{}", std::process::id()));
@@ -160,25 +227,29 @@ mod tests {
         Chat::at(folder)
     }
 
+    fn sent(message: &str, shown: &str) -> Sent {
+        Sent { message: message.into(), shown: shown.into(), session: "one".into(), afar: false }
+    }
+
     #[test]
     fn the_name_allows_only_what_was_shown_and_once() {
         let chat = chat("once");
-        let shown = "Ready. **Land shop, from `root@old`?**\n\n* Port 80 will be open\n\nSend shop to allow it.";
+        let shown = "Ready.\n> **Land shop, from `root@old`?**\n>\n> * Changed by: `[ 1 != 2 ]`\n> * Ports: 80\n\nSend shop.";
         assert!(!chat.is_heard());
-        assert!(chat.hear("shop", shown).unwrap().is_none(), "nothing was asked");
+        assert!(chat.hear(&sent("shop", shown)).unwrap().is_none(), "nothing was asked");
         assert!(chat.is_heard() && !chat.allowed("shop", QUESTION));
         chat.ask("shop", QUESTION).unwrap();
-        for other in ["Can I land shop?", ""] {
-            assert!(chat.hear("shop", other).unwrap().unwrap().contains("does not count yet"));
-            assert!(!chat.allowed("shop", QUESTION), "they were shown something else");
+        for other in ["Can I land shop?", "", &shown.replace("!=", "=="), &format!("Go on? <!-- {QUESTION} -->")] {
+            assert!(chat.hear(&sent("shop", other)).unwrap().unwrap().contains("does not count yet"));
+            assert!(!chat.allowed("shop", QUESTION), "they were shown something else: {other}");
         }
-        assert!(chat.hear(" Shop. ", shown).unwrap().unwrap().contains("Call the same tool again"));
+        assert!(chat.hear(&sent(" Shop. ", shown)).unwrap().unwrap().contains("Call the same tool again"));
         assert!(!chat.allowed("shop", "Land shop, which has changed?"));
         assert!(chat.allowed("shop", QUESTION) && !chat.allowed("shop", QUESTION), "it counts once");
         // An answer that comes too late allows nothing.
         let old = json!({"question": QUESTION, "when": now() - 601, "allowed": true});
         chat.write("shop", &old.to_string()).unwrap();
-        assert!(!chat.allowed("shop", QUESTION) && chat.hear("shop", shown).unwrap().is_none());
+        assert!(!chat.allowed("shop", QUESTION) && chat.hear(&sent("shop", shown)).unwrap().is_none());
         fs::remove_dir_all(chat.0).unwrap();
     }
 
@@ -187,28 +258,52 @@ mod tests {
         let chat = chat("next");
         for other in ["yes", "no, hold on", "land the shop", "shoe", "", "../shop", "shop shop"] {
             chat.ask("shop", QUESTION).unwrap();
-            assert!(chat.hear(other, QUESTION).unwrap().is_none(), "{other}");
-            assert!(chat.hear("shop", QUESTION).unwrap().is_none(), "the question was gone after {other}");
+            assert!(chat.hear(&sent(other, QUESTION)).unwrap().is_none(), "{other}");
+            assert!(chat.hear(&sent("shop", QUESTION)).unwrap().is_none(), "the question was gone after {other}");
             assert!(!chat.allowed("shop", QUESTION));
         }
-        // What is sent in another chat, where nobody saw it, leaves it alone.
+        // A yes is taken back by what they send after it.
         chat.ask("shop", QUESTION).unwrap();
-        assert!(chat.hear("what is the weather", "Hello").unwrap().is_none());
-        assert!(chat.hear("shop", QUESTION).unwrap().is_some() && chat.allowed("shop", QUESTION));
+        assert!(chat.hear(&sent("shop", QUESTION)).unwrap().is_some());
+        assert!(chat.hear(&sent("no, wait", "One moment.")).unwrap().is_none() && !chat.allowed("shop", QUESTION));
+        // What is sent in another chat, where nobody saw it, leaves it alone.
+        let elsewhere = |message: &str| Sent { session: "two".into(), ..sent(message, "Hello") };
+        chat.ask("shop", QUESTION).unwrap();
+        assert!(chat.hear(&elsewhere("what is the weather")).unwrap().is_none());
+        assert!(chat.hear(&sent("shop", QUESTION)).unwrap().is_some());
+        assert!(chat.hear(&elsewhere("what is the weather")).unwrap().is_none() && chat.allowed("shop", QUESTION));
         fs::remove_dir_all(chat.0).unwrap();
     }
 
     #[test]
-    fn it_reads_what_the_agent_said_and_not_what_it_was_told() {
+    fn it_knows_a_session_that_is_followed_from_afar() {
+        let chat = chat("afar");
+        assert!(!chat.is_afar(Some("one")));
+        chat.hear(&sent("hello", "")).unwrap();
+        assert!(!chat.is_afar(Some("one")));
+        chat.hear(&Sent { afar: true, ..sent("hello", "") }).unwrap();
+        assert!(chat.is_afar(Some("one")) && !chat.is_afar(Some("two")) && !chat.is_afar(None));
+        fs::remove_dir_all(chat.0).unwrap();
+    }
+
+    #[test]
+    fn it_reads_what_the_agent_said_since_the_last_message() {
         let file = std::env::temp_dir().join(format!("touchdown-session-{}", std::process::id()));
-        let lines = [
-            json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Land shop?"}]}}),
-            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "land"}]}}),
-            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "All is ready."}]}}),
-        ];
-        fs::write(&file, format!("cut off\n{}\n{}\n{}\n", lines[0], lines[1], lines[2])).unwrap();
-        let said = said(&file).unwrap();
-        assert!(said.contains("All is ready.") && !said.contains("Land shop?"), "{said}");
+        assert_eq!(shown(&file, "Move my shop").unwrap(), "", "a session that only begins");
+        let agent = |text: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+        let person = |text: &str| json!({"type": "user", "message": {"content": text}});
+        let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Land shop?"}]}});
+        let mut lines = vec![person("Move it"), agent("The old question"), person("Wait")];
+        lines.extend([agent("All is"), result, agent("ready.")]);
+        let mut now = |line: Option<Value>, message: &str| {
+            lines.extend(line);
+            let all: Vec<_> = lines.iter().map(Value::to_string).collect();
+            fs::write(&file, format!("cut off\n{}\n", all.join("\n"))).unwrap();
+            shown(&file, message).unwrap()
+        };
+        assert_eq!(now(None, "shop"), "All is\nready.\n");
+        assert_eq!(now(Some(person("shop")), "shop"), "All is\nready.\n", "the message itself is there already");
+        assert_eq!(now(None, "Shop"), "", "they sent it twice, and saw nothing in between");
         fs::remove_file(file).unwrap();
     }
 }

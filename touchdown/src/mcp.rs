@@ -56,6 +56,7 @@ struct Server {
     tools: Tools,
     /// The person sees the chat and no form.
     only_chat: bool,
+    chat_of: Option<String>,
     chat: Chat,
     out: mpsc::UnboundedSender<Value>,
     /// Set by a handshake.
@@ -76,6 +77,7 @@ pub async fn serve(options: Vec<String>) -> Result<()> {
     let server = Arc::new(Server {
         tools: Tools { options },
         only_chat: heard::only_chat(),
+        chat_of: heard::session(),
         chat: Chat::open()?,
         out,
         session: Mutex::default(),
@@ -244,8 +246,9 @@ impl Server {
                 Ok(Outcome::Ask(question)) => question,
                 Err(why) => return Ok(said(&format!("{why:#}"), true)),
             };
-            if !speaks.asks || self.only_chat {
-                match self.by_chat(tool, &question) {
+            let only_chat = self.only_chat || self.chat.is_afar(self.chat_of.as_deref());
+            if !speaks.asks || only_chat {
+                match self.by_chat(tool, &question, only_chat) {
                     Ok(words) => return Ok(said(&words, true)),
                     Err(Allowed) => {
                         allowed = Some(question.words);
@@ -274,11 +277,12 @@ impl Server {
     }
 
     /// What to do where the person sees no form: they allow it by a message in the chat, if we hear what they send.
-    fn by_chat(&self, tool: &str, Question { words, name, command }: &Question) -> Result<String, Allowed> {
-        if self.only_chat && self.chat.allowed(name, words) {
+    fn by_chat(&self, tool: &str, question: &Question, only_chat: bool) -> Result<String, Allowed> {
+        let Question { words, name, command } = question;
+        if only_chat && self.chat.allowed(name, words) {
             return Err(Allowed);
         }
-        if self.only_chat && self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
+        if only_chat && self.chat.is_heard() && self.chat.ask(name, words).is_ok() {
             return Ok(format!(
                 "Nothing was done yet. The person has to allow this. Show them these words as they are:\n\n{words}\n\nTo \
                  allow it, send only this word as your next message: {name}\n\nEnd your turn with that, and leave it to them. \
@@ -286,7 +290,7 @@ impl Server {
                  they have to be asked anew. Touchdown looks whether they were shown these very words."
             ));
         }
-        let phone = if self.only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };
+        let phone = if only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };
         Ok(format!(
             "Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a \
              terminal of their own:\n\n{command}\n\nLeave that to them. What they have to know:\n{words}{phone}"

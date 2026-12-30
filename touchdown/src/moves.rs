@@ -331,6 +331,10 @@ impl Stand {
             (None, false) if self.landing => {
                 return "It ended in the middle of a landing. `settle` finds out which server serves.".into();
             }
+            // Somebody else began it, or on another computer, and `settle` failed.
+            (None, false) if self.server.is_empty() => {
+                return "That did not get to its end, so which server serves is not known here. `settle` finds out.".into();
+            }
             (None, false) if self.removed => return "It has ended. The old server serves, as before.".into(),
             (None, false) => {
                 return "It has ended, and the old server serves, as before. `abort` removes what it may have left on Virtax."
