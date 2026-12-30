@@ -38,7 +38,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 - **Rehearses before anything counts.** A throwaway copy starts on a network with no way out, and Touchdown compares it with the old server: services, ports, mounts, and programs that somebody once started by hand. You get one line for each thing that's missing. In [one recorded move](results/20261227T2343-boxd-words-debian-12/words.txt) it finds one, `fix` puts it right, and the next rehearsal passes 56 seconds later.
 - **Lands in seconds.** The old server is held, the last blocks go over, both sides compare hashes, and Virtax plugs the disk into a machine that's already running.
 - **Keeps the old address working.** The old server leads everyone who still comes to it through a tunnel to the new one, which sees who they really are. Change your DNS when it suits you.
-- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. On a real server it took 9.9 to 15.8 s to keep that moment, and ten copies ran 1.0 to 1.3 s later. Its people went [0.3](results/20261230T0315-metal-forks-10/results.txt) to [0.4 s](results/20261230T0908-metal-forks-10/results.txt) without an order. Where Virtax runs in a virtual machine itself, the server can stand still for far longer: on our small test machine up to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and up to [70 s](results/20261228T1128-boxd-forks-10/results.txt) for ten.
+- **Makes running copies of the server that landed.** `touchdown fork` starts them all out of one moment, with everything the server has in memory, so you can try an update on a copy first. On a real server it took 8.5 to 15.8 s to keep that moment, and ten copies ran 1.0 to 2.3 s later. Its people went [0.3](results/20261230T0315-metal-forks-10/results.txt) to [0.4 s](results/20261230T0908-metal-forks-10/results.txt) without an order. Where Virtax runs in a virtual machine itself, the server can stand still for far longer: on our small test machine up to [24 s](results/20261228T1522-boxd-forks-2/results.txt) for two or three copies, and up to [70 s](results/20261228T1128-boxd-forks-10/results.txt) for ten.
 - **Works with your coding agent.** `touchdown mcp` lets Claude Code, Codex or Cursor prepare the whole move. The landing stays yours: it only happens once you allow it.
 
 ## What's hard about it
@@ -148,15 +148,15 @@ A server that takes orders all the time is moved into real Virtax, and every con
 <!-- results -->
 | What | Result |
 |---|---|
-| Orders | **None lost** of 14,882,089 confirmed ones in 606 landings on real Virtax, and no number given twice. Eight clients order all the time. |
+| Orders | **None lost** of 15,661,715 confirmed ones in 659 landings on real Virtax, and no number given twice. Eight clients order all the time. |
 | Pause | The clients go **1.9 to 7.1 s** without an order on GitHub's runners, and 2.6 to 6.1 s on a real server. Three more times it was 8.2 to 11.0 s at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
-| On real hardware | 115 of these landings were on a rented server with no virtual machine under Virtax: **2.6 to 6.1 s** when nothing was broken on purpose, and none of 1,581,246 confirmed orders lost. 130 times we killed something in the middle, and each ended right. |
+| On real hardware | 142 of these landings were on a rented server with no virtual machine under Virtax: **2.6 to 6.1 s** when nothing was broken on purpose, and none of 1,843,604 confirmed orders lost. 160 times we killed something in the middle, and each ended right. |
 | The worst pause | **41.1 s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server. |
 | Over the internet | A rented server in Amsterdam landed in Frankfurt three times: **5.3 to 5.6 s**, and none of 274,323 confirmed orders lost. |
-| Killed on real Virtax | **423 of 428** kills at a random moment ended right, the last 301 in a row. The 5 others showed three mistakes, all mended. |
+| Killed on real Virtax | **459 of 464** kills at a random moment ended right, the last 337 in a row. The 5 others showed three mistakes, all mended. |
 | Killed in the lab | **1,542 of 1,546** ended right, the last 1,382 in a row. There the copy goes to a plain disk, so a round is quicker. |
-| The copy | **185 of 186** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 1011 test runs, 8,104 checks passed and 133 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| The copy | **218 of 219** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
+| Everything | 1087 test runs, 9,182 checks passed and 134 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. In the lab there is no Virtax to ask, so after a loss of power the test tells the old server itself.

@@ -35,7 +35,7 @@ The link is a free tunnel by Cloudflare, under [its terms](https://www.cloudflar
 ## Also worth a look
 
 - **[A landing led from a phone](TESTS.md#led-from-a-phone):** we asked for it in the Claude app, and 5 minutes and 6 seconds later our test server ran on Virtax. Its clients went 3.1 s without an order. [The whole conversation](docs/phone-landing.txt) shows how Touchdown made the agent wait for a person.
-- **[A night on a real server](TESTS.md#on-a-real-server), with no virtual machine under Virtax:** 115 landings, 130 of 130 kills ended right, and ten copies of a running server while its people went 0.3 to 0.4 s without an order. It also showed a mistake: a minute after its landing, a busy server began to turn visitors away. That's mended in 0.1.2.
+- **[A night on a real server](TESTS.md#on-a-real-server), with no virtual machine under Virtax:** 142 landings, 160 of 160 kills ended right, and ten copies of a running server while its people went 0.3 to 0.4 s without an order. It also showed a mistake: a minute after its landing, a busy server began to turn visitors away. That's mended in 0.1.2.
 - **[A whole move as it was printed](results/20261227T2343-boxd-words-debian-12/words.txt):** the first rehearsal finds a service that somebody once started by hand, one line puts it right, and the server lands.
 - **[A move over MCP](results/20261228T0515-boxd-agent-debian-12/results.txt), as a coding agent would do it:** a test plays the agent, and gets everything done but the landing. For that, Touchdown asks the person.
 - **[A mistake that a move over the internet showed](results/20261228T0038-boxd-internet-ubuntu-24.04/correction.txt):** what went wrong, and what we changed.
