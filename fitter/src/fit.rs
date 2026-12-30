@@ -312,9 +312,12 @@ fn write_starts(serial: &str, known: &Known, order: Vec<u8>) -> Result<()> {
     // Without `quiet` the server waits for each line that it says as it starts, as a serial port takes a while for every
     // letter. That is most of a second, and this is the only start for which somebody waits. With `auto` systemd says all
     // that it does again as soon as something fails or takes long.
+    // The last word is not for the kernel, which hands it on to systemd. After five mounts within a second that starts no
+    // more of them until the second is over, and whatever needs one of them waits for as long.
     let menu = format!(
         "echo \"Touchdown: starting the server's own kernel, which waits for the server's disk\"\n\
-         linux ($root)/touchdown/vmlinuz {words} quiet systemd.show_status=auto rdinit=/touchdown/fitter\n\
+         linux ($root)/touchdown/vmlinuz {words} quiet systemd.show_status=auto rdinit=/touchdown/fitter \
+         SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=100\n\
          initrd ($root)/touchdown/initrd ($root)/touchdown/fitter\nboot\n"
     );
     fs::write(format!("{ours}/start.cfg"), menu)?;
