@@ -304,6 +304,12 @@ impl Landing<'_> {
         if let Some((address, by)) = now.named.iter().find(|(address, _)| !then.named.contains_key(*address)) {
             bail!("the old server has changed since the rehearsal, so rehearse again: {} names {address}", by[0]);
         }
+        // Nor does the copy mark whom the old server passes on to a container, if there was nothing of that kind.
+        ensure!(
+            then.tracks.is_some() || now.tracks.is_none(),
+            "the old server has changed since the rehearsal, so rehearse again: its kernel keeps track of connections now, as \
+             for a container or a firewall"
+        );
         Ok(())
     }
 

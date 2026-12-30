@@ -87,6 +87,9 @@ clients(){ # eight of them order from the outside without a pause. When the old 
   for _ in $(seq 100); do folk bash -c "exec 3<> /dev/tcp/$OLD_AT/$SHOP" 2> /dev/null && break; sleep .1; done
   : > "$O/clients.txt"; rm -f "$W/new-url"; for _ in $(seq 8); do folk python3 "$TESTS/client.py" "http://$OLD_AT:$SHOP/" "$W/new-url" ${PATIENCE:-} >> "$O/clients.txt" 2>> "$O/clients.err" & done
   for _ in $(seq 50); do sleep .2; [ "$(served)" -gt 20 ] && return; done; fail "no orders come in from the outside"; }
+TRACKS='f=/proc/sys/net/netfilter/nf_conntrack; [ -e ${f}_count ] && [ "$(cat ${f}_count)" -gt 0 ] && cat ${f}_max || echo 0' # for how many connections a server has room, if it keeps track of them. This one is one of them
+tracks(){ local was=$1 is; is=$(new "$TRACKS"); if [ "$was" = 0 ]; then [ "$is" = 0 ] && ok "the new server keeps no track of its connections either, so there is no list of them that could be full" || bad "the new server keeps track of up to $is connections, and the old one did not"
+  else [ "$is" -ge "$was" ] && ok "the new server has room for $is connections, and the old one had for $was" || bad "the new server has room for ${is:-?} connections, and the old one had for $was"; fi; }
 served(){ grep -vc "^#" "$O/clients.txt"; }
 flows(){ local a; a=$(served); for _ in $(seq "${1:-60}"); do sleep .05; [ "$(served)" -gt $((a + 8)) ] && return 0; done; return 1; }
 orders(){ # orders come in from now on, and never wait

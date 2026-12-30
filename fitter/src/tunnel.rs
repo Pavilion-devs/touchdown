@@ -2,8 +2,11 @@
 //!
 //! What the old server passes on comes out of the tunnel as it arrived there, with the address of who sent it. So the old
 //! address is one of this server's own, and what answers from there has to go back through the tunnel, and not to the
-//! network that this server is on now. Connections that came by the tunnel are marked for that. The mark is on the
-//! connection and not only on what this server's own programs say, as a container may be the one that answers.
+//! network that this server is on now. If the old server's kernel kept track of its connections, those that came by the tunnel
+//! are marked for that. The mark is on the connection and not only on what this server's own programs say, as a container may
+//! be the one that answers. If it did not, it had no container that others reach, and all that this server says from the old
+//! address goes back. This one is not to begin with such a list then: it has little room on a small server, and once it is
+//! full the kernel drops who comes.
 //!
 //! This runs at each start, after the server's own firewall is up, as that may take all rules away when it starts.
 
@@ -41,14 +44,18 @@ pub fn open(path: &str) -> Result<Value> {
     fs::write(format!("/proc/sys/net/ipv4/conf/{NAME}/rp_filter"), "2").context("rp_filter")?;
     run("ip", &["route", "replace", "default", "dev", NAME, "table", ROUTES, "protocol", "kernel"], None)?;
     let (nft, iptables) = (has("nft"), has("iptables"));
-    for one in &who_goes_back(&end, nft || iptables) {
+    let marks = end.tracks.is_some() && (nft || iptables);
+    for one in &who_goes_back(&end, marks) {
         rule(ROUTES, one, &["lookup", ROUTES])?;
     }
     let mtu = fs::read_to_string(format!("/sys/class/net/{NAME}/mtu"))?.trim().parse()?;
     if nft {
-        run("nft", &["-f", "-"], Some(&settings::way_back(mtu, true)))?;
+        run("nft", &["-f", "-"], Some(&settings::way_back(mtu, true, marks)))?;
     } else if iptables {
-        run("sh", &["-e"], Some(&settings::way_back(mtu, false)))?;
+        run("sh", &["-e"], Some(&settings::way_back(mtu, false, marks)))?;
+    }
+    if let Some(connections) = end.tracks.filter(|_| marks) {
+        run("sh", &["-ec", &settings::room(connections)], None)?;
     }
     between_the_two(&end)?;
     tunnel::meet(&end, None)?;
@@ -93,8 +100,8 @@ fn rule(place: &str, who: &[String], what: &[&str]) -> Result<()> {
     run("ip", &[&["rule", "add"], &rule[..]].concat(), None).map(drop)
 }
 
-/// By which rule answers go back: those of marked connections, or, where nothing can mark them, all that this server says
-/// from the old address. There is no container there either, nor a rule that leads from the new address to the old one.
+/// By which rule answers go back: those of marked connections, or, where nothing marks them, all that this server says from
+/// the old address. There is no container there either, nor a rule that leads from the new address to the old one.
 fn who_goes_back(end: &End, marks: bool) -> Vec<Vec<String>> {
     if marks {
         return vec![vec!["fwmark".into(), settings::MARK.into()]];

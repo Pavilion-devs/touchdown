@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -45,7 +45,18 @@ pub fn look(checks: &[String]) -> Facts {
         checks: checks.iter().map(|command| check(command)).collect(),
         chain: vec![],
         named: BTreeMap::new(),
+        tracks: tracks(),
     }
+}
+
+/// How many connections the kernel keeps track of at the most. The files for that are there as soon as something may ask for
+/// it, so what tells is whether it has written down any. This server may have none at the moment, so it says something to
+/// itself first, to a port where nobody listens.
+fn tracks() -> Option<u32> {
+    let number = |what: &str| read(format!("/proc/sys/net/netfilter/nf_conntrack_{what}")).trim().parse::<u32>().ok();
+    number("count")?;
+    let _ = UdpSocket::bind("127.0.0.1:0").and_then(|socket| socket.send_to(b"?", "127.0.0.1:9"));
+    number("max").filter(|_| number("count").is_some_and(|count| count > 0))
 }
 
 /// The settings that name one of the server's addresses, by address. Reading them all takes a while, so this is not done for

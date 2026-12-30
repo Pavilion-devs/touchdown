@@ -4,6 +4,7 @@
 # Only what the installer tells cloud-init is taken back, so that a test can give the server a key and a network as it does
 # with the images for clouds.
 set -euo pipefail
+for tool in xorriso mcopy mkfs.vfat qemu-system-x86_64 qemu-img; do command -v "$tool" > /dev/null || { echo "      $tool is missing, and without it no server can be installed"; exit 1; }; done
 OUT=$(realpath "$1"); FROM=${FROM:-https://releases.ubuntu.com/24.04}; W=$(mktemp -d /var/tmp/td.XXXX)
 trap 'rm -rf "$W"' EXIT; cd "$W"; began=$(date +%s)
 curl -fsSL --retry 3 "$FROM/SHA256SUMS" | grep 'live-server-amd64.iso$' | tail -1 > sum; name=$(cut -c67- sum)

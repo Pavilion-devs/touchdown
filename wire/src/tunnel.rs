@@ -32,6 +32,9 @@ pub struct End {
     pub addresses: Vec<Ipv4Addr>,
     /// The WireGuard link of the old server's own by which it reaches Virtax, if it does that by one.
     pub carrier: Option<String>,
+    /// How many connections the new server has to have room for in its kernel's list of them, or nothing if it does not
+    /// keep one, and is not to begin with it.
+    pub tracks: Option<u32>,
 }
 
 /// Without the keys, as what is written about a move may be shown around.

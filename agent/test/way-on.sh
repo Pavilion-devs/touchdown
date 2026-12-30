@@ -79,8 +79,8 @@ watch(){ "${@:2}" timeout 200 tcpdump -n -l -c 300 -i "$1" 'ip and not port 22' 
 stops(){ sleep 1; for at in td0 new-0 touchdown; do echo "-- $at"; tail -n 14 "$O/seen-$at.txt" | cut -c1-170; done; echo "-- the old server"; old "ip -s link show touchdown; tc -s filter show dev $C2 ingress; tc -s filter show dev touchdown ingress; tc -s qdisc show dev touchdown; ip neigh; ip route; /root/touchdown-agent visitors; nstat -az 2> /dev/null | grep -i -E 'NoRoute|InDiscards|OutDiscards|ReversePath|CsumErrors' | grep -v ' 0 '"
   echo "-- the new one"; on new sh -c 'ip rule; ip route show table 17462; ip -s link show touchdown; wg show; nft list ruleset; ss -ltn; conntrack -L 2> /dev/null; nstat -asz TcpExtIPReversePathFilter TcpExtListenDrops TcpInCsumErrors IpInAddrErrors IpInDiscards IpOutNoRoutes'; }
 hex(){ base64 -d <<< "$1" | od -An -v -tx1 | tr -d ' \n'; }; A=$(wg genkey); B=$(wg genkey); PSK=$(hex "$(wg genkey)")
-end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","addresses":["%s"]}' "$(hex "$1")" "$(hex "$(wg pubkey <<< "$2")")" "$PSK" "$NEW:17462" "$3" $OLD; }
-end "$B" "$A" eth0 > "$W/new.json"; T=$(end "$A" "$B" "$C2")
+end(){ printf '{"private":"%s","peer":"%s","shared":"%s","to":"%s","card":"%s","addresses":["%s"]%s}' "$(hex "$1")" "$(hex "$(wg pubkey <<< "$2")")" "$PSK" "$NEW:17462" "$3" $OLD "${4:-}"; }
+end "$B" "$A" eth0 ',"tracks":4096' > "$W/new.json"; T=$(end "$A" "$B" "$C2")
 for _ in 1 2; do on new "$BIN/touchdown-fitter" tunnel "$W/new.json" > "$O/tunnel.txt" || fail "the new server's end: $(cat "$O/tunnel.txt")"; done # twice, as at a second start of the unit
 is old || fail "the new server's end leads people away before the landing"
 watch td0 sudo; watch new-0 sudo; watch touchdown sudo ip netns exec new
@@ -133,6 +133,14 @@ soon grep -q somebody "$O/claims.txt" && ! grep -q the-old-server "$O/claims.txt
 for _ in $(seq 40); do is new || fail "one of many was not served"; done; V=$(old '/root/touchdown-agent visitors'); [ "$(of "$V" number)" -ge 40 ] || fail "it does not count who comes: $V"
 [[ $(of "$V" who) == "[{"*"$VISITOR"* ]] || fail "it does not say who comes: $V"
 [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] && old true && ok "$(of "$V" number) connections were counted. The new address works beside it, and we still reach the old server ourselves" || fail "the new address, or the old server for us"
+
+# The same with a new server that has no firewall and no container, as the old one had none. Its kernel is not to begin to keep a list
+# of all connections: that has little room on a small server, and once it is full the kernel drops who comes.
+on new nft flush ruleset; end "$B" "$A" eth0 > "$W/plain.json"; on new ip rule del priority 17462; on new "$BIN/touchdown-fitter" tunnel "$W/plain.json" > "$O/tunnel-plain.txt" || fail "the new server's end without a firewall: $(cat "$O/tunnel-plain.txt")"
+sudo conntrack -V > /dev/null 2>&1 || sudo apt-get install -y -qq conntrack > /dev/null 2>&1; on new conntrack -F 2> /dev/null; for _ in $(seq 40); do is new || fail "without a firewall one of many was not served"; done
+[ "$(blob 80)" = "$SUM" ] && [ "$(give 80)" = "$SUM" ] && on visitor ping -c 1 -W 2 $OLD > /dev/null && [ "$(curl -s -m 3 "http://$NEW/")" = "new 192.0.2.1" ] || fail "without a firewall 20 MB do not come and go whole, or no ping, or not at the new address"
+TRACKED=$(on new cat /proc/sys/net/netfilter/nf_conntrack_count); [ "$TRACKED" = 0 ] && ok "a new server without a firewall is reached both ways too, and does not begin to keep track of connections" || fail "the new server keeps track of $TRACKED connections, which the old one did not: $(on new nft list ruleset)"
+on new conntrack -F 2> /dev/null
 
 if [ -n "$ROAD" ]; then
   gate(){ old 'wg show road listen-port'; }; WAS=$(gate); old 'ip link del road; systemctl restart net2'; soon is new && [ "$(gate)" != "$WAS" ] || fail "the old server's own link was made anew, and people do not get to the new server: port $WAS, now $(gate); $(visit)"

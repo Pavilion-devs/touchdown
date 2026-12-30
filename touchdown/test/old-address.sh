@@ -10,13 +10,13 @@ asks(){ street curl -s -m "${1:-5}" -o /dev/null -D - "http://$OLD_AT/" -d '' | 
 troubles(){ grep -c "^# [0-9]" "$O/clients.txt"; }; waited(){ grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1; }
 WAS=$(asks 5 Start); [ -n "$WAS" ] || fail "the old server does not say who it is"
 
-approach shop --open 80 --open 22 --pause 60; PORT=$(at 22); PORT=${PORT##*:}
+LIST=$(old "$TRACKS"); approach shop --open 80 --open 22 --pause 60; PORT=$(at 22); PORT=${PORT##*:}
 echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"; jq -r '.changes[]' <<< "$E" | sed 's/^/      changed: /' | tee -a "$R"
 flows || fail "nobody is served during the approach"; [ "$(troubles)" = 0 ] || fail "visitors had trouble before the landing: $(grep '^# [0-9]' "$O/clients.txt" | tail -3)"
 echo land >&3; E=$(event landed 200) || fail "the landing"; steps "$E"; V=$(event way_on 30) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; [ "$(of "$V" met)" = true ] || fail "the two servers do not meet: $V $(old 'ip -s link show touchdown')"; wait $T || fail "touchdown did not end well"
 flows 200 || fail "nobody who comes to the old address is served: $(tail -3 "$O/clients.txt")"; IS=$(asks 5 Start); [ -n "$IS" ] && [ "$IS" != "$WAS" ] || fail "the old address is still the old server's"
 ok "visitors who know only the old address are served by the new server. $(troubles) of their requests failed, and the longest wait was $(w=$(waited); echo "${w:-less than 1}") s"; grep '^# [0-9]' "$O/clients.txt" | sed -E 's/^# [0-9.]+ //; s/ after.*//' | sort | uniq -c | sed 's/^/      /' | tee -a "$R"
-[ "$(asks 5 From)" = $VISITOR ] && ok "the new server sees who they are" || bad "the new server takes a visitor for $(asks 5 From)"; judge
+[ "$(asks 5 From)" = $VISITOR ] && ok "the new server sees who they are" || bad "the new server takes a visitor for $(asks 5 From)"; judge; tracks "$LIST"
 [ "$(old 'cat /proc/sys/kernel/random/boot_id')" = "$WAS" ] && ok "we still reach the old server by SSH" || fail "we do not reach the old server"
 [ "$(street ssh $KEY root@$OLD_AT 'cat /proc/sys/kernel/random/boot_id')" = "$IS" ] && ok "others who come by SSH get to the new server, though that port was not asked for by name" || bad "SSH from elsewhere gets to $(street ssh $KEY root@$OLD_AT hostname 2>&1 | tail -1)"
 S=$(tm visitors root@$OLD_AT) && [ "$(of "$S" number)" -gt 20 ] && ok "it counted $(of "$S" number) of them, the last one $(of "$S" seconds_ago) s ago" || bad "visitors: $S"

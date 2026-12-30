@@ -32,6 +32,9 @@ pub struct Facts {
     pub chain: Vec<Step>,
     /// The settings that name one of the server's addresses, by address.
     pub named: BTreeMap<String, Vec<String>>,
+    /// How many connections its kernel keeps track of at the most, if it does that at all. It does once a firewall asks for
+    /// what belongs to a connection, or once something is led elsewhere, as to a container.
+    pub tracks: Option<u32>,
 }
 
 /// One thing that others had to wait for as a server started.

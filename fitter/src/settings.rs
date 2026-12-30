@@ -263,10 +263,21 @@ pub fn redirect(card: &str, old: &str, ports: &[u16], nft: bool) -> Result<Strin
 /// at.
 pub const MARK: &str = "0x20000000/0x20000000";
 
-/// The rules that mark connections which came by the tunnel, and what answers them. They also tell both sides of a
-/// connection how long a packet may be that fits into the tunnel, as neither of them knows of it. A side that says less
-/// is left alone, by `nft` as by `iptables`.
-pub fn way_back(mtu: u32, nft: bool) -> String {
+/// The room that a server gets for its connections when it has to begin to keep track of them. By itself Linux makes some
+/// for only 8,192 on a server with 1 GiB, each of which stays for two minutes after its end. A shop with 70 new ones each
+/// second is there in that time, and then the kernel drops who comes. If all of this is used, it takes about 40 MiB.
+pub const ROOM: u32 = 131_072;
+
+/// A command that makes that much room, and never takes any away.
+pub fn room(connections: u32) -> String {
+    let most = "/proc/sys/net/netfilter/nf_conntrack_max";
+    format!("[ \"$(cat {most})\" -ge {connections} ] || echo {connections} > {most}")
+}
+
+/// The rules that tell both sides of a connection how long a packet may be that fits into the tunnel, as neither of them
+/// knows of it. A side that says less is left alone, by `nft` as by `iptables`. With `marks` they also mark connections which
+/// came by the tunnel, and what answers them. For that the kernel has to keep track of all connections.
+pub fn way_back(mtu: u32, nft: bool, marks: bool) -> String {
     let (bit, _) = MARK.split_once('/').unwrap_or_default();
     // Without the headers of IP and TCP.
     let most = mtu.saturating_sub(40);
@@ -274,27 +285,34 @@ pub fn way_back(mtu: u32, nft: bool) -> String {
         let answers = format!("ct direction reply ct mark and {bit} == {bit} meta mark set meta mark or {bit}");
         let fits = format!("tcp flags & (syn | rst) == syn tcp option maxseg size set {most}");
         let table = "table ip touchdown_way";
+        let [arrives, passes, says] = if marks {
+            [
+                format!("iifname \"{NAME}\" ct mark set ct mark or {bit}\n    "),
+                format!("\n    iifname != \"{NAME}\" {answers}"),
+                format!("chain answers {{\n    type route hook output priority -150;\n    {answers}\n  }}\n  "),
+            ]
+        } else {
+            [const { String::new() }; 3]
+        };
         // It is made anew, whether it was there or not.
         return format!(
             "{table} {{}}\ndelete {table}\n{table} {{\n  chain arrives {{\n    type filter hook prerouting priority -150;\n    \
-             iifname \"{NAME}\" ct mark set ct mark or {bit}\n    iifname \"{NAME}\" {fits}\n    \
-             iifname != \"{NAME}\" {answers}\n  }}\n  \
-             chain answers {{\n    type route hook output priority -150;\n    {answers}\n  }}\n  \
-             chain leaves {{\n    type filter hook postrouting priority -150;\n    oifname \"{NAME}\" {fits}\n  }}\n}}\n"
+             {arrives}iifname \"{NAME}\" {fits}{passes}\n  }}\n  \
+             {says}chain leaves {{\n    type filter hook postrouting priority -150;\n    oifname \"{NAME}\" {fits}\n  }}\n}}\n"
         );
     }
     let answers = format!("-m conntrack --ctdir REPLY -m connmark --mark {MARK} -j MARK --or-mark {bit}");
     let fits = format!("-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {most}");
-    [
-        format!("PREROUTING -i {NAME} -j CONNMARK --or-mark {bit}"),
-        format!("PREROUTING -i {NAME} {fits}"),
-        format!("PREROUTING ! -i {NAME} {answers}"),
-        format!("OUTPUT {answers}"),
-        format!("POSTROUTING -o {NAME} {fits}"),
-    ]
-    .iter()
-    .map(|rule| format!("iptables -t mangle -C {rule} 2> /dev/null || iptables -t mangle -A {rule}\n"))
-    .collect()
+    let mut rules = vec![format!("PREROUTING -i {NAME} {fits}"), format!("POSTROUTING -o {NAME} {fits}")];
+    if marks {
+        rules.extend([
+            format!("PREROUTING -i {NAME} -j CONNMARK --or-mark {bit}"),
+            format!("PREROUTING ! -i {NAME} {answers}"),
+            format!("OUTPUT {answers}"),
+        ]);
+    }
+    let add = |rule: &String| format!("iptables -t mangle -C {rule} 2> /dev/null || iptables -t mangle -A {rule}\n");
+    rules.iter().map(add).collect()
 }
 
 /// The chains by which a firewall made with `nft` looks at what comes to the server itself, as family, table and name.
@@ -360,15 +378,26 @@ mod tests {
 
     #[test]
     fn answers_go_back_by_the_way_that_the_question_came() {
-        let nft = way_back(1420, true);
+        let nft = way_back(1420, true, true);
         assert!(nft.contains("iifname \"touchdown\" ct mark set ct mark or 0x20000000\n"), "{nft}");
         assert_eq!(nft.matches("ct direction reply ct mark and 0x20000000 == 0x20000000").count(), 2);
         assert_eq!(nft.matches('{').count(), nft.matches('}').count());
         assert_eq!(nft.matches(" tcp option maxseg size set 1380\n").count(), 2);
-        let iptables = way_back(1420, false);
+        let iptables = way_back(1420, false, true);
         assert_eq!(iptables.lines().count(), 5);
         assert_eq!(iptables.matches("--set-mss 1380\n").count(), 2);
         assert!(iptables.lines().all(|line| line.matches("iptables -t mangle -").count() == 2), "{iptables}");
+    }
+
+    #[test]
+    fn a_server_that_keeps_no_track_of_connections_does_not_begin_with_it() {
+        let (nft, iptables) = (way_back(1420, true, false), way_back(1420, false, false));
+        for word in ["ct ", "conntrack", "connmark", "CONNMARK", "nat"] {
+            assert!(!nft.contains(word) && !iptables.contains(word), "{word}: {nft}{iptables}");
+        }
+        assert_eq!(nft.matches('{').count(), nft.matches('}').count());
+        assert_eq!(nft.matches(" tcp option maxseg size set 1380\n").count(), 2);
+        assert_eq!((iptables.lines().count(), iptables.matches("--set-mss 1380\n").count()), (2, 2));
     }
 
     #[test]
