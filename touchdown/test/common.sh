@@ -42,6 +42,13 @@ own_address(){ # system: gives the old server a fixed address on a network of it
   in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -A POSTROUTING -o up1 -j MASQUERADE; sudo ip route add 198.51.100.0/24 via 203.0.113.2
   NETWORK='{"version": 2, "ethernets": {"main": {"match": {"macaddress": "52:54:00:aa:bb:cc"}, "addresses": ["198.51.100.10/24"], "gateway4": "198.51.100.1", "nameservers": {"addresses": ["1.1.1.1"]}}}}'
   CARD="tap,ifname=lan0,script=no,downscript=no,model=virtio-net-pci,mac=52:54:00:aa:bb:cc"; }
+packages(){ # what: the old server installs it. A mirror that stands still is left after a minute or so, and the next try asks another one
+  old "WHAT='$*'; "'export DEBIAN_FRONTEND=noninteractive; get="apt-get -qq -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
+    for try in 1 2 3 4; do
+      { [ -e /run/lists ] || { timeout -k 5 $((try * 45)) $get update && touch /run/lists; }; } && timeout -k 5 $((try * 120)) $get install -y -d $WHAT > /dev/null 2>&1 && exec $get install -y $WHAT > /dev/null 2>&1
+      echo "try $try for $WHAT: its mirror did not give all" >&2; rm -f /run/lists
+      grep -rlE "deb.debian.org|(archive|security).ubuntu.com" /etc/apt | xargs -r sed -i -E "s#https?://deb\.debian\.org#https://cdn-aws.deb.debian.org#; s#http://([a-z.]+\.)?(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#"
+    done; exit 1' || fail "the old server gets no packages: $*"; }
 old_server(){ # url, how qemu calls its disk, and its network: starts an old server in the world, with PostgreSQL
   ssh-keygen -q -t ed25519 -N '' -f "$W/key"; curl -fsSL --retry 3 -o "$W/image" "$1" || fail "no image"
   qemu-img convert -O raw "$W/image" "$W/old.raw"; rm "$W/image"; truncate -s "${OLD_DISK:-5G}" "$W/old.raw"
@@ -49,14 +56,16 @@ old_server(){ # url, how qemu calls its disk, and its network: starts an old ser
   printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user-data"
   mkfs.vfat -n CIDATA -C "$W/seed.img" 1024 > /dev/null; mcopy -i "$W/seed.img" "$W/meta-data" "$W/user-data" ::; [ -z "${NETWORK:-}" ] || mcopy -i "$W/seed.img" - ::network-config <<< "$NETWORK"
   start_old "$2" "$3"
-  old 'cloud-init status --wait > /dev/null; swapoff -a; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq postgresql > /dev/null 2>&1; cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
+  old 'cloud-init status --wait > /dev/null; swapoff -a'; packages postgresql
+  old 'cd /; su postgres -c "psql -qc \"create table orders (id bigserial primary key, note text)\""' || fail "installing PostgreSQL"; }
 start_old(){ # how qemu calls its disk, and its network
   sudo ip netns exec world qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m "${OLD_MEMORY:-1024}" -display none -serial "file:$O/serial-old.txt" -daemonize -pidfile "$W/old.pid" \
     -drive if=none,id=d,file="$W/old.raw",format=raw,cache=none,discard=unmap -device "$1,drive=d,bootindex=1" \
     -drive if=virtio,file="$W/seed.img",format=raw,readonly=on -nic "$2" || fail "qemu"
   for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
-  old 'cat > /usr/local/bin/orders.py; apt-get install -y -qq python3-psycopg2 > /dev/null 2>&1; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$TESTS/orders.py" || fail "the order service"; }
+  packages python3-psycopg2
+  old 'cat > /usr/local/bin/orders.py; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$TESTS/orders.py" || fail "the order service"; }
 road(){ # PLACE: the old server is one that a hosting company runs somewhere else. PLACE is a folder with `key`, by which root gets in,
   # and `where`, which sets OLD_AT, OLD_PORT (for SSH), SHOP (the public port of its port 80), LINK (a UDP port of its own that can be
   # reached) and CARD_AT (its own address).
@@ -75,7 +84,8 @@ docker_shop(){ # the same in two containers, one for the orders and one for the 
   # With Docker the kernel remembers each connection for two minutes. At 70 orders a second, with three or four connections for each,
   # the 8,192 for which a server with 1 GB has room are gone after 40 s, and then it drops what comes. So this one gets more, for good.
   # And some more that no file knows of, so that the new server can only have as much if Touchdown gives it that.
-  old 'cat > /root/orders.py; export DEBIAN_FRONTEND=noninteractive; systemctl disable -q --now postgresql; apt-get install -y -qq docker.io > /dev/null 2>&1; set -e; mkdir -p /root/shop
+  packages docker.io
+  old 'cat > /root/orders.py; systemctl disable -q --now postgresql; set -e; mkdir -p /root/shop
     echo nf_conntrack > /etc/modules-load.d/many.conf; echo net.netfilter.nf_conntrack_max=131072 > /etc/sysctl.d/90-many.conf; modprobe nf_conntrack; sysctl -qp /etc/sysctl.d/90-many.conf
     sysctl -qw net.netfilter.nf_conntrack_max=200000; mv /root/orders.py /root/shop/
     sed -i "s/\"dbname=postgres\"/\"host=db dbname=postgres user=postgres password=shop\"/" /root/shop/orders.py

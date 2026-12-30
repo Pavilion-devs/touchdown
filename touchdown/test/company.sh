@@ -7,9 +7,9 @@
 SYSTEM=${3:-debian-12}; OLD_MEMORY=2048; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
 say "== $SYSTEM, Linux $(old uname -r)"
-old 'cat > /usr/local/bin/ledger.py; export DEBIAN_FRONTEND=noninteractive; set -e
-  echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections; echo "postfix postfix/mailname string old.example.com" | debconf-set-selections
-  apt-get install -y -qq mariadb-server redis-server nginx-light postfix ufw docker.io python3-pymysql python3-redis attr acl libcap2-bin > /dev/null 2>&1
+old 'echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections; echo "postfix postfix/mailname string old.example.com" | debconf-set-selections'
+packages mariadb-server redis-server nginx-light postfix ufw docker.io python3-pymysql python3-redis attr acl libcap2-bin
+old 'cat > /usr/local/bin/ledger.py; set -e
   mysql -e "create database shop; create table shop.sales (id bigint auto_increment primary key, note text); create user ledger@localhost identified by \"ledger\"; grant all on shop.* to ledger@localhost"
   sed -i "s/^appendonly no/appendonly yes/; s/^appendfsync everysec/appendfsync always/" /etc/redis/redis.conf; systemctl restart redis-server; systemctl enable -q redis-server
   sed -i "s/listen 80 default_server/listen 8080 default_server/; s/listen \[::\]:80 default_server/listen [::]:8080 default_server/" /etc/nginx/sites-available/default; echo "the page of old-server" > /var/www/html/index.html; systemctl restart nginx
