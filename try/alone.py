@@ -40,7 +40,7 @@ if state["phase"] == "ready":
         # The page counts the customers' longest wait from what they wrote down, which takes a moment.
         time.sleep(1)
         gap = ask(f"/state?me={ME}")["gap"]
-        print(f"1. **It landed the server, and killed Touchdown halfway.** The old server went on by itself. Its customers went {gap:.1f} s without an order, and all {settled['orders']:,} orders that it had confirmed are there.")
+        print(f"1. **It began to land the server, and killed Touchdown halfway.** The old server went on by itself. Its customers went {gap:.1f} s without an order, and all {settled['orders']:,} orders that it had confirmed are there.")
         if until("ready")["phase"] == "ready":
             ask(f"/order?me={ME}", press=True)
             ask("/land", press=True)

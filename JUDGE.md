@@ -14,10 +14,10 @@ There's also a [demo video of 2:38 on YouTube](https://youtu.be/_JJmG5o2wQI). It
 
 ## Land a server yourself
 
-This is no recording. GitHub gives you a machine with a live server and a Virtax cluster on it, and you press the buttons. It takes 5 to 15 minutes, most of it waiting, and you need only a GitHub account.
+This is no recording. GitHub gives you a machine with a live server and a Virtax cluster on it, and you press the buttons. It takes 5 to 20 minutes, most of it waiting, and you need only a GitHub account.
 
 1. [Fork the repository](https://github.com/Pavilion-devs/touchdown/fork), open *Actions* in your fork, and allow workflows there.
-2. Pick *land a server yourself*, press *Run workflow*, and open the run. Its page shows a link as soon as Cloudflare gives one: mostly within three or four minutes, sometimes only after ten. The server is made ready meanwhile, so nothing is stuck.
+2. Pick *land a server yourself*, press *Run workflow*, and open the run. Its page shows a link as soon as Cloudflare gives one: mostly within three or four minutes, but on a slow day it took 13. The server is made ready meanwhile, so nothing is stuck. If there is no link after 15 minutes, the run presses the buttons itself, and its page says what came of it.
 3. Place an order. Then press *Land it, and kill Touchdown halfway*: the old server goes on by itself, with your order.
 4. Press *Land it*. Your orders are on the new server now, and the old address still works.
 

@@ -61,7 +61,7 @@ What we did about each of these, and what we got wrong at first, is in [docs/ENG
 2. Pick *land a server yourself* and press *Run workflow*.
 3. After a few minutes the run's page shows a link. It leads to a live server that eight customers order from. Order something too, kill Touchdown in the middle of the landing, then land it, and see where your orders are.
 
-The link is a free tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons. It mostly comes within three or four minutes, but Cloudflare can take up to ten. The server is made ready meanwhile. What runs there is in [`try`](try).
+The link is a free tunnel by Cloudflare, under [its terms](https://www.cloudflare.com/website-terms/), and whoever has it can press the buttons. It mostly comes within three or four minutes, but on a slow day it took 13. The server is made ready meanwhile. If there is no link after 15 minutes, the run presses the buttons itself, and its page says what came of it. What runs there is in [`try`](try).
 
 The 2-minute path for judges is in [JUDGE.md](JUDGE.md).
 
