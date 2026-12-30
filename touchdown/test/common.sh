@@ -36,7 +36,8 @@ own_address(){ # system: gives the old server a fixed address on a network of it
   esac
   OLD_AT=198.51.100.10 OLD_PORT=22 FROM=198.51.100.10 FOLK=street VISITOR=192.0.2.7 PATIENCE=30
   in_world ip tuntap add lan0 mode tap; in_world ip addr add 198.51.100.1/24 dev lan0; in_world ip link set lan0 up
-  sudo ip netns add street; street ip link set lo up; sudo ip link add st0 netns world type veth peer name eth0 netns street
+  # The one of a test before goes only some time after its namespace, and then this one would not come.
+  in_world ip link del st0 2> /dev/null; sudo ip netns add street; street ip link set lo up; sudo ip link add st0 netns world type veth peer name eth0 netns street
   in_world ip addr add 192.0.2.1/24 dev st0; in_world ip link set st0 up; street ip addr add $VISITOR/24 dev eth0; street ip link set eth0 up; street ip route add default via 192.0.2.1
   in_world sysctl -qw net.ipv4.ip_forward=1; in_world iptables -t nat -A POSTROUTING -o up1 -j MASQUERADE; sudo ip route add 198.51.100.0/24 via 203.0.113.2
   NETWORK='{"version": 2, "ethernets": {"main": {"match": {"macaddress": "52:54:00:aa:bb:cc"}, "addresses": ["198.51.100.10/24"], "gateway4": "198.51.100.1", "nameservers": {"addresses": ["1.1.1.1"]}}}}'
