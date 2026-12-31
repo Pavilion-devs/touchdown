@@ -420,12 +420,23 @@ pub async fn forget(client: &Client, name: &str) -> Result<(usize, Vec<String>)>
     Ok((ports.len() + networks.len(), disks.into_iter().map(|disk| disk.id.to_string()).collect()))
 }
 
-/// Stops a machine and removes it, with these of its disks.
-pub async fn remove(client: &Client, machine: &MachineId, disks: &[DiskId]) -> Result<()> {
+/// Stops a machine that is to be removed. Another `touchdown` may have made it the server since it was looked at, so it is
+/// looked at again: what is stopped and not marked by then has served nobody. One that is marked is started again.
+async fn stop_for_good(client: &Client, machine: &MachineId) -> Result<()> {
     let handle = client.machine(machine);
     // It may have stopped by itself, and then this is refused.
     let _ = handle.stop().force().wait().await;
-    handle.remove().await.context("removing a machine")?;
+    if handle.get().await.context("looking at a machine before it is removed")?.labels.contains_key(SERVER) {
+        start(client, machine).await?;
+        bail!("the new server was opened meanwhile, and `touchdown settle` finds out how that ended");
+    }
+    Ok(())
+}
+
+/// Stops a machine and removes it, with these of its disks.
+pub async fn remove(client: &Client, machine: &MachineId, disks: &[DiskId]) -> Result<()> {
+    stop_for_good(client, machine).await?;
+    client.machine(machine).remove().await.context("removing a machine")?;
     for disk in disks {
         client.disk(disk).remove().await.context("removing the disk of a machine")?;
     }
@@ -467,22 +478,19 @@ pub async fn clear(client: &Client, name: &str) -> Result<usize> {
         hand_over(client, name, &server).await?;
     }
     let things = Things::of(client, name).await?;
-    // A `touchdown` that still lands may have made it the server since it was listed. So it is stopped first, and looked at
-    // again before anything is given back: what is stopped and not marked by then has served nobody.
-    for machine in things.machines.iter().filter(|machine| machine.labels.contains_key(LANDING)) {
-        let _ = client.machine(&machine.id).stop().force().wait().await;
-        let now = client.machine(&machine.id).get().await.context("whether the new server was opened meanwhile")?;
-        if now.labels.contains_key(SERVER) {
-            start(client, &machine.id).await?;
-            bail!("the new server was opened meanwhile, and `touchdown settle` finds out how that ended");
-        }
-    }
     // One that cannot be removed does not keep the rest from it.
     let mut why = Vec::new();
+    // Before anything is given back, as one that turns out to be the server needs all of it.
+    let (landing, rest): (Vec<_>, Vec<_>) =
+        things.machines.iter().partition(|machine| machine.labels.contains_key(LANDING));
+    for machine in landing {
+        stop_for_good(client, &machine.id).await?;
+        why.extend(client.machine(&machine.id).remove().await.err().map(|why| format!("a machine: {why}")));
+    }
     for port in &things.ports {
         why.extend(client.port(&port.id).release().await.err().map(|why| format!("a port: {why}")));
     }
-    for machine in &things.machines {
+    for machine in rest {
         let machine = client.machine(&machine.id);
         // It may have stopped by itself, and then this is refused.
         let _ = machine.stop().force().wait().await;
