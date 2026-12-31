@@ -23,7 +23,11 @@ So the new server never decides anything. It may take over its database as often
    calls the receiver from the inside. The fence lets the agent reach the receiver already, so nothing about the fence changes, and the
    new server opens no port.
 4. The agent watches which files are written on the old server from before that cut on. If anything changes that is not PostgreSQL's own, a log or a
-   note of the system's own, there is no following, and the landing is of today's kind.
+   note of the system's own, there is no following, and the landing is of today's kind. The kernel tells of all but two things: what a program writes by
+   memory that it shares with a file, and what is written in a container. So both are looked for right before the switch, and also mean a landing of
+   today's kind.
+5. The first start of the new server goes for `touchdown-follow.target`, by a link in `/run` that is gone with the next start. As soon as the
+   database answers, the server's own target is back in its place, so nothing of this is left for later.
 
 ## The switch
 
@@ -31,8 +35,8 @@ So the new server never decides anything. It may take over its database as often
 | - | - | - |
 | 1 | The fence is built, proven and written down, as today. Everybody is served | |
 | 2 | **The fence goes up. The pause begins** | |
-| 3 | writes a mark into PostgreSQL's log, and so has all before it on the disk. L is where the log ends then | |
-| 4 | says L | waits until it has all up to L, and takes over |
+| 3 | writes a mark M into PostgreSQL's log, and so has all before it on the disk. L is where the log ends then | |
+| 4 | says M and L | waits until it has all up to L, and takes over. Then it asks what the database really took in, and goes on only if M was in it |
 | 5 | | starts all else, as every start of it would |
 | 6 | | says that it is ready, and its ports answer |
 | 7 | is told to commit, and is fenced for good | |
@@ -45,8 +49,11 @@ The old server's writes are not held in this kind of landing. The watchdog calls
 
 ## When it is not possible
 
-It says why, and lands as today: no PostgreSQL that Debian or Ubuntu set up, or more than one; `wal_level` is `minimal`; `full_page_writes` or `fsync` is off; there
-are slots for logical replication or tables outside the log; it is a standby itself; a file changed; the new one is too far behind.
+It says why, and lands as today: no PostgreSQL that Debian or Ubuntu set up, or more than one; `wal_level` is `minimal`; `full_page_writes` or `fsync` is off;
+others follow it, or it follows another one; it waits for others before it confirms anything; it stores its log elsewhere, as for backups; it has tablespaces in other folders; there are containers;
+a file changed; the new one is too far behind, or so far that the log for it would take up more than 4 GiB or a quarter of the free disk.
+
+A table that is `UNLOGGED` is empty afterwards, as in every landing, and as after every crash.
 
 ## Not yet
 

@@ -5,9 +5,13 @@ SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
 # One that starts with whatever a start goes for, by no other name than that, and wants to write to the database. And the database
 # listens at the old address, which the new server has as one of its own.
-old "set -e; cd /; echo \"listen_addresses = 'localhost, $OLD_AT'\" >> \$(ls /etc/postgresql/*/main/postgresql.conf); systemctl restart postgresql; su postgres -c \"psql -qc 'create table starts (at timestamptz default now())'\"
-  printf '[Unit]\nAfter=postgresql.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=postgres\nExecStart=/usr/bin/psql -qc \"insert into starts default values\"\n[Install]\nWantedBy=default.target\n' > /etc/systemd/system/early.service
-  systemctl enable -q --now early; systemctl restart shop; sync" || fail "the service that starts early"
+old "AT=$OLD_AT bash -s" > "$O/early.txt" 2>&1 << 'END' || fail "the service that starts early: $(tail -2 "$O/early.txt")"
+  set -e; cd /; for conf in /etc/postgresql/*/main/postgresql.conf; do echo "listen_addresses = 'localhost, $AT'" >> $conf; done
+  systemctl restart postgresql; for _ in $(seq 100); do sleep .1; pg_isready -q -h "$AT" && break; done
+  su postgres -c "psql -qc 'create table starts (at timestamptz default now())'"
+  printf '[Unit]\nAfter=postgresql.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=postgres\nExecStart=/usr/bin/psql -qc "insert into starts default values"\n[Install]\nWantedBy=default.target\n' > /etc/systemd/system/early.service
+  systemctl enable -q --now early; systemctl restart orders; sync
+END
 clients
 say "== $SYSTEM, Linux $(old uname -r), PostgreSQL $(old 'ls /usr/lib/postgresql')"
 follows(){ E=$(event "$1" "$2" "${3:-1}") || fail "no $1: $(tail -3 "$O/events.txt")"; }
