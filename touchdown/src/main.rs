@@ -14,6 +14,7 @@ mod source;
 mod tools;
 mod words;
 
+use std::collections::VecDeque;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -93,6 +94,9 @@ options:
   --follow          for a server whose only data is in PostgreSQL: the new one starts before the landing, and its database
                     follows the old one's. So it only has to take over while nobody is served. Where that cannot be, it
                     says why, and lands as without this
+  --early SERVICE   with --follow: this one may run on the new server before the landing too, while the database there can only
+                    be read, so nobody waits for its start. Only for a program that does nothing by itself and keeps
+                    nothing that it has read, as it must not matter that it runs twice for a while
   --at-most MBIT    how many Mbit/s of SERVER's line the copy may take while people are served, as they come by the same line
                     (as many as there are). While SERVER is held, it takes all there is
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
@@ -321,6 +325,7 @@ impl Options {
                 "--image" => options.image = value,
                 "--parts" => options.parts = Some(value.into()),
                 "--check" => options.wishes.checks.push(value),
+                "--early" => options.wishes.early.push(value),
                 "--open" => options.open.push(Opening::read(&value).context("--open")?),
                 "--pause" => {
                     options.pause = Duration::from_secs(value.parse().context("--pause")?);
@@ -354,6 +359,7 @@ impl Options {
         );
         let named = !["approach", "settle"].contains(&command.as_str()) || !options.name.is_empty();
         ensure!(named, "{command} needs the --name of the move");
+        ensure!(options.follow || options.wishes.early.is_empty(), "--early goes with --follow");
         Ok(options)
     }
 
@@ -546,6 +552,10 @@ struct Rehearsals {
     follower: Follower,
     /// Whether the agent says that this could take over in a moment.
     near: bool,
+    /// When to try again with another one, as something changed that this one does not hear of.
+    again: Option<tokio::time::Instant>,
+    /// How often that was since the last rehearsal.
+    changed: u32,
 }
 
 /// The new server that starts before the landing, as its database follows the old one's.
@@ -576,6 +586,8 @@ impl Rehearsals {
             network: None,
             follower: Follower::None,
             near: false,
+            again: None,
+            changed: 0,
         }
     }
 
@@ -622,6 +634,7 @@ impl Rehearsals {
 
     /// Removes the new server that started before the landing, if there is one. The agent is told so when there is any.
     async fn without_follower(&mut self, agent: &mut Agent) -> Result<()> {
+        self.again = None;
         if matches!(self.follower, Follower::Starts(_) | Follower::There(_)) {
             agent.order("unfollow").await?;
         }
@@ -702,7 +715,24 @@ impl Rehearsals {
         if self.now.is_some() {
             return News::Rehearsed(self.ended().await.map(Box::new));
         }
-        News::Starts(self.follower_starts().await)
+        match self.again {
+            Some(again) if matches!(self.follower, Follower::None) => {
+                tokio::time::sleep_until(again).await;
+                self.again = None;
+                News::Again
+            }
+            _ => News::Starts(self.follower_starts().await),
+        }
+    }
+
+    /// Has another one start after a while. Each costs a cut and a start, so where something changes all the time that while
+    /// gets longer. Answers how long it is.
+    fn try_again(&mut self) -> Option<Duration> {
+        self.passed.as_ref()?;
+        let wait = Duration::from_secs(15 << self.changed.min(6)).min(Duration::from_secs(600));
+        self.changed += 1;
+        self.again = Some(tokio::time::Instant::now() + wait);
+        Some(wait)
     }
 
     async fn end(&mut self) {
@@ -720,6 +750,8 @@ enum News {
     Rehearsed(Result<Box<Rehearsed>>),
     /// The new server got its disk before the landing, or did not.
     Starts(Result<()>),
+    /// It is time to try again with another one.
+    Again,
 }
 
 /// What the old server is, and what runs on it.
@@ -776,6 +808,8 @@ async fn fly(
         agent.order(&format!("before {before}")).await?;
     }
     let mut orders = BufReader::new(tokio::io::stdin()).lines();
+    // What has to wait for the copy of a new server that follows, which nobody asked for in so many words.
+    let mut later: VecDeque<String> = VecDeque::new();
     let mut next: Option<Next> = None;
     // Whether the server's writes are held, and the disk of that copy is made.
     let mut held = false;
@@ -811,6 +845,9 @@ async fn fly(
                     }
                 } else if event["event"] == "not_following" {
                     rehearsals.without_follower(&mut agent).await?;
+                    if !stopping && let Some(wait) = rehearsals.try_again() {
+                        event["again_seconds"] = json!(wait.as_secs());
+                    }
                 } else if event["event"] == "following" {
                     rehearsals.near = true;
                 }
@@ -852,17 +889,22 @@ async fn fly(
                     options.say(&rehearsed(rehearsals.number, ended));
                     if options.follow && rehearsals.passed.is_some() {
                         rehearsals.follower = Follower::Wanted;
+                        rehearsals.changed = 0;
                     }
                 }
+                News::Again => rehearsals.follower = Follower::Wanted,
                 News::Starts(Ok(())) => {}
                 News::Starts(Err(why)) => {
                     agent.order("unfollow").await?;
                     options.say(&not_following(&format!("{why:#}")));
                 }
             },
-            order = orders.next_line(), if !stopping => {
+            order = next_order(&mut later, next.is_none(), &mut orders), if !stopping => {
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
+                    ["land" | "rehearse" | "cut" | "hold" | "fix", ..] if matches!(next, Some(Next::Follower)) => {
+                        later.push_back(order);
+                    }
                     [kind @ ("cut" | "hold"), name] if next.is_none() && !held => {
                         options.say(&ordered(&order));
                         next = Some(Next::Disk(name.to_owned()));
@@ -954,6 +996,14 @@ async fn fly(
             }
         }
     }
+}
+
+/// The next order: one that had to wait, once nothing else goes on, or a new one.
+async fn next_order(later: &mut VecDeque<String>, free: bool, orders: &mut Orders) -> std::io::Result<Option<String>> {
+    if free && let Some(order) = later.pop_front() {
+        return Ok(Some(order));
+    }
+    orders.next_line().await
 }
 
 /// That an order was taken on, which whoever gave it from elsewhere waits for.

@@ -130,6 +130,8 @@ pub struct Order {
     pub follow: Option<wire::follow::Place>,
     /// Whether it is to do so. Filled in here.
     pub follows: bool,
+    /// What the user lets run before the old server's database is taken over.
+    pub early: Vec<String>,
     /// What there is in the copy to mount. Filled in here.
     pub parts: Vec<Part>,
     /// What was found when this server's disk was prepared for. With it nothing is made, and nothing else is accepted.
@@ -970,6 +972,12 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let started = order.facts.units.iter().filter(|unit| unit.state == State::Runs).map(|unit| unit.name.clone());
     let asked = OF_THE_SYSTEM.iter().map(|name| format!("{name}.service")).filter(|unit| starts(unit));
     networks.extend(started.filter(|unit| of_the_system(unit)).chain(asked));
+    for unit in &order.early {
+        let name = if unit.contains('.') { unit.clone() } else { format!("{unit}.service") };
+        let there = order.facts.units.iter().any(|unit| unit.name == name && unit.state == State::Runs);
+        ensure!(there, "{name} is to start before the landing, and does not run on the old server");
+        networks.push(name);
+    }
     networks.sort();
     networks.dedup();
     let networks = networks.join(" ");

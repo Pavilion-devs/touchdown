@@ -130,8 +130,9 @@ impl Following {
             let kept = kept.parse::<u64>().context("PostgreSQL no longer keeps its log for the new server")?;
             ensure!(
                 kept < self.kept,
-                "the new server is {} MiB of the log behind, which is too much to keep",
-                kept >> 20
+                "the new server is {} MiB of the log behind after {} s, which is too much to keep",
+                kept >> 20,
+                self.began.elapsed().as_secs()
             );
         }
         let Some((said, _)) = self.line.heard.lock().unwrap().clone() else {

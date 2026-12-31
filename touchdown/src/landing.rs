@@ -331,6 +331,10 @@ impl Landing<'_> {
     ) -> Result<()> {
         let said = new.ear.wait_for(&["ready", "seen"], until).await?;
         clock.step("start");
+        if clock.fitting.is_null() {
+            // Nothing was fitted in this pause. So how long after the takeover the ports were open, and all was seen to be there.
+            clock.fitting = json!({"ports": said["ports_seconds"], "all": said["seconds"]});
+        }
         let address = if said["event"] == "ready" {
             said["address"].clone()
         } else {
@@ -421,7 +425,10 @@ impl Landing<'_> {
         let mut tries = 1;
         let open = loop {
             match site::open_up(self.client, self.name, &new.id).await {
-                Err(_) if tries < 10 => tries += 1,
+                Err(why) if tries < 10 => {
+                    tries += 1;
+                    (self.say)(&json!({"event": "not_open_yet", "why": format!("{why:#}")}));
+                }
                 open => break open?,
             }
             tokio::time::sleep(Duration::from_millis(500)).await;

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Lands a server on real Virtax whose new one starts before the landing, and has its database follow the old one's.   follow.sh BIN_DIR OUT_DIR SYSTEM [busy]
+# Lands a server on real Virtax whose new one starts before the landing, and has its database follow the old one's.   follow.sh BIN_DIR OUT_DIR SYSTEM [busy|early]
 # Eight visitors order without a pause. Before the landing a file changes, and that is noticed.
-# With `busy` the old database writes some 20 MB to its log each second meanwhile, until the end.
+# With `busy` the old database writes some 20 MB to its log each second meanwhile, until the end. With `early` the shop
+# runs on the new server before the landing too.
 SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
 # One that starts with whatever a start goes for, by no other name than that, and wants to write to the database. And the database
@@ -29,17 +30,20 @@ say "== $SYSTEM${4:+, $4}, Linux $(old uname -r), PostgreSQL $(old 'ls /usr/lib/
 follows(){ E=$(event "$1" "$2" "${3:-1}") || fail "no $1: $(tail -3 "$O/events.txt")"; }
 RULES="{ nft list ruleset; iptables-save; } 2> /dev/null | grep -q 'port 5432' && echo 1 || echo 0"
 slots(){ sql 'select count(*) from pg_replication_slots'; }
-approach shop --open 80 --open 22 --pause 60 --follow; PORT=$(at 22); PORT=${PORT##*:}
-echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"; t=$(now)
+approach shop --open 80 --open 22 --pause 60 --follow $([ "${4:-}" != early ] || echo --early orders); PORT=$(at 22); PORT=${PORT##*:}
+echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the rehearsal does not pass: $E"
+# This comes as the copy of the server that is to follow is being cut, or just after that.
+echo rehearse >&3; E=$(event rehearsed 500 2) || fail "the second rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the second rehearsal does not pass: $E"; t=$(now)
+grep -q '"event":"ignored"' "$O/events.txt" && bad "an order was ignored" || ok "an order that comes while the copy of the new server is cut is done after that"
 follows following 200; ok "$(since "$t") s after the rehearsal the new server's database follows"; [ "$(slots)" = 1 ] && ok "the old one keeps its log for it" || bad "the old one has $(slots) slots"
 
 echo 'a note' | old 'cat > /srv/note'; follows not_following 30; grep -q /srv/note <<< "$E" && ok "a file changed on the old server, and that is noticed: $(of "$E" why)" || fail "why it no longer follows: $E"
 sleep 2; [ "$(slots)" = 0 ] && ok "the old one keeps nothing for it any more" || bad "the old one still has $(slots) slots"
-echo rehearse >&3; E=$(event rehearsed 500 2) || fail "the second rehearsal"; [ "$(of "$E" passed)" = true ] || fail "the second rehearsal does not pass: $E"; follows following 200 2; sleep 3
+follows following 200 2; [ "$(slots)" = 1 ] && ok "after a while it tries again by itself, with a new copy" || bad "the old one has $(slots) slots"; sleep 3
 flows || fail "nobody is served while the new one follows"
 
 [ "${4:-}" != busy ] || { log(){ sql "select pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint"; }; A=$(log); sleep 3; B=$(log); say "      the log of the old database grows by some $(((B - A) / 3000000)) MB a second"; }
-t=$(now); echo land >&3; E=$(event landed 200) || fail "the landing"; say "      over $(since "$t") s after the word for it"; steps "$E"; [ "$(of "$E" steps.take_over_ms)" != null ] && ok "the database that followed took over" || bad "it landed the other way: $(grep not_following "$O/events.txt" | tail -1)"
+t=$(now); echo land >&3; E=$(event landed 200) || fail "the landing"; say "      over $(since "$t") s after the word for it"; steps "$E"; say "      after the start of all else its ports were open and all was there after: $(jq -c .fitting <<< "$E") s"; [ "$(of "$E" steps.take_over_ms)" != null ] && ok "the database that followed took over" || bad "it landed the other way: $(grep not_following "$O/events.txt" | tail -1)"
 V=$(event way_on 30) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; wait $T || fail "touchdown did not end well"
 flows 200 || fail "nobody who comes to the old address is served: $(tail -3 "$O/clients.txt")"; ok "visitors go on by the old address, and the longest wait was $(w=$(grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1); echo "${w:-less than 1}") s"
 sleep 5; judge; new "systemctl show --property=Id,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic '*'; journalctl -b -o short-monotonic --no-pager | tail -400" > "$O/started.txt"

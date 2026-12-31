@@ -41,12 +41,15 @@ pub fn in_words(event: &Value) -> Option<String> {
         "starts_to_follow" => "the new server starts, as far as its database, which is to follow the old one's".into(),
         "following" => "the new server's database follows the old one's, and could take over in a moment".into(),
         "not_following" => {
+            let again = event["again_seconds"].as_u64().map(|wait| format!(". It is tried again in {wait} s"));
             format!(
-                "the new server's database does not follow the old one's, so a landing starts it anew: {}",
-                text("why")
+                "the new server's database does not follow the old one's, so a landing starts it anew: {}{}",
+                text("why"),
+                again.unwrap_or_default()
             )
         }
         "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
+        "not_open_yet" => format!("the new server cannot be reached yet, and that is tried again: {}", text("why")),
         "holding" => "the old server is held, and nobody is served from now on".into(),
         "catching_up" => format!(
             "still catching up: {:.0} MiB had changed on the old server, and sending that took {:.0} s",

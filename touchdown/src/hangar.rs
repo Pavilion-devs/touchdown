@@ -72,6 +72,8 @@ pub struct Wishes {
     pub tunnel: Option<End>,
     /// Where the new server can hear the old one's database.
     pub follow: Option<Place>,
+    /// What may run on the new server before the landing, while its database can only be read.
+    pub early: Vec<String>,
 }
 
 /// Completes one end of the tunnel by where people come in at the old server.
@@ -197,7 +199,7 @@ impl Hangar {
         let order = json!({
             "facts": old, "disk": from.disk, "volumes": from.volumes,
             "report": true, "checks": wishes.checks, "fixes": wishes.fixes,
-            "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?, "follow": wishes.follow,
+            "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?, "follow": wishes.follow, "early": wishes.early,
         });
         let start = self.copy(&self.boot, &format!("{}-start", self.name)).await?;
         let example = self.copy(disk, &format!("{}-example", self.name)).await?;

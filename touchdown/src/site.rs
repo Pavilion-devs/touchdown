@@ -319,14 +319,21 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
             Some((port, inside))
         })
         .collect();
-    machine.egress(NET, Egress::Everything).await.context("letting the server reach others")?;
+    // The rest is in any order, so at once: each is written to the cluster's disk, which may be a busy one.
+    let out = async { machine.egress(NET, Egress::Everything).await.context("letting the server reach others") };
     let pointed = ports.iter().map(|(port, inside)| {
         let (port, target) = (client.port(&port.id), Target::new(server, NET, *inside));
         tokio::spawn(async move { port.point(Some(target)).await })
     });
-    for pointed in pointed.collect::<Vec<_>>() {
-        pointed.await?.context("leading a public port to the server")?;
-    }
+    let pointed: Vec<_> = pointed.collect();
+    let led = async {
+        for pointed in pointed {
+            pointed.await?.context("leading a public port to the server")?;
+        }
+        anyhow::Ok(())
+    };
+    let (out, led) = tokio::join!(out, led);
+    out.and(led)?;
     Ok(ports.iter().map(|(port, _)| port).filter(|port| !for_the_old(port)).map(opened).collect())
 }
 

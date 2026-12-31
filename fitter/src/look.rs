@@ -98,7 +98,7 @@ fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
 
 /// Follows a copy as it starts. `ready` hears of the first moment at which it has all that the old server had. The answer
 /// is what it is when it has started as far as it will, and does not change any more.
-pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnce(&Facts)) -> Facts {
+pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnce(&Facts, f32)) -> Facts {
     let (old, checks) = (&expected.facts, &expected.checks[..]);
     // How long it rests between two looks at all of it, and at the ports.
     let [rest, blink] = if expected.hurry { [20, 2] } else { [100, 20] }.map(Duration::from_millis);
@@ -110,18 +110,20 @@ pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnc
     let began = Instant::now();
     let (mut ready, mut last, mut looked) = (Some(ready), None::<(_, Instant)>, Instant::now());
     let (mut until, mut glanced) = (u64::MAX, None);
+    let mut opened = None;
     while began.elapsed() < most {
         // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
         // now takes time from the start itself.
         let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > rest);
         if ready.is_some() && rested && wanted.is_subset(&open()) {
+            let opened = *opened.get_or_insert_with(|| began.elapsed().as_secs_f32());
             let mut now = glance();
             if ["starting", "initializing"].contains(&now.state.as_str()) {
                 now.state = "far enough".into();
             }
             if compare::passes(&compare::compare(old, &now)) && checks.iter().all(|command| check(command).passed) {
                 until = up();
-                ready.take().into_iter().for_each(|ready| ready(&now));
+                ready.take().into_iter().for_each(|ready| ready(&now, opened));
             }
             glanced = Some(Instant::now());
         }
