@@ -371,6 +371,8 @@ pub async fn hand_over(client: &Client, name: &str, server: &MachineId) -> Resul
 pub async fn forget(client: &Client, name: &str) -> Result<(usize, Vec<String>)> {
     let (ports, networks) =
         (client.ports().list().label(SERVER, name).await?, client.networks().list().label(SERVER, name).await?);
+    // A machine is marked before what leads to it is. So asked in this order, none of it can be that of one that serves.
+    none_serves(client, name).await?;
     // One that cannot be removed does not keep the rest from it.
     let mut why = Vec::new();
     for port in &ports {
@@ -442,15 +444,14 @@ pub async fn clear(client: &Client, name: &str) -> Result<usize> {
         hand_over(client, name, &server).await?;
     }
     let things = Things::of(client, name).await?;
-    // One that cannot be removed does not keep the rest from it.
-    let mut why = Vec::new();
-    // Before anything is given back, as one that turns out to be the server needs all of it.
+    // Before anything is given back, as one that turns out to be the server needs all of it. So does one that cannot be removed.
     let (landing, rest): (Vec<_>, Vec<_>) =
         things.machines.iter().partition(|machine| machine.labels.contains_key(LANDING));
     for machine in landing {
-        stop_for_good(client, &machine.id).await?;
-        why.extend(client.machine(&machine.id).remove().await.err().map(|why| format!("a machine: {why}")));
+        remove(client, &machine.id, &[]).await?;
     }
+    // One that cannot be removed does not keep the rest from it.
+    let mut why = Vec::new();
     for port in &things.ports {
         why.extend(client.port(&port.id).release().await.err().map(|why| format!("a port: {why}")));
     }
