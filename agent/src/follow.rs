@@ -137,10 +137,11 @@ impl Following {
         let Some((said, _)) = self.line.heard.lock().unwrap().clone() else {
             return Ok(());
         };
-        let has = said["at"].as_str().and_then(place).unwrap_or(0);
+        // If it has to ask again, it asks for what it has not worked through.
+        let has = said["applied"].as_str().and_then(place).unwrap_or(0);
         // Each time it is a call to the database, so not for every little.
         if has > self.let_go + (1 << 20) {
-            let at = said["at"].as_str().unwrap_or_default();
+            let at = said["applied"].as_str().unwrap_or_default();
             // Whoever sent this is the new server, but it is no part of a question before it was read as a place.
             ensure!(at.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'/'), "{at} is no place in the log");
             let moved = format!("select pg_replication_slot_advance('{}', '{at}')", self.slot);
@@ -185,8 +186,8 @@ impl Following {
         let end = self.session.one("select pg_current_wal_flush_lsn()")?;
         ensure!(place(&last).zip(place(&end)).is_some(), "PostgreSQL does not say where its log ends");
         self.line.say(&json!({"take": end, "last": last})).context("telling the new server")?;
-        // The database took part in all that until now, and files did not.
-        self.watch.check()?;
+        // The database took part in all that until now, and files did not. The new server is busy meanwhile.
+        self.watch.look_again()?;
         Ok(end)
     }
 }

@@ -53,8 +53,10 @@ pub struct Settings {
 #[derive(Default)]
 struct Line {
     over: AtomicBool,
-    /// The way to the agent, while there is one.
+    /// The way to the agent, while there is one. Whoever writes to it holds this for as long as that takes.
     out: Mutex<Option<TcpStream>>,
+    /// The same way, for whoever wants to end it.
+    way: Mutex<Option<TcpStream>>,
     /// The PostgreSQL here that asks for the log, and in which call.
     database: Mutex<Option<(u32, UnixStream)>>,
     calls: AtomicU32,
@@ -175,12 +177,17 @@ impl Line {
         let mut from = BufReader::with_capacity(256 << 10, stream.try_clone()?);
         // One that called before has to call again, as the old one knows nothing of it.
         self.end_database();
+        *self.way.lock().unwrap() = Some(stream.try_clone()?);
         *self.out.lock().unwrap() = Some(stream);
         loop {
             match follow::read(&mut from)? {
                 Message::Bytes(call, bytes) => {
-                    let to = self.database.lock().unwrap();
-                    let to = to.as_ref().filter(|(own, _)| *own == call).and_then(|(_, to)| to.try_clone().ok());
+                    // Nobody has to wait for this who wants to end the call.
+                    let to = {
+                        let database = self.database.lock().unwrap();
+                        let this = database.as_ref().filter(|(own, _)| *own == call);
+                        this.and_then(|(_, to)| to.try_clone().ok())
+                    };
                     // If it is gone, the agent is told so already.
                     let _ = to.map(|mut to| to.write_all(&bytes));
                 }
@@ -273,9 +280,10 @@ impl Line {
     }
 
     fn hang_up(&self) {
-        if let Some(out) = self.out.lock().unwrap().take() {
-            let _ = out.shutdown(Shutdown::Both);
+        if let Some(way) = self.way.lock().unwrap().take() {
+            let _ = way.shutdown(Shutdown::Both);
         }
         self.end_database();
+        *self.out.lock().unwrap() = None;
     }
 }

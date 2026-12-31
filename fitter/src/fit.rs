@@ -55,7 +55,7 @@ const TUNNEL: [&str; 3] = ["touchdown-tunnel.service", "/etc/touchdown/tunnel", 
 pub const FOLLOW: [&str; 3] = ["touchdown-follow.target", "touchdown-follow.service", "/etc/touchdown/follow.json"];
 /// What Debian and Ubuntu start for themselves, and what guards the network. None of it does anything with what the server is
 /// there for, so it may start before the landing, and nobody waits for it then. Whatever is not named here waits.
-const OF_THE_SYSTEM: [&str; 45] = [
+const OF_THE_SYSTEM: [&str; 47] = [
     "accounts-daemon",
     "acpid",
     "apparmor",
@@ -92,7 +92,9 @@ const OF_THE_SYSTEM: [&str; 45] = [
     "snapd.seeded",
     "ssh",
     "sshd",
+    "sysstat",
     "systemd-logind",
+    "systemd-resolved",
     "systemd-timesyncd",
     "systemd-user-sessions",
     "thermald",
@@ -699,9 +701,11 @@ fn network(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
 
 /// Whether the copy starts this one of the units that set up its network.
 fn starts(unit: &str) -> bool {
-    ["multi-user.target.wants", "network-online.target.wants", "sockets.target.wants"]
+    let wants = ["multi-user", "graphical", "network-online", "sockets"].map(|target| format!("{target}.target.wants"));
+    let folders = ["/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"];
+    folders
         .iter()
-        .any(|folder| fs::symlink_metadata(format!("/etc/systemd/system/{folder}/{unit}")).is_ok())
+        .any(|folder| wants.iter().any(|wants| fs::symlink_metadata(format!("{folder}/{wants}/{unit}")).is_ok()))
 }
 
 /// Has whatever sets up the card ask for an address, and answers whether anything had to change for that.
@@ -962,8 +966,12 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let ours =
         fs::read_dir("/etc/systemd/system")?.flatten().map(|file| file.file_name().to_string_lossy().into_owned());
     networks.extend(ours.filter(|unit| is_ours(unit)));
-    let started = order.facts.units.iter().filter(|unit| unit.state == State::Runs).map(|unit| &unit.name);
-    networks.extend(started.filter(|unit| of_the_system(unit)).cloned());
+    // Those that ran on the old server, and those that every start asks for and that end again.
+    let started = order.facts.units.iter().filter(|unit| unit.state == State::Runs).map(|unit| unit.name.clone());
+    let asked = OF_THE_SYSTEM.iter().map(|name| format!("{name}.service")).filter(|unit| starts(unit));
+    networks.extend(started.filter(|unit| of_the_system(unit)).chain(asked));
+    networks.sort();
+    networks.dedup();
     let networks = networks.join(" ");
     // That it comes before the rest changes nothing. But so systemd reads all the units that are to follow already now.
     let text = format!(

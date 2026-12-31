@@ -33,8 +33,9 @@ for n in $(seq "$ROUNDS"); do
     touchdown) kill -9 $T;; connection) pkill -9 -P $T;; machine) vx machine stop "$M" --force > /dev/null 2>&1;; receiver) vx machine stop "$RX" --force > /dev/null 2>&1;;
     power) if [ -n "${PLACE:-}" ]; then off; else sudo pkill -9 -F "$W/old.pid"; sleep 1; sudo rm -f "$W/old.pid"; start_old virtio-blk-pci "$CARD"; fi;;
   esac
-  # Told in a shell of its own, as that ends when touchdown has just ended and nobody reads it any more.
-  for _ in $(seq 900); do kill -0 $T 2>/dev/null || break; grep -q '"event":"went_around"' "$O/events.txt" && (echo stop >&3) 2>/dev/null; sleep .1; done; kill -0 $T 2>/dev/null && fail "round $n, $what after $delay ms: touchdown does not end"; took=$(since "$t")
+  # Told in a shell of its own, as that ends when touchdown has just ended and nobody reads it any more. A receiver that is gone
+  # before the agent was told to land is waited for as during the copy, which is two minutes.
+  for _ in $(seq 2000); do kill -0 $T 2>/dev/null || break; grep -q '"event":"went_around"' "$O/events.txt" && (echo stop >&3) 2>/dev/null; sleep .1; done; kill -0 $T 2>/dev/null && fail "round $n, $what after $delay ms: touchdown does not end"; took=$(since "$t")
   S=$(tm settle "root@$OLD_AT" --name "$N" 2> "$O/settle.err" | grep '"settled"'); end=$(of "${S:-{\}}" server)
   if [ "$end" != old ] && [ "$end" != new ]; then # only when the new machine is gone for good is somebody asked to decide
     grep -q take-back "$O/settle.err" "$O/events.txt" || S=$(tm settle "root@$OLD_AT" --name "$N" 2>&1 | tail -1); end=lost; M=$(machine -server); [ -z "$M" ] || fail "round $n, $what after $delay ms: it does not settle: $S $(cat "$O/settle.err")"
