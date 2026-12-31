@@ -25,7 +25,7 @@ if [ -z "$BAD" ]; then
   (for _ in $(seq 4000); do [ "$(vx machine get "$M" --json | jq -r .wanted)" = running ] || break; done; vx machine update "$M" --label touchdown-server=shop > "$O/marked.txt" 2>&1) & MARK=$!
   tm settle "root@$OLD_AT" --name shop --take-back > "$O/both.txt" 2>&1; wait $MARK; IS=$(vx machine list --label touchdown-server=shop | grep "$M")
   if [ -n "$IS" ]; then grep -q "opened meanwhile" "$O/both.txt" && grep -q running <<< "$IS" && fenced && ok "nor while the new one is being stopped to be removed: it is started again, and serves" || bad "marked while it was stopped: $IS $(cat "$O/both.txt" "$O/marked.txt")"
-  else grep -q '"server":"old"' "$O/both.txt" && ! fenced && ok "marked just after it was stopped for good, it is removed, and only the old one serves" || bad "nobody serves: $(cat "$O/both.txt" "$O/marked.txt")"; end; exit; fi
+  else grep -q "Phase: *stopped" "$O/marked.txt" && grep -q '"server":"old"' "$O/both.txt" && ! fenced && ok "marked just after it was stopped for good, it is removed, and only the old one serves" || bad "it was marked in time, or nobody serves: $(cat "$O/both.txt" "$O/marked.txt")"; end; exit; fi
 fi
 if [ -z "$BAD" ]; then
   flows 200 || fail "nobody is served"; judge; [ "$(left shop)" = 0 ] && ok "and nothing of the landing is left on Virtax" || bad "$(left shop) things are left"
