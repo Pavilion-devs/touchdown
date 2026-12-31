@@ -53,6 +53,20 @@ Another way to boot, other disks, another network card, another address. The fit
 
 So the slow parts happen before: the new machine already runs when the old server is held. Its kernel is up, its devices are found, their drivers are there, and the start-up image stands at the line where it mounts the server's disk. This is made from two things that Virtax does well: copying a disk in an instant, and plugging a disk into a running machine.
 
+## Even a fast start is a start
+
+What is left of the pause is mostly the database, which starts like after a loss of power, and the programs after it. So with `--follow` they are up before the landing. After a rehearsal that passed, the new server starts as far as PostgreSQL, and that takes in the log of the old one while people go on ordering. In the pause it only has to take over. [This is how](../design/following.md).
+
+PostgreSQL has had this for years. What is hard is everything around it:
+
+- **The log is only the database.** If any other file changes on the old server, the new one doesn't have that. The agent has the kernel tell it of every file that is written. If one matters, there is no following, and the landing is of the ordinary kind.
+- **"Has it all?" must not be a guess.** With the fence up, the old server writes one last mark into its log. The new one takes over, and then looks whether what its database took in goes as far as that mark. If not, the landing is called off and the old server goes on.
+- **It mustn't cost the old server anything.** Nothing is set up there. The log is kept by a connection that ends with the agent, however that ends. And if it would take too much of the disk, that ends too.
+
+It's for a server whose only data is in one PostgreSQL. If that isn't so, it says why and lands as without it.
+
+Half a second is left, and we stop there. Somebody at boxd thought that 30 ms might be possible. What makes sure that only one server serves, and that it has every order, takes longer than that by itself. [What would have to go for it, line by line](../design/faster.md#where-we-stopped-and-why).
+
 ## A new machine's memory is slow at the first touch
 
 Its host gives it each page only when it is used, and takes back what the machine frees two seconds later. On a slow host an Ubuntu server spent most of its start on that. So the waiting machine writes to all its memory beforehand, and hands none back until its start is over. Handing none back took the pause there, by Touchdown's own count, from [19.3 s](../results/20261227T2047-boxd-pause-ubuntu-24.04/results.txt) to [8.1 s](../results/20261227T2059-boxd-pause-ubuntu-24.04/results.txt), with one landing each.

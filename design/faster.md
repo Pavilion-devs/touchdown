@@ -1,7 +1,8 @@
 # A shorter pause: what is possible, measured on 30 December
 
-Nothing here is in Touchdown yet. This is on the branch `measure/faster`, and it is merged only if the stop points below are passed.
-All numbers are from our rented server (Xeon E5-1620 v4, two SATA SSDs as a mirror, on which 16 MiB take 150 ms to be safe).
+The first half of this page is from 30 December, before anything was built. Both steps are built now, on the branch `measure/faster`, and are
+merged only if the stop points below are passed. [What came of it, and why we stop there](#where-we-stopped-and-why) is at the end.
+The numbers up to there are from our rented server (Xeon E5-1620 v4, two SATA SSDs as a mirror, on which 16 MiB take 150 ms to be safe).
 
 ## Where the 2.4 s go today
 
@@ -94,3 +95,40 @@ shop goes on. Every other server lands as today.
 2. Step 2 on two real machines loses or doubles one order: stop, and write down why.
 3. By the evening of 1 January every test, a night of kills included, has to pass. Otherwise it stays on this branch.
 4. Nothing of this goes into the hand-in after noon on 2 January.
+
+## Where we stopped, and why
+
+*31 December.* With `--follow` it's a bit more than half a second for which nobody is served. In 33 landings on five systems, at GitHub and on our rented server,
+Touchdown counted 0.3 to 2.2 s, and 0.6 s in the middle. The clients see more of it than Touchdown does: they went 0.5 to 2.5 s without an order, and
+0.8 s in the middle. No order was lost, and none was given twice. The 2.2 s were one landing with a very busy disk, and two more took 1.0 and 1.4 s, on
+Ubuntu 26.04, with the first two versions of that evening.
+
+This is where that time goes, and what it would take to be without it:
+
+| Part | Time | Without it |
+| - | - | - |
+| The fence goes up, and the old server is closed for good before the new one opens | 0.02 s | The connection breaks at that moment, and both servers take orders |
+| The old server writes a mark into its log, and the new one shows that it has it | up to 0.05 s | An order that somebody was told is confirmed is missing, and nobody notices |
+| The new database takes over: it begins its log anew, 16 MiB, and waits until they are on the disk | 0.06 to 0.20 s | The new server loses its power a minute later, and orders are gone that it had confirmed |
+| The other programs start, and Touchdown looks whether all is there that the old server had | 0.14 to 1.15 s | The old server is closed for good, and the shop on the new one does not run |
+| The new server can be reached, and Virtax opens it | 0.01 to 0.06 s, and on a busy disk up to 1.85 s | Nobody gets to it |
+
+**30 ms is less than the first, second and last of these take together.** They took 0.04 s at least, and 0.07 s in the middle. They make sure that one server serves,
+that only one does, and that it has every order, so none of them can go. Our model of 30 December got to 29 ms because
+its disk was memory, it had no fence of the kernel, and nothing in it was a real server.
+
+What could still be shortened is the fourth part. With `--early` a program runs before the landing, and then only the look at everything is left,
+about 0.2 s. But such a program runs twice for a while, and one that works through a queue would send the same invoice twice. So somebody who
+knows the program has to ask for it, and we never do it by ourselves. And if Touchdown looked after the opening instead of before it, about 0.2 s
+would be possible. It would then find out that the shop is missing when there is no way back any more.
+
+So we stop here. From 2.4 s to about half a second a visitor may notice. From there to a tenth nobody would, and it would cost the one promise that this is all about.
+
+Gemini, our second engineer, was asked twice. Before anything was built it said that 30 ms are impossible here without breaking what keeps orders safe.
+After it was built we asked what would have to go for 30 ms, and whether it would ever give that up. It said "never" to each check above, and left the early
+start to whoever asks for it.
+
+What to know about these numbers:
+
+- They are for a server whose only data is in one PostgreSQL that Debian or Ubuntu set up. Every other server lands the ordinary way, with a pause of 1.7 s and more.
+- Open connections end, as in every landing of ours. People connect again, and their request may have to be sent once more.

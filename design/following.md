@@ -71,5 +71,6 @@ through a queue, and keeps nothing that it has read, as that may have changed be
 
 ## How short it can be
 
-Three things are left with every program started before: the fence (0.02 s), taking over (0.06 to 0.17 s on the disks that we had), and opening, which
-Virtax writes to its own disk before it answers (0.01 s, and up to 2 s on a hard disk that another program keeps busy). So 0.1 to 0.2 s, and not 0.03 s.
+Three things are left with every program started before: the fence (0.02 s), taking over (0.06 to 0.2 s on the disks that we had), and opening, which
+Virtax writes to its own disk before it answers (0.01 s, and up to 2 s on a disk that another program keeps busy). And Touchdown looks whether all is
+there that the old server had, which takes about 0.2 s. That is 0.3 to 0.4 s together, and not 0.03 s. [Why we stop there](faster.md#where-we-stopped-and-why).
