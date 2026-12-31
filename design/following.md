@@ -55,7 +55,21 @@ a file changed; the new one is too far behind, or so far that the log for it wou
 
 A table that is `UNLOGGED` is empty afterwards, as in every landing, and as after every crash.
 
-## Not yet
+Something may change that soon is as it was, such as a file that a job writes once a day. So another copy is made and started after 15 seconds, and
+if that ends the same way after 30, and so on up to 10 minutes. Whatever lands meanwhile lands as today. An order that comes while the copy
+is cut waits for the cut, which takes a second or so.
 
-The programs could be started before too, and wait. That would save most of the rest. But they would have read the database before the switch, and some
-keep what they read. So that has to be asked for by whoever knows them, and comes after this one, if at all.
+## Which programs may start before it
+
+What the system starts for itself does: the login, the clock, and services that run once at every start. That
+took up to a second of the pause on Ubuntu, and none of it is about what the server is for.
+
+The server's own programs do not, unless somebody who knows them asks for it with `--early SERVICE`. Such a program runs twice for a while, once on
+the old server with everybody on it, and once on the new one with nobody on it and a database that can only be read. It keeps its connections to the
+database when that takes over, and can write by them from then on. So it is only for a program that does nothing by itself, such as working
+through a queue, and keeps nothing that it has read, as that may have changed before the landing.
+
+## How short it can be
+
+Three things are left with every program started before: the fence (0.02 s), taking over (0.06 to 0.17 s on the disks that we had), and opening, which
+Virtax writes to its own disk before it answers (0.01 s, and up to 2 s on a hard disk that another program keeps busy). So 0.1 to 0.2 s, and not 0.03 s.

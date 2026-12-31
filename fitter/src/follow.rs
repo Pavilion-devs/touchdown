@@ -48,6 +48,8 @@ pub struct Settings {
     pub cluster: String,
     /// What a start of this server goes for.
     pub target: String,
+    /// What the user lets run before that.
+    pub early: Vec<String>,
 }
 
 #[derive(Default)]
@@ -161,6 +163,10 @@ fn take_over(settings: &Settings, end: &End) -> Result<()> {
     // This stays as it was at that moment, and says what the database has really taken in.
     let did = session.one("select coalesce(pg_last_wal_replay_lsn()::text, '')")?;
     ensure!(place(&did).is_some_and(|did| did >= last), "it took in the log up to {did} only, and not to {}", end.last);
+    if !settings.early.is_empty() {
+        // One that failed too often, as it could not write before, would not be started any more.
+        Command::new("systemctl").arg("reset-failed").args(&settings.early).output()?;
+    }
     let ran = Command::new("systemctl").args(["start", "--no-block", &settings.target]).output()?;
     ensure!(ran.status.success(), "the start of all else: {}", String::from_utf8_lossy(&ran.stderr).trim());
     Ok(())

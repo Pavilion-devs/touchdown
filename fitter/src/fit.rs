@@ -939,11 +939,13 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let text = read(script);
     ensure!(text.contains(start), "our own script for PostgreSQL has changed");
     // Somebody may have brought it back from a backup once, up to a certain moment.
+    // What a program of the user asks of it before the landing must not keep it from taking in the log.
+    let gives_way = if order.early.is_empty() { "" } else { "-c max_standby_streaming_delay=2s " };
     let to_the_end =
         ["", "_lsn", "_name", "_time", "_xid"].map(|what| format!("-c recovery_target{what}=''")).join(" ");
     let words = format!(
         "-o \"-c primary_conninfo='host={SOCKETS} port=5432 user={user}' -c primary_slot_name='' -c restore_command='' \
-         -c hot_standby=on -c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms {to_the_end} \
+         -c hot_standby=on {gives_way}-c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms {to_the_end} \
          -c recovery_target_timeline=latest\""
     );
     write(script, text.replace(start, &format!("--skip-systemctl-redirect {words} \"$1\" start")), 0o755)?;
@@ -951,7 +953,10 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let [target, unit, settings] = FOLLOW;
     let goes_for = run(&["systemctl", "get-default"])?.trim().to_owned();
     ensure!(goes_for.ends_with(".target"), "the copy's start goes for {goes_for}");
-    let own = Settings { place, cluster: cluster.clone(), target: goes_for.clone() };
+    let early =
+        order.early.iter().map(|unit| if unit.contains('.') { unit.clone() } else { format!("{unit}.service") });
+    let early: Vec<String> = early.collect();
+    let own = Settings { place, cluster: cluster.clone(), target: goes_for.clone(), early: early.clone() };
     write(settings, serde_json::to_vec(&own)?, 0o600)?;
     let text = format!(
         "[Unit]\nDescription=Has the database follow that of the server that this one takes the place of\n\
@@ -972,11 +977,14 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let started = order.facts.units.iter().filter(|unit| unit.state == State::Runs).map(|unit| unit.name.clone());
     let asked = OF_THE_SYSTEM.iter().map(|name| format!("{name}.service")).filter(|unit| starts(unit));
     networks.extend(started.filter(|unit| of_the_system(unit)).chain(asked));
-    for unit in &order.early {
-        let name = if unit.contains('.') { unit.clone() } else { format!("{unit}.service") };
-        let there = order.facts.units.iter().any(|unit| unit.name == name && unit.state == State::Runs);
+    for name in &early {
+        let there = order.facts.units.iter().any(|unit| unit.name == *name && unit.state == State::Runs);
         ensure!(there, "{name} is to start before the landing, and does not run on the old server");
-        networks.push(name);
+        networks.push(name.clone());
+    }
+    if !early.is_empty() {
+        // This is what they start after, and comes itself after the cluster.
+        networks.push("postgresql.service".into());
     }
     networks.sort();
     networks.dedup();

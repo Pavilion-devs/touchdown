@@ -38,7 +38,7 @@ pub fn look(checks: &[String]) -> Facts {
         state: output(&["systemctl", "is-system-running"]).trim().to_owned(),
         card: card(),
         no_address: no_address(),
-        units: units(&at_boot()),
+        units: units(&at_boot(), None),
         ports: ports(&owners()),
         mounts: mounts(&read("/proc/self/mounts")),
         fstab: fstab(&read("/etc/fstab")),
@@ -74,8 +74,15 @@ pub fn named(facts: &Facts) -> BTreeMap<String, Vec<String>> {
 /// Finds the files that name an address, and in which line.
 fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
     // The copy gets a network of its own, and the others do not count.
-    let skipped =
-        ["/etc/touchdown", "/etc/netplan", "/etc/network", "/etc/systemd/network", "/etc/ssl", "/etc/cloud", "/etc/NetworkManager"];
+    let skipped = [
+        "/etc/touchdown",
+        "/etc/netplan",
+        "/etc/network",
+        "/etc/systemd/network",
+        "/etc/ssl",
+        "/etc/cloud",
+        "/etc/NetworkManager",
+    ];
     let mut all: Vec<PathBuf> =
         fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     all.sort();
@@ -117,7 +124,7 @@ pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnc
         let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > rest);
         if ready.is_some() && rested && wanted.is_subset(&open()) {
             let opened = *opened.get_or_insert_with(|| began.elapsed().as_secs_f32());
-            let mut now = glance();
+            let mut now = glance(old);
             if ["starting", "initializing"].contains(&now.state.as_str()) {
                 now.state = "far enough".into();
             }
@@ -132,7 +139,7 @@ pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnc
             let state = output(&["systemctl", "is-system-running"]);
             // A service that ends right after it was started, or is started again and again, takes a moment to show it.
             if !["starting", "initializing", ""].contains(&state.trim()) {
-                let now = (state, units(&BTreeSet::new()), wanted.intersection(&open()).count());
+                let now = (state, units(&BTreeSet::new(), None), wanted.intersection(&open()).count());
                 let since = last.as_ref().filter(|(before, _)| *before == now).map(|(_, since)| *since);
                 let over = ready.is_none() || compare::is_lost(old, now.0.trim(), &now.1);
                 if since.is_some_and(|since| over || since.elapsed() > LATE) {
@@ -147,12 +154,21 @@ pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnc
 }
 
 /// What tells whether a copy has all that the old server has, and no more, as everyone waits for the answer.
-fn glance() -> Facts {
+fn glance(old: &Facts) -> Facts {
+    const LIST: &[&str] = &[
+        "systemctl",
+        "list-units",
+        "--all",
+        "--full",
+        "--plain",
+        "--no-legend",
+        "--type=service,mount,swap,socket,timer",
+    ];
     thread::scope(|scope| {
         let state = scope.spawn(|| output(&["systemctl", "is-system-running"]).trim().to_owned());
         let card = scope.spawn(card);
         Facts {
-            units: units(&BTreeSet::new()),
+            units: units(&BTreeSet::new(), Some(&that_tell(old, &output(LIST)))),
             ports: ports(&BTreeMap::new()),
             mounts: mounts(&read("/proc/self/mounts")),
             fstab: fstab(&read("/etc/fstab")),
@@ -161,6 +177,20 @@ fn glance() -> Facts {
             ..Facts::default()
         }
     })
+}
+
+/// Which units say whether a copy has all, of those that systemd lists: what it has to have, what fails, and what runs only
+/// here, as that may fail again and again. systemd takes a millisecond to say all about one, and has more to do just then.
+fn that_tell(old: &Facts, list: &str) -> BTreeSet<String> {
+    let ran = |name: &str| old.units.iter().any(|unit| unit.name == name && unit.state == State::Runs);
+    let listed = list.lines().filter_map(|line| {
+        // There may be a mark before the name.
+        let mut words = line.split_whitespace().skip_while(|word| !word.contains('.'));
+        let (name, _, active, sub) = (words.next()?, words.next()?, words.next()?, words.next()?);
+        let only_here = name.ends_with(".service") && sub == "running" && !ran(name);
+        (active == "failed" || sub == "auto-restart" || only_here).then(|| name.to_owned())
+    });
+    compare::needed(old).map(|unit| unit.name.clone()).chain(listed).collect()
 }
 
 /// For how long the kernel has run, in microseconds.
@@ -247,10 +277,19 @@ fn at_boot() -> BTreeSet<String> {
     all.lines().map(|line| line.trim().to_owned()).collect()
 }
 
-fn units(at_boot: &BTreeSet<String>) -> Vec<Unit> {
+/// What runs or fails, of all units or only of these.
+fn units(at_boot: &BTreeSet<String>, only: Option<&BTreeSet<String>>) -> Vec<Unit> {
     const ASKED: &str =
         "--property=Id,Type,ActiveState,SubState,UnitFileState,TriggeredBy,NRestarts,Result,FragmentPath";
-    let all = output(&["systemctl", "show", ASKED, "*.service", "*.mount", "*.swap", "*.socket", "*.timer"]);
+    // A name may begin with a dash.
+    let mut words = vec!["systemctl", "show", ASKED, "--"];
+    match only {
+        // Without a name it would tell of itself.
+        Some(only) if only.is_empty() => return Vec::new(),
+        Some(only) => words.extend(only.iter().map(String::as_str)),
+        None => words.extend(["*.service", "*.mount", "*.swap", "*.socket", "*.timer"]),
+    }
+    let all = output(&words);
     let mut units = Vec::new();
     for unit in all.split("\n\n") {
         let unit: BTreeMap<&str, &str> = unit.lines().filter_map(|line| line.split_once('=')).collect();
@@ -434,6 +473,49 @@ fn fstab(text: &str) -> Vec<Wanted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_tells_something_is_asked_about() {
+        let unit = |name: &str, state, once| Unit { name: name.into(), state, once, ..Unit::default() };
+        let old = Facts {
+            units: vec![
+                unit("nginx.service", State::Runs, false),
+                unit("apt-daily.service", State::Runs, true),
+                unit("old.service", State::Failed, false),
+            ],
+            ..Facts::default()
+        };
+        let list = "nginx.service loaded active running A server\n\
+                    apt-daily.service loaded active running Updates\n\
+                    cron.service loaded inactive dead Jobs\n\
+                    data.mount loaded active mounted /data\n\
+                    \u{25cf} disk.mount loaded failed failed /disk\n\
+                    more.service loaded active running Not on the old server\n\
+                    worker.service loaded activating auto-restart A worker\n";
+        let asked = that_tell(&old, list);
+        assert_eq!(
+            asked.into_iter().collect::<Vec<_>>(),
+            ["disk.mount", "more.service", "nginx.service", "worker.service"]
+        );
+    }
+
+    /// Of the system that this runs on, if systemd runs there.
+    #[test]
+    fn so_the_answer_is_the_same_as_of_all() {
+        let all = units(&BTreeSet::new(), None);
+        let of = |units: Vec<Unit>| -> Vec<(String, bool)> {
+            units.into_iter().map(|unit| (unit.name, unit.state == State::Failed)).collect()
+        };
+        for left_out in 0..=all.len().min(3) {
+            let old = Facts { units: all.iter().skip(left_out).cloned().collect(), ..Facts::default() };
+            let (few, all) = (glance(&old), Facts { units: units(&BTreeSet::new(), None), ..glance(&old) });
+            let found = |new: &Facts| -> Vec<String> {
+                compare::compare(&old, new).into_iter().map(|finding| finding.what).collect()
+            };
+            assert_eq!(found(&few), found(&all));
+            assert!(of(few.units).len() <= of(all.units).len());
+        }
+    }
 
     #[test]
     fn addresses_are_read_as_the_kernel_writes_them() {

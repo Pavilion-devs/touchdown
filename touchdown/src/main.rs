@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines, Stdin};
-use tokio::sync::{Mutex, watch};
+use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::sync::{Mutex, Notify, watch};
 use tokio::task::JoinHandle;
 use touchdown_fitter::compare;
 use touchdown_fitter::facts::Facts;
@@ -476,11 +477,13 @@ async fn approach(options: &Options) -> Result<()> {
         follow: options.follow,
     };
     let began = Instant::now();
+    // From here on to the end, as one that comes while something else is waited for counts too.
+    let mut interrupt = signal(SignalKind::interrupt())?;
     let site = {
         let mut open = std::pin::pin!(Site::open(&client, &plan, receiver));
         tokio::select! {
             site = &mut open => site?,
-            _ = tokio::signal::ctrl_c() => {
+            _ = interrupt.recv() => {
                 // What is being made cannot be removed, so it is made first.
                 let _ = writeln!(std::io::stderr(), "stopping, once Virtax has made what it was asked for");
                 open.await?;
@@ -503,7 +506,7 @@ async fn approach(options: &Options) -> Result<()> {
         rehearsals.wishes.follow = Some(place.clone());
     }
     let mut unsettled = false;
-    let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals, &mut unsettled).await;
+    let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals, &mut interrupt, &mut unsettled).await;
     // What one is making cannot be found and removed, so it ends first.
     rehearsals.end().await;
     if unsettled {
@@ -563,7 +566,8 @@ enum Follower {
     None,
     /// There was a rehearsal that passed, and it comes as soon as the agent can make a cut for it.
     Wanted,
-    Starts(JoinHandle<Result<Waiting>>),
+    /// With what tells it that it is not wanted any more.
+    Starts(JoinHandle<Result<Waiting>>, Arc<Notify>),
     There(Box<Waiting>),
 }
 
@@ -596,7 +600,9 @@ impl Rehearsals {
         let (hangar, passed) = (self.hangar.clone(), self.passed.clone());
         let (name, wishes) = (self.name.clone(), self.wishes.clone());
         self.near = false;
-        self.follower = Follower::Starts(tokio::spawn(async move {
+        let unwanted = Arc::new(Notify::new());
+        let ends = unwanted.clone();
+        let starts = tokio::spawn(async move {
             let hangar = hangar.lock().await;
             let (Some(hangar), Some(passed)) = (hangar.as_ref(), passed) else { bail!("no rehearsal passed") };
             let mut waiting = match hangar.take_off(&name, &passed.prepared, &wishes, false).await {
@@ -611,19 +617,26 @@ impl Rehearsals {
                 waiting.give_to_follow(disk).await?;
                 waiting.ear.wait_for(&["fitted"], until).await
             };
-            match there.await {
+            let there = tokio::select! {
+                // First, so that the disk is known to be one of its own before it is removed.
+                biased;
+                there = there => there,
+                () = ends.notified() => Err(anyhow!("it is not wanted any more")),
+            };
+            match there {
                 Ok(_) => Ok(waiting),
                 Err(why) => {
                     waiting.remove().await?;
                     Err(why)
                 }
             }
-        }));
+        });
+        self.follower = Follower::Starts(starts, unwanted);
     }
 
     /// That the new server has its disk, or why not. Never, if none is on its way.
     async fn follower_starts(&mut self) -> Result<()> {
-        let Follower::Starts(starts) = &mut self.follower else {
+        let Follower::Starts(starts, _) = &mut self.follower else {
             return std::future::pending().await;
         };
         let started = starts.await;
@@ -635,10 +648,12 @@ impl Rehearsals {
     /// Removes the new server that started before the landing, if there is one. The agent is told so when there is any.
     async fn without_follower(&mut self, agent: &mut Agent) -> Result<()> {
         self.again = None;
-        if matches!(self.follower, Follower::Starts(_) | Follower::There(_)) {
-            agent.order("unfollow").await?;
+        if matches!(self.follower, Follower::Starts(..) | Follower::There(_)) {
+            // One that has ended keeps nothing for it, and that it has ended is heard next.
+            let _ = agent.order("unfollow").await;
         }
-        if matches!(self.follower, Follower::Starts(_)) {
+        if let Follower::Starts(_, unwanted) = &self.follower {
+            unwanted.notify_one();
             // One that cannot start is gone by then.
             let _ = self.follower_starts().await;
         }
@@ -740,7 +755,8 @@ impl Rehearsals {
         if self.now.is_some() {
             let _ = self.ended().await;
         }
-        if matches!(self.follower, Follower::Starts(_)) {
+        if let Follower::Starts(_, unwanted) = &self.follower {
+            unwanted.notify_one();
             let _ = self.follower_starts().await;
         }
     }
@@ -797,6 +813,7 @@ async fn fly(
     program: &[u8],
     key: &str,
     rehearsals: &mut Rehearsals,
+    interrupt: &mut Signal,
     unsettled: &mut bool,
 ) -> Result<()> {
     let most = options.at_most.map(|most| most.to_string());
@@ -895,15 +912,22 @@ async fn fly(
                 News::Again => rehearsals.follower = Follower::Wanted,
                 News::Starts(Ok(())) => {}
                 News::Starts(Err(why)) => {
-                    agent.order("unfollow").await?;
+                    let _ = agent.order("unfollow").await;
                     options.say(&not_following(&format!("{why:#}")));
                 }
             },
             order = next_order(&mut later, next.is_none(), &mut orders), if !stopping => {
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
-                    ["land" | "rehearse" | "cut" | "hold" | "fix", ..] if matches!(next, Some(Next::Follower)) => {
+                    ["land" | "rehearse" | "cut" | "hold" | "fix" | "before", ..]
+                        if matches!(next, Some(Next::Follower)) =>
+                    {
                         later.push_back(order);
+                    }
+                    ["around"] if later.iter().any(|later| later.trim() == "land") => {
+                        options.say(&ordered(&order));
+                        later.retain(|later| later.trim() != "land");
+                        options.say(&json!({"event": "went_around", "why": "told to go around before it began"}));
                     }
                     [kind @ ("cut" | "hold"), name] if next.is_none() && !held => {
                         options.say(&ordered(&order));
@@ -920,8 +944,18 @@ async fn fly(
                                 None
                             }
                         };
-                        let ended =
-                            land(options, site, program, rehearsals, follower, &mut agent, &mut orders, &mut stopping);
+                        let (agent, orders) = (&mut agent, &mut orders);
+                        let ended = land(
+                            options,
+                            site,
+                            program,
+                            rehearsals,
+                            follower,
+                            agent,
+                            orders,
+                            interrupt,
+                            &mut stopping,
+                        );
                         match ended.await? {
                             Ended::Landed(landed) => {
                                 options.say(&landed);
@@ -990,7 +1024,7 @@ async fn fly(
                     _ => options.say(&json!({"event": "ignored", "order": order})),
                 }
             }
-            _ = tokio::signal::ctrl_c(), if !stopping => {
+            _ = interrupt.recv(), if !stopping => {
                 stopping = true;
                 agent.order("stop").await?;
             }
@@ -1023,6 +1057,7 @@ async fn land(
     follower: Option<Waiting>,
     agent: &mut Agent,
     orders: &mut Orders,
+    interrupt: &mut Signal,
     stopping: &mut bool,
 ) -> Result<Ended> {
     let hangar = rehearsals.hangar.lock().await;
@@ -1058,7 +1093,7 @@ async fn land(
         let order = tokio::select! {
             ended = &mut landing => return Ok(ended),
             order = orders.next_line(), if !*stopping => order?.unwrap_or_else(|| "stop".into()),
-            _ = tokio::signal::ctrl_c(), if !*stopping => "stop".into(),
+            _ = interrupt.recv(), if !*stopping => "stop".into(),
         };
         match order.trim() {
             "around" => {

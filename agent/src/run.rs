@@ -385,10 +385,16 @@ impl Orders {
 
     /// Waits for one order, and answers whether it came before the one to stop.
     fn wait_for(&mut self, order: &str) -> bool {
+        // What cannot be left out, but can wait until then.
+        let mut later = Vec::new();
         loop {
             match self.next(Duration::from_secs(3600)) {
-                Some(heard) if heard == order => return true,
+                Some(heard) if heard == order => {
+                    later.into_iter().rev().for_each(|order| self.early.push_front(order));
+                    return true;
+                }
                 Some(heard) if heard == "stop" => return false,
+                Some(heard) if heard == "unfollow" || heard.starts_with("before") => later.push(heard),
                 Some(heard) => say(json!({"event": "ignored", "order": heard, "waiting_for": order})),
                 None => {}
             }

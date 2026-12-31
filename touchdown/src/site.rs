@@ -327,10 +327,12 @@ pub async fn open_up(client: &Client, name: &str, server: &MachineId) -> Result<
     });
     let pointed: Vec<_> = pointed.collect();
     let led = async {
+        let mut all = Ok(());
         for pointed in pointed {
-            pointed.await?.context("leading a public port to the server")?;
+            // The others are waited for too, as whoever tries again must not do so beside them.
+            all = all.and(pointed.await?.map(drop).context("leading a public port to the server"));
         }
-        anyhow::Ok(())
+        all
     };
     let (out, led) = tokio::join!(out, led);
     out.and(led)?;

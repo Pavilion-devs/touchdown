@@ -52,8 +52,6 @@ pub struct Following {
     line: Arc<Line>,
     /// Until where the log is no longer kept for the new one.
     let_go: u64,
-    /// How much of the log may be kept.
-    kept: u64,
     asked: Instant,
     began: Instant,
     /// Whether `touchdown` was told that the new one is there.
@@ -72,6 +70,8 @@ struct Line {
     way: Mutex<Option<TcpStream>>,
     /// What the follower said last, and when.
     heard: Mutex<Option<(Value, Instant)>>,
+    /// Why the log is no longer kept, if it was too much.
+    ended: Mutex<Option<String>>,
 }
 
 impl Following {
@@ -95,7 +95,7 @@ impl Following {
         // What confirms something here must not wait for a server that the fence keeps away.
         session.ask("set synchronous_commit = local")?;
         let watch = Watch::begin(server, &cluster.data)?;
-        let kept = KEPT.min(room(&cluster.data)? / 4);
+        let most = KEPT.min(room(&cluster.data.join("pg_wal"))? / 4);
         let line = Arc::new(Line {
             cluster,
             key: follow::key(key),
@@ -104,11 +104,13 @@ impl Following {
             out: Mutex::new(None),
             way: Mutex::new(None),
             heard: Mutex::new(None),
+            ended: Mutex::new(None),
         });
-        let speaks = Arc::clone(&line);
+        let (speaks, guards, kept) = (Arc::clone(&line), Arc::clone(&line), slot.clone());
         thread::spawn(move || speaks.speak());
+        thread::spawn(move || guards.guard(&kept, most));
         let now = Instant::now();
-        Ok(Self { session, slot, watch, line, let_go, kept, asked: now, began: now, told: false })
+        Ok(Self { session, slot, watch, line, let_go, asked: now, began: now, told: false })
     }
 
     /// To be called now and then: answers whether the new one has just come to be as good as there. Fails when it can no longer
@@ -123,17 +125,13 @@ impl Following {
     fn check(&mut self) -> Result<()> {
         self.watch.check()?;
         ensure!(self.told || self.began.elapsed() < COMES, "the new server did not come within {} s", COMES.as_secs());
+        if let Some(why) = self.line.ended.lock().unwrap().clone() {
+            bail!(why);
+        }
         if self.asked.elapsed() > SILENCE {
             self.asked = Instant::now();
-            let kept = "select pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint from pg_replication_slots";
-            let kept = self.session.one(&format!("{kept} where slot_name = '{}'", self.slot))?;
-            let kept = kept.parse::<u64>().context("PostgreSQL no longer keeps its log for the new server")?;
-            ensure!(
-                kept < self.kept,
-                "the new server is {} MiB of the log behind after {} s, which is too much to keep",
-                kept >> 20,
-                self.began.elapsed().as_secs()
-            );
+            let kept = format!("select count(*) from pg_replication_slots where slot_name = '{}'", self.slot);
+            ensure!(self.session.one(&kept)? == "1", "PostgreSQL no longer keeps its log for the new server");
         }
         let Some((said, _)) = self.line.heard.lock().unwrap().clone() else {
             return Ok(());
@@ -244,6 +242,48 @@ fn room(data: &Path) -> Result<u64> {
 }
 
 impl Line {
+    /// Looks now and then at how much of its log PostgreSQL keeps for the new one, and ends that before the disk is full of
+    /// it. This has a session of its own, as whoever has the other one may be busy with a round of the copy for minutes.
+    fn guard(&self, slot: &str, most: u64) {
+        let (began, mut session) = (Instant::now(), None);
+        while !self.over.load(Ordering::Acquire) {
+            match self.too_much(slot, most, &mut session) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    *self.ended.lock().unwrap() = Some(format!("after {} s {why}", began.elapsed().as_secs()));
+                    return;
+                }
+                // If PostgreSQL has ended, so has the slot.
+                Err(_) => session = None,
+            }
+            thread::sleep(SILENCE);
+        }
+    }
+
+    /// Why no more of the log is to be kept, if it is too much, and then it is not any more.
+    fn too_much(&self, slot: &str, most: u64, session: &mut Option<Session>) -> Result<Option<String>> {
+        let session = match session {
+            Some(session) => session,
+            none => none.insert(self.cluster.session()?),
+        };
+        // PostgreSQL keeps all since its last checkpoint in any case, so only what is older is kept for the new one.
+        let kept = "select greatest(pg_wal_lsn_diff(redo_lsn, restart_lsn), 0)::bigint \
+                    from pg_replication_slots, pg_control_checkpoint()";
+        let kept = session.one(&format!("{kept} where slot_name = '{slot}'"))?.parse::<u64>()?;
+        let room = room(&self.cluster.data.join("pg_wal"))?;
+        let why = if kept > most {
+            format!("the new server is so far behind that {} MiB of the log had to be kept for it", kept >> 20)
+        } else if room < most {
+            format!("only {} MiB are free on the disk where PostgreSQL has its log", room >> 20)
+        } else {
+            return Ok(None);
+        };
+        // The slot goes with the session that made it.
+        let end = "select count(pg_terminate_backend(active_pid)) from pg_replication_slots where slot_name";
+        session.one(&format!("{end} = '{slot}'"))?;
+        Ok(Some(why))
+    }
+
     /// Speaks with the new server, and calls it again whenever that ends, until all of it is over.
     fn speak(self: Arc<Self>) {
         while !self.over.load(Ordering::Acquire) {
