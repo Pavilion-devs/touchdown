@@ -21,7 +21,7 @@ lost = those(r"[1-9]\d* confirmed orders are lost|[1-9]\d* numbers were given tw
 orders = sum(int(number) for _, number in landings)
 def kills(virtax):
     """The kills that ended as they should, those that did not, and how many went well since."""
-    where = [test for test in tests if ("virtax-kills" in test["name"]) == virtax]
+    where = [test for test in tests if ("virtax-kills" in test["name"] or test["name"].startswith("follow-kills")) == virtax]
     ended = [(test["at"], line) for test in where for line in test.get("kills", [])]
     # The old server lost its power, and nobody served until a person decided. The test took that for right, but Touchdown could have known.
     waited = [(at, line) for at, line in ended if virtax and re.match(r"power .*: lost$", line)]
@@ -31,7 +31,7 @@ def kills(virtax):
 
 
 agents, virtax = kills(False), kills(True)
-assert (agents[1], virtax[1]) == (4, 5), "another kill went wrong, and the words below do not tell of it"
+assert (agents[1], virtax[1]) == (4, 6), "another kill went wrong, and the words below do not tell of it"
 same = [ok for _, ok, _ in those(r"^landing: .* (?:are|is) the same: |^this check compared nothing")]
 cuts = [ok for _, ok, _ in those(r"the copy starts, has all \d+ confirmed orders, database sound")]
 clean = [ok for _, ok, _ in those(r"^cut \d+: both filesystems clean, all confirmed writes there")]
@@ -42,7 +42,7 @@ rows = [
     ("Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power", f"{agents[0] + agents[1]:,} kills",
      f"{agents[0]:,} times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, {agents[2]:,} in a row were right"),
     ("The same with a whole landing on real Virtax, and the new machine too", f"{virtax[0] + virtax[1]} kills",
-     f"{virtax[0]} times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. " + (f"Since all three are mended, {virtax[2]} in a row were right" if virtax[2] > 1 else "All three are mended")),
+     f"{virtax[0]} times the same. Twice the receiver was gone, and Touchdown waited for it for two minutes, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. " + "All three are mended" + (f", and the last {virtax[2]} in a row were right" if virtax[2] > 1 else "")),
     ("The copy is compared with the disk byte by byte, while programs had written to it as fast as they could", f"{len(same)} times", f"{sum(same)} the same, {len(same) - sum(same)} not compared because of a mistake in our first test"),
     ("A copy is taken in the middle of all that, and checked", f"{len(clean) + len(cuts)} copies", f"All file systems clean, all confirmed writes there. {len(cuts)} of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test"),
 ]
@@ -50,10 +50,13 @@ measured = ["| What | How often | How it ended |", "| - | - | - |", *("| " + " |
 
 KINDS = [("Debian 12", r"^(rehearse|words-debian-12|agent-debian-12|old-address-debian-12$|kills)"), ("Debian 13", r"^(old-address|pause|words)-debian-13"), ("Ubuntu 22.04", r"^(old-address|pause)-ubuntu-22.04"),
          ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04(?!-lvm)"), ("Ubuntu 26.04", r"^(old-address|pause|words)-ubuntu-26.04"), ("Ubuntu Server 24.04 with LVM, as its own installer makes it", r"^(lvm|old-address-ubuntu-24.04-lvm)"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big-disk"), ("64 GiB, of which 22 MiB are written each second", r"^big-64"), ("A rented server at a hosting company in Amsterdam, over the internet", r"^internet")]
+# The new server's database follows the old one's before the landing, with `--follow`.
+SYSTEMS = "Debian 12", "Debian 13", "Ubuntu 22.04", "Ubuntu 24.04", "Ubuntu 26.04"
+FOLLOWING = [*((f"{system}, with `--follow`", rf"^follow-{system.lower().replace(' ', '-')}(-early)?$") for system in SYSTEMS), ("With `--follow`, and a database that writes 5 to 15 MB to its log each second", r"^follow-.*-busy$")]
 longest = {}  # for each kind and place: all its pauses
 PLACES = {"github": "At GitHub, in a virtual machine", "metal": "On a real server, with nothing in between", "boxd": "At boxd, in a machine inside a machine inside a machine"}
 pauses = ["| | " + " | ".join(PLACES.values()) + " |", "| - | - | - | - |"]
-for name, which in KINDS:
+for name, which in KINDS + FOLLOWING:
     found = {place: set() for place in PLACES}
     for test in tests:
         # A short pause counts for nothing if something else went wrong.
@@ -68,8 +71,10 @@ INTERNET, BUSY = KINDS[-1][0], KINDS[-2][0]
 LATE = {(52540350810, "words-debian-12"), (52650760750, "old-address-ubuntu-26.04"), (52663228046, "old-address-ubuntu-22.04")}
 late = {pause for test in tests if (test.get("run"), test["name"]) in LATE for pause in test["pauses"]}
 assert len(late) == 3
-github = set().union(*(found for (_, where), found in longest.items() if where == "github")) - late
-metal = set().union(*(found for (name, where), found in longest.items() if where == "metal" and name != BUSY))
+THESE = {name for name, _ in FOLLOWING}
+github = set().union(*(found for (name, where), found in longest.items() if where == "github" and name not in THESE)) - late
+metal = set().union(*(found for (name, where), found in longest.items() if where == "metal" and name not in {BUSY, *THESE}))
+quick, laden = ({where: set().union(*(found for (name, at), found in longest.items() if at == where and name in names)) for where in ("github", "metal")} for names in (THESE - {FOLLOWING[-1][0]}, {FOLLOWING[-1][0]}))
 rented = set().union(*(found for (name, where), found in longest.items() if where == "boxd" and name not in (INTERNET, BUSY)))
 far = [(test, int(found[1])) for test in tests if test["name"].startswith("internet") and all(check["ok"] for check in test["checks"]) for check in test["checks"] if (found := re.search(r"^all (\d+) orders that the old", check["what"]))]
 iron = {(at, number) for at, number in landings if at in {test["at"] for test in tests if test["of"] == "metal"}}
@@ -79,6 +84,7 @@ results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, h
     ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings)} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
     ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners, and {between(metal)} on a real server. Three more times it was {between(late)} at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
     ("On real hardware", f"{len(iron)} of these landings were on a rented server with no virtual machine under Virtax: **{between(metal)}** when nothing was broken on purpose, and none of {sum(int(number) for _, number in iron):,} confirmed orders lost. {struck} times we killed something in the middle, and each ended right."),
+    *([("With `--follow`", f"**{between(quick['github'])}** at GitHub, and {between(quick['metal'])} on the real server. That's for a server whose only data is in one PostgreSQL. When its disk was kept busy on purpose, it was up to {max(laden['github'] | laden['metal']):.1f} s.")] if quick["github"] and quick["metal"] and laden["metal"] else []),
     ("The worst pause", f"**{max(longest[BUSY, 'boxd']):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
     ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, 'boxd'])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),
     ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed three mistakes, all mended."),

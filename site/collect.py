@@ -19,6 +19,17 @@ MENDED = {
     "the new server should serve, and '' does": "The new server had been switched off just after the landing. Nothing was lost, and the old one rightly stayed closed. But `touchdown settle` said that the new one serves. The first time it had not looked at whether that one runs, and the second time that one was still on its way to being off. Now it goes by what the machine is wanted to be, and starts it again.",
     "touchdown does not end": "The receiver’s machine was gone, and something in between still answered for it. The old server served all the time, but Touchdown waited for more than two minutes and said nothing. Now it says so, and goes around.",
 }
+# The same for other checks: which test, how what it said begins, and what became of it. What a test says at its end, "not all of it went well", is about the one before.
+FOUND = [
+    (r"follow-.*-busy", ("no following: ", "why it no longer follows: "), "PostgreSQL keeps some of its log until its next checkpoint anyway, and we took that for log that is kept for the new server. So a busy one seemed too far behind, and would have landed the ordinary way. That part isn't counted any more."),
+    (r"follow-(debian|ubuntu)-[\d.]+$", "no following: ", "The first try. PostgreSQL would not let go of its log as we told it to, so it would have landed the ordinary way. It is told so in another way now."),
+    (r"follow-", "the new server: active", "The landing had gone well. The test looked for leftovers of the following before the new server had cleared them away, which takes it twelve seconds. It waits for that now."),
+    (r"follow-around", "it should go around: ", "The receiver could not be reached any more in the middle of a landing. The old server served, but the agent tried for two minutes to reach it, as it does while it copies. In a landing it gives up after ten seconds now."),
+    (r"follow-kills", "round 1, receiver after 17 ms: ", "The receiver was gone right as the landing began. The old server served, but the agent tried for two minutes to reach it, as it does while it copies. In a landing it gives up after ten seconds now."),
+    (r"follow-around", "1 slots, and these machines: ", "Nothing was wrong. The test expected two machines, and there have to be three: the receiver, the one that fits the copy, and the new server. It counts them by name now."),
+    (r"follow-", "the service that starts early", "The test had not begun yet. It asked the old server's PostgreSQL something right after starting it again, and that wasn't up yet. It waits for it now."),
+    (r"refused", "the rehearsal without an image: ", "This was the test: Virtax 0.1.29 remembers the registry's answer for five minutes, so it still got the image. The test waits for that now."),
+]
 # In these two runs e2fsck said "No such file or directory while trying to open /dev/loop2p1", as their logs show, and looked at nothing.
 UNOPENED = {52048666166, 52333736025}
 OF_NOTHING = "e3b0c44298fc1c14"  # how the hash of no data starts
@@ -74,6 +85,7 @@ for file in sorted(folder.glob("*/**/results.txt")) + sorted(own.glob("*/**/resu
             if unopened:
                 what = f"this copy was not checked, as there was no device for it for a moment, and the test said: {what}"
             why = "This was the test, and says nothing about the copy. It does not need such a device any more." if unopened else why_not or next((why for end, why in MENDED.items() if not well and re.match(r"round \d+, \w+ after \d+ ms: ", what) and what.endswith(end)), None)
+            why = next((why for test, begins, why in FOUND if not well and re.match(test, name) and what.startswith(begins)), why)
             checks.append({"ok": well, "what": what, **({"on": found[1]} if found[1] else {}), **({"mended": why} if why else {})})
             count[checks[-1]["ok"]] += 1
     part = "/".join(file.relative_to(top).parts[1:-1])
