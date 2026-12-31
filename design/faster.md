@@ -98,10 +98,13 @@ shop goes on. Every other server lands as today.
 
 ## Where we stopped, and why
 
-*31 December.* With `--follow` it's a bit more than half a second for which nobody is served. In 33 landings on five systems, at GitHub and on our rented server,
-Touchdown counted 0.3 to 2.2 s, and 0.6 s in the middle. The clients see more of it than Touchdown does: they went 0.5 to 2.5 s without an order, and
-0.8 s in the middle. No order was lost, and none was given twice. The 2.2 s were one landing with a very busy disk, and two more took 1.0 and 1.4 s, on
-Ubuntu 26.04, with the first two versions of that evening.
+*31 December.* With `--follow` it's a bit more than half a second for which nobody is served. In 34 landings on five systems, at GitHub and on our rented server,
+Touchdown counted 0.6 s in the middle, and 0.3 s at best. The clients see more of it than Touchdown does: 0.8 s without an order in the middle, and
+0.5 s at best. No order was lost, and none was given twice.
+
+It can be much more on a busy disk. In two landings on the rented server, where the old server, the new one and Virtax share two old SSDs that we kept busy on
+purpose, Touchdown counted 2.2 and 2.8 s, and the clients went 2.5 and 4.8 s without an order. In the second, they had also waited 4.8 s for
+that disk almost two minutes before the landing. And two landings of Ubuntu 26.04 took 1.0 and 1.4 s, with the first two versions of that evening.
 
 This is where that time goes, and what it would take to be without it:
 
@@ -111,7 +114,7 @@ This is where that time goes, and what it would take to be without it:
 | The old server writes a mark into its log, and the new one shows that it has it | up to 0.05 s | An order that somebody was told is confirmed is missing, and nobody notices |
 | The new database takes over: it begins its log anew, 16 MiB, and waits until they are on the disk | 0.06 to 0.20 s | The new server loses its power a minute later, and orders are gone that it had confirmed |
 | The other programs start, and Touchdown looks whether all is there that the old server had | 0.14 to 1.15 s | The old server is closed for good, and the shop on the new one does not run |
-| The new server can be reached, and Virtax opens it | 0.01 to 0.06 s, and on a busy disk up to 1.85 s | Nobody gets to it |
+| The new server can be reached, and Virtax opens it | 0.01 to 0.06 s, and on a busy disk up to 2.2 s | Nobody gets to it |
 
 **30 ms is less than the first, second and last of these take together.** They took 0.04 s at least, and 0.07 s in the middle. They make sure that one server serves,
 that only one does, and that it has every order, so none of them can go. Our model of 30 December got to 29 ms because
