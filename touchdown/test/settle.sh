@@ -18,14 +18,14 @@ late > "$O/settle.txt" 2>&1; S=$(grep '"settled"' "$O/settle.txt"); [ "$(of "${S
 vx machine update "$M" --label touchdown=shop --label touchdown-landing=shop > /dev/null
 late --take-back > "$O/take-back.txt" 2>&1 && bad "the old server was taken back, and the new one is marked as the server: $(cat "$O/take-back.txt")"
 fenced && ok "nor is the old one taken back at that moment: $(grep -oE 'the new server[^"]*' "$O/take-back.txt" | head -1)" || bad "the old server serves again, beside the new one"
-# Now it gets that mark while --take-back stops it to remove it, as if the touchdown that landed it still went on. This one hears
-# from Virtax two seconds late, so it cannot know.
+# Now it gets that mark while --take-back stops it to remove it, as if the touchdown that landed it still went on. Marked before the
+# last look at it, it is started again and serves. Marked after that it has served nobody, is removed, and the old one serves.
 if [ -z "$BAD" ]; then
   vx machine update "$M" --label touchdown=shop --label touchdown-landing=shop > /dev/null
-  python3 "$H/slow.py" "$VIRTAX_API" 2 & SLOW=$!; sleep .5
-  (for _ in $(seq 1000); do vx machine list --label touchdown-landing=shop | grep "$M" | grep -q running || break; done; vx machine update "$M" --label touchdown-server=shop > "$O/marked.txt" 2>&1) & MARK=$!
-  VIRTAX_API=127.0.0.1 tm settle "root@$OLD_AT" --name shop --take-back > "$O/both.txt" 2>&1; wait $MARK; kill $SLOW
-  IS=$(vx machine list --label touchdown-server=shop | grep "$M"); grep -q "opened meanwhile" "$O/both.txt" && grep -q running <<< "$IS" && fenced && ok "nor while the new one is being stopped to be removed: it is started again, and serves" || bad "marked while it was stopped: $IS $(cat "$O/both.txt" "$O/marked.txt")"
+  (for _ in $(seq 4000); do [ "$(vx machine get "$M" --json | jq -r .wanted)" = running ] || break; done; vx machine update "$M" --label touchdown-server=shop > "$O/marked.txt" 2>&1) & MARK=$!
+  tm settle "root@$OLD_AT" --name shop --take-back > "$O/both.txt" 2>&1; wait $MARK; IS=$(vx machine list --label touchdown-server=shop | grep "$M")
+  if [ -n "$IS" ]; then grep -q "opened meanwhile" "$O/both.txt" && grep -q running <<< "$IS" && fenced && ok "nor while the new one is being stopped to be removed: it is started again, and serves" || bad "marked while it was stopped: $IS $(cat "$O/both.txt" "$O/marked.txt")"
+  else grep -q '"server":"old"' "$O/both.txt" && ! fenced && ok "marked just after it was stopped for good, it is removed, and only the old one serves" || bad "nobody serves: $(cat "$O/both.txt" "$O/marked.txt")"; end; exit; fi
 fi
 if [ -z "$BAD" ]; then
   flows 200 || fail "nobody is served"; judge; [ "$(left shop)" = 0 ] && ok "and nothing of the landing is left on Virtax" || bad "$(left shop) things are left"

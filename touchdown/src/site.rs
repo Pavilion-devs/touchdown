@@ -442,16 +442,19 @@ pub async fn clear(client: &Client, name: &str) -> Result<usize> {
         hand_over(client, name, &server).await?;
     }
     let things = Things::of(client, name).await?;
-    // Before anything is given back.
-    for machine in things.machines.iter().filter(|machine| machine.labels.contains_key(LANDING)) {
-        stop_for_good(client, &machine.id).await?;
-    }
     // One that cannot be removed does not keep the rest from it.
     let mut why = Vec::new();
+    // Before anything is given back, as one that turns out to be the server needs all of it.
+    let (landing, rest): (Vec<_>, Vec<_>) =
+        things.machines.iter().partition(|machine| machine.labels.contains_key(LANDING));
+    for machine in landing {
+        stop_for_good(client, &machine.id).await?;
+        why.extend(client.machine(&machine.id).remove().await.err().map(|why| format!("a machine: {why}")));
+    }
     for port in &things.ports {
         why.extend(client.port(&port.id).release().await.err().map(|why| format!("a port: {why}")));
     }
-    for machine in &things.machines {
+    for machine in rest {
         let machine = client.machine(&machine.id);
         // It may have stopped by itself, and then this is refused.
         let _ = machine.stop().force().wait().await;
