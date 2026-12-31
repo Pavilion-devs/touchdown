@@ -28,6 +28,8 @@ FOUND = [
     (r"follow-kills", "round 1, receiver after 17 ms: ", "The receiver was gone right as the landing began. The old server served, but the agent tried for two minutes to reach it, as it does while it copies. In a landing it gives up after ten seconds now."),
     (r"follow-around", "1 slots, and these machines: ", "Nothing was wrong. The test expected two machines, and there have to be three: the receiver, the one that fits the copy, and the new server. It counts them by name now."),
     (r"follow-", "the service that starts early", "The test had not begun yet. It asked the old server's PostgreSQL something right after starting it again, and that wasn't up yet. It waits for it now."),
+    (r"follow-kills", "round 12, touchdown after 1409 ms: ", "The new server served, with every order. But `touchdown settle`, asked right after the kill, said that it knew of none. On a slow disk Virtax was still writing which machine the server is, and settle had looked for that just before, and for its older mark just after. Asked again it was right. It looks once more now."),
+    (r"settle$", ("settle: ", "the old server was taken back, ", "the old server serves again, "), "This ran with the version before the mistake was mended, on purpose, to see that the test finds it. In the half second in which Virtax writes which machine the server is, settle found none, and with --take-back it let the old one serve again."),
     (r"refused", "the rehearsal without an image: ", "This was the test: Virtax 0.1.29 remembers the registry's answer for five minutes, so it still got the image. The test waits for that now."),
 ]
 # In these two runs e2fsck said "No such file or directory while trying to open /dev/loop2p1", as their logs show, and looked at nothing.

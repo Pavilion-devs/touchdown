@@ -36,9 +36,9 @@ for n in $(seq "$ROUNDS"); do
   # Told in a shell of its own, as that ends when touchdown has just ended and nobody reads it any more. A receiver that is gone
   # before the agent was told to land is waited for as during the copy, which is two minutes.
   for _ in $(seq 2000); do kill -0 $T 2>/dev/null || break; grep -q '"event":"went_around"' "$O/events.txt" && (echo stop >&3) 2>/dev/null; sleep .1; done; kill -0 $T 2>/dev/null && fail "round $n, $what after $delay ms: touchdown does not end"; took=$(since "$t")
-  S=$(tm settle "root@$OLD_AT" --name "$N" 2> "$O/settle.err" | grep '"settled"'); end=$(of "${S:-{\}}" server)
+  tm settle "root@$OLD_AT" --name "$N" > "$O/settle.txt" 2> "$O/settle.err"; S=$(grep '"settled"' "$O/settle.txt"); end=$(of "${S:-{\}}" server)
   if [ "$end" != old ] && [ "$end" != new ]; then # only when the new machine is gone for good is somebody asked to decide
-    grep -q take-back "$O/settle.err" "$O/events.txt" || S=$(tm settle "root@$OLD_AT" --name "$N" 2>&1 | tail -1); end=lost; M=$(machine -server); [ -z "$M" ] || fail "round $n, $what after $delay ms: it does not settle: $S $(cat "$O/settle.err")"
+    grep -q take-back "$O/settle.err" "$O/events.txt" || S=$(tm settle "root@$OLD_AT" --name "$N" 2>&1 | tail -1); end=lost; M=$(machine -server); [ -z "$M" ] || fail "round $n, $what after $delay ms: it does not settle at once: $(cat "$O/settle.txt" "$O/settle.err") And then: $S"
   fi
   IS=; for _ in $(seq 60); do IS=$(who); [ -n "$IS" ] && break; sleep .5; done; sleep 1
   case $end in

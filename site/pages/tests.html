@@ -50,7 +50,7 @@ about: Every test run of Touchdown, those that failed too: random kills, landing
 </div>
 <script>
 const KINDS = [
-  ["Landings on real Virtax", /^(into-virtax|go-around|rehearse|pause|words|agent|company|lvm|big|internet|forks|refused|too-much)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
+  ["Landings on real Virtax", /^(into-virtax|go-around|settle|rehearse|pause|words|agent|company|lvm|big|internet|forks|refused|too-much)/, "A server that takes orders all the time is copied, rehearsed and landed on a Virtax cluster. No confirmed order may be missing, no number may come twice, and only one server may serve."],
   ["The old address after a landing", /^(old-address|way-on)/, "People who know nothing but the old address have to reach the new server, which has to see who they are."],
   ["Copying a server while it runs", /^live-server/, "Debian 12, Ubuntu 22.04 and Ubuntu 24.04 copy their own boot disk while a database writes to it. Since 27 December this includes the fence and the old address."],
   ["Disks that never stand still", /^busy-disk/, "Programs write to a disk as fast as they can, the link breaks, and the agent is killed. The copy has to be the same, bit for bit."],

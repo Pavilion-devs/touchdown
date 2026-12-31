@@ -94,6 +94,7 @@ This installs Virtax 0.1.27. That version [can't be installed on a boxd machine]
 | `into-virtax.sh`, `rehearse.sh` | A landing from start to end, and a server that lacks things until they're put right |
 | `old-address.sh` | People who know only the old address, on five systems, also with containers |
 | `go-around.sh`, `kills.sh` | Landings that are called off, cut off or killed at a random moment |
+| `settle.sh` | Asked how a landing ended, in the half second in which Virtax still writes it down |
 | `company.sh` | The company's server |
 | `words.sh`, `agent.sh` | A move as a person sees it, and one by a coding agent |
 | `refused.sh` | Docker Hub refuses the image that our machines start from |
