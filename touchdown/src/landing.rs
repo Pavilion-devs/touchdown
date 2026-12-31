@@ -478,11 +478,23 @@ pub async fn settle(
         bail!("the old server was closed by the move called {by}, so `--name {by}` finds out how that ended");
     }
     let there = !client.machines().list().label(site::LANDING, name).await?.is_empty();
+    // Virtax still does what a `touchdown` asked for that is gone. So the machine may have become the server since the first
+    // look, and then it is not one that lands any more. Asked in this order, it cannot be missed.
+    if !there && let Some(machine) = site::server(client, site::SERVER, name).await? {
+        ensure!(
+            !take_back,
+            "the new server was opened just now and serves. Remove it first, if the old one is to take over again"
+        );
+        return landed(machine).await;
+    }
     let mut things = 0;
     match how {
         How::Stays => {}
         How::Moved(_) if there && !take_back => {
-            let machine = site::server(client, site::LANDING, name).await?.context("the new server is gone")?;
+            let machine = match site::server(client, site::LANDING, name).await? {
+                Some(machine) => machine,
+                None => site::server(client, site::SERVER, name).await?.context("the new server is gone")?,
+            };
             return landed(machine).await;
         }
         How::Moved(_) | How::Unsure(_) if there => {

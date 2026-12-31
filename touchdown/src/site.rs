@@ -431,6 +431,16 @@ pub async fn clear(client: &Client, name: &str) -> Result<usize> {
         hand_over(client, name, &server).await?;
     }
     let things = Things::of(client, name).await?;
+    // A `touchdown` that still lands may have made it the server since it was listed. So it is stopped first, and looked at
+    // again before anything is given back: what is stopped and not marked by then has served nobody.
+    for machine in things.machines.iter().filter(|machine| machine.labels.contains_key(LANDING)) {
+        let _ = client.machine(&machine.id).stop().force().wait().await;
+        let now = client.machine(&machine.id).get().await.context("whether the new server was opened meanwhile")?;
+        if now.labels.contains_key(SERVER) {
+            start(client, &machine.id).await?;
+            bail!("the new server was opened meanwhile, and `touchdown settle` finds out how that ended");
+        }
+    }
     // One that cannot be removed does not keep the rest from it.
     let mut why = Vec::new();
     for port in &things.ports {
