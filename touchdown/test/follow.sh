@@ -2,7 +2,13 @@
 # Lands a server on real Virtax whose new one starts before the landing, and has its database follow the old one's.   follow.sh BIN_DIR OUT_DIR SYSTEM
 # Eight visitors order without a pause. Before the landing a file changes, and that is noticed.
 SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
-own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop; clients
+own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
+# One that starts with whatever a start goes for, by no other name than that, and wants to write to the database. And the database
+# listens at the old address, which the new server has as one of its own.
+old "set -e; cd /; echo \"listen_addresses = 'localhost, $OLD_AT'\" >> \$(ls /etc/postgresql/*/main/postgresql.conf); systemctl restart postgresql; su postgres -c \"psql -qc 'create table starts (at timestamptz default now())'\"
+  printf '[Unit]\nAfter=postgresql.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nUser=postgres\nExecStart=/usr/bin/psql -qc \"insert into starts default values\"\n[Install]\nWantedBy=default.target\n' > /etc/systemd/system/early.service
+  systemctl enable -q --now early; systemctl restart shop; sync" || fail "the service that starts early"
+clients
 say "== $SYSTEM, Linux $(old uname -r), PostgreSQL $(old 'ls /usr/lib/postgresql')"
 follows(){ E=$(event "$1" "$2" "${3:-1}") || fail "no $1: $(tail -3 "$O/events.txt")"; }
 slots(){ old "cd /; su postgres -c \"psql -qAtc 'select count(*) from pg_replication_slots'\""; }
@@ -20,6 +26,7 @@ V=$(event way_on 30) || fail "nobody is passed on: $(grep no_way_on "$O/events.t
 flows 200 || fail "nobody who comes to the old address is served: $(tail -3 "$O/clients.txt")"; ok "visitors go on by the old address, and the longest wait was $(w=$(grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1); echo "${w:-less than 1}") s"
 sleep 5; judge
 S=$(new 'systemctl is-active multi-user.target; cd /; su postgres -c "psql -qAtc \"select pg_is_in_recovery()\""; ls -d /etc/systemd/system/touchdown-follow* /etc/touchdown/follow.json /run/touchdown-follow /var/lib/postgresql/*/main/standby.signal 2> /dev/null; cat /srv/note'); [ "$S" = $'active\nf\na note' ] && ok "the new server started all it has, and nothing of the following is left on it" || bad "the new server: $S"
+S=$(new "systemctl is-active early; cd /; su postgres -c \"psql -qAtc 'select count(*) from starts'\"; ss -Hltn 'sport = :5432' | grep -c '$OLD_AT:'; systemctl is-active default.target"); [ "$S" = $'active\n2\n1\nactive' ] && ok "what starts with the default target started once and with the whole system, and the database listens at the old address" || bad "what starts with the default target: $S"
 N=$(new "cd /; su postgres -c \"psql -qAtc 'select max(id) - count(*) from orders'\""); say "      numbers of orders that nobody got: $N"
 new 'systemctl reboot' 2> /dev/null; sleep 5; flows 1200 && ok "after another start it serves as before" || fail "after another start nobody is served"; judge
 end

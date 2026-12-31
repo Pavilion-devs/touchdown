@@ -63,8 +63,8 @@ pub enum Ended {
 
 enum Fenced {
     Yes,
-    /// It goes on, and so does the agent.
-    No,
+    /// It goes on, and so does the agent. With why.
+    No(String),
     /// It goes on, but the connection was lost.
     Lost(String),
     /// It was started again in the middle, and is closed until somebody tells it how this ended. With whose fence that is.
@@ -113,13 +113,16 @@ impl Landing<'_> {
                         Err(why) => Ended::Unsettled(format!("the old server is fenced, and then: {why:#}")),
                     };
                 }
-                Fenced::No => ("the old server had gone on by itself, as it was held for too long".to_owned(), true),
+                Fenced::No(why) => (why, true),
                 Fenced::Lost(why) => (why, false),
                 Fenced::Unsure(why, of) => return self.back_to_the_old(why, &of, waiting).await,
                 Fenced::Unknown(why) => return Ended::Unsettled(why),
             },
         };
         self.remove(waiting).await;
+        // If it did not come to asking that one.
+        let follower = self.follower.take();
+        self.remove(follower).await;
         Ended::WentAround { why, agent }
     }
 
@@ -388,15 +391,17 @@ impl Landing<'_> {
             loop {
                 let event = agent.next().await?.context("the agent ended without an answer")?;
                 match event["event"].as_str() {
-                    Some("fenced") => return anyhow::Ok(true),
-                    Some("thawed") => return Ok(false),
+                    Some("fenced") => return anyhow::Ok(Fenced::Yes),
+                    Some("thawed") => {
+                        let why = "the old server had gone on by itself, as it was held for too long";
+                        return Ok(Fenced::No(event["why"].as_str().unwrap_or(why).to_owned()));
+                    }
                     _ => {}
                 }
             }
         };
         let why = match tokio::time::timeout(ANSWERS, answered).await {
-            Ok(Ok(true)) => return Fenced::Yes,
-            Ok(Ok(false)) => return Fenced::No,
+            Ok(Ok(fenced)) => return fenced,
             Ok(Err(why)) => why,
             Err(_) => anyhow!("the agent does not answer"),
         };

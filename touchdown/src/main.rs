@@ -544,6 +544,8 @@ struct Rehearsals {
     network: Option<NetworkId>,
     /// The new server, when it starts before the landing.
     follower: Follower,
+    /// Whether the agent says that this could take over in a moment.
+    near: bool,
 }
 
 /// The new server that starts before the landing, as its database follows the old one's.
@@ -553,8 +555,6 @@ enum Follower {
     Wanted,
     Starts(JoinHandle<Result<Waiting>>),
     There(Box<Waiting>),
-    /// The agent says that it could take over in a moment.
-    Near(Box<Waiting>),
 }
 
 impl Rehearsals {
@@ -575,6 +575,7 @@ impl Rehearsals {
             passed: None,
             network: None,
             follower: Follower::None,
+            near: false,
         }
     }
 
@@ -582,6 +583,7 @@ impl Rehearsals {
     fn start_to_follow(&mut self, disk: DiskId) {
         let (hangar, passed) = (self.hangar.clone(), self.passed.clone());
         let (name, wishes) = (self.name.clone(), self.wishes.clone());
+        self.near = false;
         self.follower = Follower::Starts(tokio::spawn(async move {
             let hangar = hangar.lock().await;
             let (Some(hangar), Some(passed)) = (hangar.as_ref(), passed) else { bail!("no rehearsal passed") };
@@ -620,12 +622,15 @@ impl Rehearsals {
 
     /// Removes the new server that started before the landing, if there is one. The agent is told so when there is any.
     async fn without_follower(&mut self, agent: &mut Agent) -> Result<()> {
+        if matches!(self.follower, Follower::Starts(_) | Follower::There(_)) {
+            agent.order("unfollow").await?;
+        }
         if matches!(self.follower, Follower::Starts(_)) {
+            // One that cannot start is gone by then.
             let _ = self.follower_starts().await;
         }
         match std::mem::replace(&mut self.follower, Follower::None) {
-            Follower::There(waiting) | Follower::Near(waiting) => {
-                agent.order("unfollow").await?;
+            Follower::There(waiting) => {
                 waiting.remove().await.context("removing the new server that was there before the landing")
             }
             _ => Ok(()),
@@ -807,10 +812,7 @@ async fn fly(
                 } else if event["event"] == "not_following" {
                     rehearsals.without_follower(&mut agent).await?;
                 } else if event["event"] == "following" {
-                    rehearsals.follower = match std::mem::replace(&mut rehearsals.follower, Follower::None) {
-                        Follower::There(waiting) => Follower::Near(waiting),
-                        other => other,
-                    };
+                    rehearsals.near = true;
                 }
                 if event["event"] == "found" {
                     // This is what the agent holds the disk against before a landing, and not what was found before the copy.
@@ -869,7 +871,7 @@ async fn fly(
                     ["land"] if next.is_none() && !held && rehearsals.now.is_none() => {
                         options.say(&ordered(&order));
                         let follower = match std::mem::replace(&mut rehearsals.follower, Follower::None) {
-                            Follower::Near(waiting) => Some(*waiting),
+                            Follower::There(waiting) if rehearsals.near => Some(*waiting),
                             other => {
                                 rehearsals.follower = other;
                                 rehearsals.without_follower(&mut agent).await?;
@@ -975,6 +977,9 @@ async fn land(
 ) -> Result<Ended> {
     let hangar = rehearsals.hangar.lock().await;
     let (Some(hangar), Some(passed)) = (hangar.as_ref(), &rehearsals.passed) else {
+        if let Some(follower) = follower {
+            follower.remove().await.context("removing the new server that was there before the landing")?;
+        }
         let why = "a landing needs a rehearsal that passed, with all fixes in it".to_owned();
         return Ok(Ended::WentAround { why, agent: true });
     };

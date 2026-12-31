@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,6 +32,9 @@ use crate::serial;
 pub const SOCKETS: &str = "/run/touchdown-follow";
 /// As long as this is there, a start of the system goes no further than to the database. It is gone with the next start.
 pub const FIRST: &str = "/run/systemd/system.control/default.target";
+/// What would start with it, by whatever name it goes, and is not to yet.
+pub const NOT_YET: [&str; 2] =
+    ["/run/systemd/system.control/default.target.wants", "/run/systemd/system.control/default.target.requires"];
 /// How often the agent hears how far this one is.
 const BEAT: Duration = Duration::from_millis(500);
 /// How long the rest of the log may take. The old server has been closed since before that.
@@ -51,15 +54,22 @@ struct Line {
     over: AtomicBool,
     /// The way to the agent, while there is one.
     out: Mutex<Option<TcpStream>>,
-    /// The PostgreSQL here that asks for the log.
-    database: Mutex<Option<UnixStream>>,
+    /// The PostgreSQL here that asks for the log, and in which call.
+    database: Mutex<Option<(u32, UnixStream)>>,
+    calls: AtomicU32,
+}
+
+/// Where the old server's log ends.
+struct End {
+    /// Up to where it has to be here. What is there may be half of something that nobody was told of.
+    all: String,
+    /// The end of the last thing that was written. Before it is all that anybody was told of.
+    last: String,
 }
 
 /// Comes back when this server has taken over, and all else is on its way.
 pub fn follow(path: &str) -> Result<Value> {
     let settings: Settings = serde_json::from_slice(&fs::read(path).context(path.to_owned())?)?;
-    // It was read, and any other start of this server is to be a whole one.
-    let _ = fs::remove_file(FIRST);
     fs::create_dir_all(SOCKETS)?;
     let socket = Path::new(SOCKETS).join(".s.PGSQL.5432");
     let _ = fs::remove_file(&socket);
@@ -80,7 +90,7 @@ pub fn follow(path: &str) -> Result<Value> {
                 thread::sleep(Duration::from_millis(200));
             }
         });
-        let end: String = end.recv()?;
+        let end: End = end.recv()?;
         let began = Instant::now();
         let taken = take_over(&settings, &end).context("PostgreSQL did not take over");
         let said = match &taken {
@@ -105,9 +115,22 @@ fn session(cluster: &str) -> Result<Session> {
     Ok(own.session()?)
 }
 
+/// Any other start of this server is to be a whole one, and so is the rest of this one.
+fn no_longer_first() -> Result<()> {
+    let _ = fs::remove_file(FIRST);
+    for folder in NOT_YET {
+        let _ = fs::remove_dir_all(folder);
+    }
+    // Now, as nobody waits for it yet.
+    let ran = Command::new("systemctl").arg("daemon-reload").output()?;
+    ensure!(ran.status.success(), "systemctl daemon-reload: {}", String::from_utf8_lossy(&ran.stderr).trim());
+    Ok(())
+}
+
 /// Has PostgreSQL take over as soon as it has the log up to `end`, and starts everything else.
-fn take_over(settings: &Settings, end: &str) -> Result<()> {
-    let ends = place(end).with_context(|| format!("{end} is no place in a log"))?;
+fn take_over(settings: &Settings, end: &End) -> Result<()> {
+    let at = |end: &str| place(end).with_context(|| format!("{end} is no place in a log"));
+    let (all, last) = (at(&end.all)?, at(&end.last)?);
     let mut session = session(&settings.cluster)?;
     let began = Instant::now();
     let mut until = |what: &str, question: &str, there: &dyn Fn(&str) -> bool| loop {
@@ -119,12 +142,14 @@ fn take_over(settings: &Settings, end: &str) -> Result<()> {
         thread::sleep(Duration::from_millis(1));
     };
     // What it has is on its disk. It does not have to have worked through it, as it does so before it takes over.
-    let has = |answer: &str| place(answer).is_some_and(|has| has >= ends);
+    let has = |answer: &str| place(answer).is_some_and(|has| has >= all);
     until("the log up to its end", "select coalesce(pg_last_wal_receive_lsn()::text, '')", &has)?;
     // Its own way to wait for that looks only ten times a second.
     until("the word to take over", "select pg_promote(false)", &|answer| answer == "t")?;
     until("the end of following", "select pg_is_in_recovery()", &|answer| answer == "f")?;
-    until("a log that goes on after that end", "select pg_current_wal_lsn()", &has)?;
+    // This stays as it was at that moment, and says what the database has really taken in.
+    let did = session.one("select coalesce(pg_last_wal_replay_lsn()::text, '')")?;
+    ensure!(place(&did).is_some_and(|did| did >= last), "it took in the log up to {did} only, and not to {}", end.last);
     let ran = Command::new("systemctl").args(["start", "--no-block", &settings.target]).output()?;
     ensure!(ran.status.success(), "the start of all else: {}", String::from_utf8_lossy(&ran.stderr).trim());
     Ok(())
@@ -133,7 +158,7 @@ fn take_over(settings: &Settings, end: &str) -> Result<()> {
 impl Line {
     /// Speaks with the agent until the line breaks. It says once where the log ends, for this one to take over there. The
     /// line stays then, as the last of the log may still be on its way.
-    fn call(&self, to: &Place, ends: &mpsc::Sender<String>) -> Result<()> {
+    fn call(&self, to: &Place, ends: &mpsc::Sender<End>) -> Result<()> {
         let stream = TcpStream::connect_timeout(&to.at, Duration::from_secs(2))?;
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -144,19 +169,20 @@ impl Line {
         *self.out.lock().unwrap() = Some(stream);
         loop {
             match follow::read(&mut from)? {
-                Message::Bytes(bytes) => {
-                    let to = self.database.lock().unwrap().as_ref().and_then(|to| to.try_clone().ok());
+                Message::Bytes(call, bytes) => {
+                    let to = self.database.lock().unwrap();
+                    let to = to.as_ref().filter(|(own, _)| *own == call).and_then(|(_, to)| to.try_clone().ok());
                     // If it is gone, the agent is told so already.
                     let _ = to.map(|mut to| to.write_all(&bytes));
                 }
-                Message::End => self.end_database(),
+                Message::End(call) => self.end_call(call),
                 Message::Word(word) => {
                     let word: Value = serde_json::from_slice(&word)?;
-                    if let Some(end) = word["take"].as_str() {
-                        ends.send(end.to_owned())?;
+                    if let (Some(all), Some(last)) = (word["take"].as_str(), word["last"].as_str()) {
+                        ends.send(End { all: all.to_owned(), last: last.to_owned() })?;
                     }
                 }
-                Message::Call => bail!("the agent calls nobody here"),
+                Message::Call(_) => bail!("the agent calls nobody here"),
             }
         }
     }
@@ -170,17 +196,18 @@ impl Line {
                 }
                 let Ok(mut from) = stream.try_clone() else { continue };
                 self.end_database();
-                *self.database.lock().unwrap() = Some(stream);
-                let called = self.write(&Message::Call);
+                let call = self.calls.fetch_add(1, Ordering::Relaxed);
+                *self.database.lock().unwrap() = Some((call, stream));
+                let called = self.write(&Message::Call(call));
                 scope.spawn(move || {
                     let mut bytes = vec![0; 64 << 10];
                     while called.is_ok()
                         && let Ok(some @ 1..) = from.read(&mut bytes)
-                        && self.write(&Message::Bytes(bytes[..some].to_vec())).is_ok()
+                        && self.write(&Message::Bytes(call, bytes[..some].to_vec())).is_ok()
                     {}
                     // Without this it would wait for an answer that nobody gives.
                     let _ = from.shutdown(Shutdown::Both);
-                    let _ = self.write(&Message::End);
+                    let _ = self.write(&Message::End(call));
                 });
             }
         });
@@ -192,9 +219,15 @@ impl Line {
             coalesce(pg_last_wal_replay_lsn()::text, ''), \
             exists (select from pg_stat_wal_receiver where status = 'streaming')";
         let mut asked: Option<Session> = None;
+        let mut first = true;
         while !self.over.load(Ordering::Acquire) {
             // It lets nobody in before it has worked through what its disk had at first.
             let far = asked.take().map_or_else(|| session(cluster), Ok).and_then(|mut session| {
+                // The start as far as the database is over with this, and before the agent hears that it could take over.
+                if first {
+                    no_longer_first()?;
+                    first = false;
+                }
                 let far = session.ask(HOW_FAR)?.pop().context("no answer")?;
                 asked = Some(session);
                 Ok(far)
@@ -218,7 +251,14 @@ impl Line {
     }
 
     fn end_database(&self) {
-        if let Some(database) = self.database.lock().unwrap().take() {
+        if let Some((_, database)) = self.database.lock().unwrap().take() {
+            let _ = database.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// The same, if it is still this call.
+    fn end_call(&self, call: u32) {
+        if let Some((_, database)) = self.database.lock().unwrap().take_if(|(own, _)| *own == call) {
             let _ = database.shutdown(Shutdown::Both);
         }
     }

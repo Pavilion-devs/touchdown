@@ -114,6 +114,8 @@ pub struct Known {
 pub struct Fitted {
     pub changes: Vec<String>,
     pub known: Known,
+    /// The units that a start of the server goes for by no other name than that, if it has two starts at first.
+    pub not_yet: Vec<String>,
     /// What it was spent on.
     pub took: Vec<Step>,
 }
@@ -533,7 +535,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     }
     fs::create_dir_all(format!("{OURS}/before"))?;
     let mut clock = Clock::start();
-    let mut changes = Vec::new();
+    let (mut changes, mut not_yet) = (Vec::new(), Vec::new());
     let place = |what: &str| placed(order, what);
     let table = read("/etc/fstab");
     let words = table.lines().filter(|line| !line.trim_start().starts_with('#')).map(str::split_whitespace);
@@ -570,7 +572,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
             let quick = postgresql(&order.facts, &mut changes)?;
             if order.follows {
                 ensure!(quick, "PostgreSQL is not started here as Debian and Ubuntu do it");
-                follows(order, &mut changes)?;
+                not_yet = follows(order, &mut changes)?;
             }
         }
     }
@@ -598,7 +600,7 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
     }
     write(FITTED, &order.id, 0o644)?;
     clock.step("report");
-    Ok(Fitted { changes, known, took: clock.1 })
+    Ok(Fitted { changes, known, not_yet, took: clock.1 })
 }
 
 /// `/dev/disk/by-uuid/x` is another way to write `UUID=x`.
@@ -854,8 +856,8 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<bool> {
 }
 
 /// Has the copy's first start go only as far as its database, which follows the old server's until that is closed. `follow.rs`
-/// has the rest.
-fn follows(order: &Order, changes: &mut Vec<String>) -> Result<()> {
+/// has the rest. Answers which units are not to start with that.
+fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let place = order.follow.clone().context("nobody said where the old server's database can be heard")?;
     let mut clusters = order.facts.units.iter().filter(|unit| unit.state == State::Runs);
     let cluster = clusters.find_map(|unit| unit.name.strip_prefix("postgresql@")?.strip_suffix(".service"));
@@ -876,9 +878,13 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<()> {
     let start = "--skip-systemctl-redirect \"$1\" start";
     let text = read(script);
     ensure!(text.contains(start), "our own script for PostgreSQL has changed");
+    // Somebody may have brought it back from a backup once, up to a certain moment.
+    let to_the_end =
+        ["", "_lsn", "_name", "_time", "_xid"].map(|what| format!("-c recovery_target{what}=''")).join(" ");
     let words = format!(
         "-o \"-c primary_conninfo='host={SOCKETS} port=5432 user={user}' -c primary_slot_name='' -c restore_command='' \
-         -c hot_standby=on -c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms\""
+         -c hot_standby=on -c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms {to_the_end} \
+         -c recovery_target_timeline=latest\""
     );
     write(script, text.replace(start, &format!("--skip-systemctl-redirect {words} \"$1\" start")), 0o755)?;
 
@@ -894,7 +900,12 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<()> {
     write(&format!("/etc/systemd/system/{unit}"), text, 0o644)?;
     // Whichever of these sets up the network, as nothing else of the start is there to ask for it.
     let networks = ["systemd-networkd.service", "networking.service", "NetworkManager.service"];
-    let networks = networks.into_iter().filter(|unit| starts(unit)).collect::<Vec<_>>().join(" ");
+    let mut networks: Vec<String> = networks.into_iter().filter(|unit| starts(unit)).map(str::to_owned).collect();
+    // The database may listen at the old address.
+    let ours =
+        fs::read_dir("/etc/systemd/system")?.flatten().map(|file| file.file_name().to_string_lossy().into_owned());
+    networks.extend(ours.filter(|unit| unit.starts_with("touchdown-address-")));
+    let networks = networks.join(" ");
     // That it comes before the rest changes nothing. But so systemd reads all the units that are to follow already now.
     let text = format!(
         "[Unit]\nDescription=As far as this server starts before it takes the place of another\nRequires=sysinit.target\n\
@@ -902,7 +913,12 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<()> {
     );
     write(&format!("/etc/systemd/system/{target}"), text, 0o644)?;
     changes.push(format!("the PostgreSQL {cluster} follows that of the old server until it takes over"));
-    Ok(())
+    let with_any = ["/etc", "/usr/lib", "/lib"]
+        .iter()
+        .flat_map(|folder| ["wants", "requires"].map(|how| format!("{folder}/systemd/system/default.target.{how}")))
+        .flat_map(|folder| fs::read_dir(folder).into_iter().flatten().flatten())
+        .map(|file| file.file_name().to_string_lossy().into_owned());
+    Ok(with_any.collect::<BTreeSet<_>>().into_iter().collect())
 }
 
 /// Virtax's disks need drivers that a server on other disks may have left out of its start-up image. Answers the images

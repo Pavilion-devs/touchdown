@@ -200,12 +200,19 @@ fn start(words: &[String]) -> Result<Infallible> {
 
 /// Has the server's own start, which comes next, go for that and no more. This is where systemd looks first, and it is gone
 /// with the next start.
-fn only_as_far_as_the_database() -> Result<()> {
+fn only_as_far_as_the_database(not_yet: &[String]) -> Result<()> {
     let mounts = fs::read_to_string("/proc/mounts")?;
     let goes_along = mounts.lines().any(|line| line.split(' ').nth(1) == Some("/run"));
     ensure!(goes_along, "this server's start-up image keeps nothing for the server that starts from it");
     fs::create_dir_all(Path::new(follow::FIRST).parent().context("no folder")?)?;
     symlink(format!("/etc/systemd/system/{}", fit::FOLLOW[0]), follow::FIRST)?;
+    // systemd asks for these by the name that all starts go for, whatever that leads to.
+    for folder in follow::NOT_YET {
+        fs::create_dir_all(folder)?;
+        for unit in not_yet {
+            symlink("/dev/null", Path::new(folder).join(unit))?;
+        }
+    }
     Ok(())
 }
 
@@ -245,13 +252,15 @@ fn take_on() -> Result<fit::Opened> {
     let began = Instant::now();
     let mut order: fit::Order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
     order.follows = disk == FOLLOWS;
-    if order.follows {
-        only_as_far_as_the_database()?;
-    }
     let copy = fit::Opened::open(disk, &order)?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
     if !copy.is_fitted(&order)? {
+        let follows = order.follows;
         let fitted = copy.fit(order)?;
+        // Not with any later start of it.
+        if follows {
+            only_as_far_as_the_database(&fitted.not_yet)?;
+        }
         let seconds = began.elapsed().as_secs_f32();
         // Briefly, as everyone waits for this, and a serial port is slow.
         let said = json!({"event": "fitted", "changes": fitted.changes.len(), "took": fitted.took, "memory": memory,

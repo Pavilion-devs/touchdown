@@ -11,6 +11,9 @@ use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use touchdown_wire::FENCE;
@@ -31,23 +34,26 @@ const CHANGES: u64 = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x4000_0000
 const FOLDER_AND_NAME: u8 = 2;
 
 pub struct Watch {
+    server: Server,
+    data: PathBuf,
+    seen: Arc<Mutex<Seen>>,
+}
+
+/// What is known of the changes until now. A thread of its own asks for them, so that they do not pile up in the kernel.
+struct Seen {
     from: File,
     /// A way into each filesystem, by the number that the kernel gives it.
     ways: HashMap<[u8; 8], File>,
     /// The folders that were seen before, by what the kernel calls them.
-    folders: HashMap<Vec<u8>, Option<PathBuf>>,
+    folders: HashMap<Vec<u8>, PathBuf>,
     /// The database's own.
     data: PathBuf,
-    changed: Option<PathBuf>,
+    /// Why the database is no longer all that there is to hear of.
+    changed: Option<String>,
 }
 
 impl Watch {
     pub fn begin(server: &Server, data: &Path) -> Result<Self> {
-        let mounts = fs::read_to_string("/proc/self/mounts")?;
-        ensure!(
-            !mounts.lines().any(|line| line.split(' ').nth(2) == Some("overlay")),
-            "there are containers on this server, and what changes in them is not seen"
-        );
         let how = FAN_CLOEXEC | FAN_NONBLOCK | FAN_UNLIMITED_QUEUE | FAN_REPORT_DIR_FID | FAN_REPORT_NAME;
         // SAFETY: plain numbers.
         let from = unsafe { libc::syscall(libc::SYS_fanotify_init, how, libc::O_RDONLY) };
@@ -68,60 +74,104 @@ impl Watch {
                     std::ptr::null::<libc::c_char>(),
                 )
             };
-            // The one that the firmware reads has no such numbers, and is written to by nobody but updates of the system,
-            // which change other files too.
+            // The one that the firmware reads may have no such numbers, and is written to by nobody but updates of the
+            // system, which change other files too.
             if marked != 0 && !mount.freezes {
                 continue;
             }
             ensure!(marked == 0, "the kernel does not watch {}: {}", mount.at.display(), io::Error::last_os_error());
             ways.insert(number(&way)?, way);
         }
-        let watch = Self { from, ways, folders: HashMap::new(), data: data.to_owned(), changed: None };
-        if let Some((program, path)) = shares(server, data)? {
-            bail!("{program} writes to {} by way of memory, which is not seen", path.display());
-        }
+        let seen = Seen { from, ways, folders: HashMap::new(), data: data.to_owned(), changed: None };
+        let seen = Arc::new(Mutex::new(seen));
+        let asks = Arc::downgrade(&seen);
+        thread::spawn(move || {
+            while let Some(seen) = asks.upgrade() {
+                seen.lock().unwrap().hear();
+                drop(seen);
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let watch = Self { server: server.clone(), data: data.to_owned(), seen };
+        watch.look_again()?;
         Ok(watch)
     }
 
     /// Fails when something changed since this began that the database does not tell of.
-    pub fn check(&mut self) -> Result<()> {
-        let mut bytes = vec![0; 256 << 10];
+    pub fn check(&self) -> Result<()> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.hear();
+        match &seen.changed {
+            Some(why) => bail!("{why}"),
+            None => Ok(()),
+        }
+    }
+
+    /// Fails when somebody is there whose changes the kernel does not tell of. That they came is not told either.
+    pub fn look_again(&self) -> Result<()> {
+        if let Some(what) = contained()? {
+            bail!("there are containers on this server ({what}), and what changes in them is not seen");
+        }
+        if let Some((program, path)) = shares(&self.server, &self.data)? {
+            bail!("{program} writes to {} by way of memory, which is not seen", path.display());
+        }
+        self.check()
+    }
+}
+
+impl Seen {
+    /// Takes in all that the kernel has to tell at this moment.
+    fn hear(&mut self) {
         while self.changed.is_none() {
-            let some = match self.from.read(&mut bytes) {
-                Err(why) if why.kind() == io::ErrorKind::WouldBlock => break,
-                Err(why) if why.kind() == io::ErrorKind::Interrupted => continue,
-                read => read.context("hearing which files change")?,
-            };
-            let mut rest = &bytes[..some];
-            while let Some((event, after)) = event(rest) {
-                rest = after;
-                if event.mask & FAN_Q_OVERFLOW != 0 {
-                    bail!("more files changed than the kernel could tell of");
-                }
-                for (of, handle, name) in event.places() {
-                    let Some(folder) = self.folder(of, handle)? else { continue };
-                    let path = if name == b"." { folder } else { folder.join(OsStr::from_bytes(name)) };
-                    if !allowed(&path, &self.data) {
-                        self.changed.get_or_insert(path);
-                    }
+            match self.hear_some() {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(why) => self.changed = Some(format!("{why:#}")),
+            }
+        }
+    }
+
+    fn hear_some(&mut self) -> Result<bool> {
+        // For numbers of 64 bits.
+        let mut bytes = vec![0_u64; 32 << 10];
+        // SAFETY: the same memory as plain bytes, and borrowed for as long as they are.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u8>(), bytes.len() * 8) };
+        let some = match self.from.read(bytes) {
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(why) if why.kind() == io::ErrorKind::Interrupted => return Ok(true),
+            read => read.context("hearing which files change")?,
+        };
+        let mut rest = &bytes[..some];
+        while let Some((event, after)) = event(rest) {
+            rest = after;
+            if event.mask & FAN_Q_OVERFLOW != 0 {
+                bail!("more files changed than the kernel could tell of");
+            }
+            let places = event.places();
+            ensure!(!places.is_empty(), "a file changed, and the kernel does not say which");
+            for (of, handle, name) in places {
+                let Some(folder) = self.folder(of, handle)? else { continue };
+                let path = if name == b"." { folder } else { folder.join(OsStr::from_bytes(name)) };
+                if !allowed(&path, &self.data) {
+                    bail!(
+                        "{} changed on the old server, which only a landing with a last cut takes along",
+                        path.display()
+                    );
                 }
             }
         }
-        if let Some(path) = &self.changed {
-            bail!("{} changed on the old server, which only a landing with a last cut takes along", path.display());
-        }
-        Ok(())
+        Ok(true)
     }
 
     /// Where a folder is. None when it is gone, which its own folder told of.
     fn folder(&mut self, of: [u8; 8], handle: &[u8]) -> Result<Option<PathBuf>> {
         let key = [&of, handle].concat();
         if let Some(known) = self.folders.get(&key) {
-            return Ok(known.clone());
+            return Ok(Some(known.clone()));
         }
         let way = self.ways.get(&of).context("a file changed on a disk that is not watched")?;
         // As the kernel wants it: at a place that a number could be at.
-        let mut aligned = vec![0u32; handle.len().div_ceil(4)];
+        let mut aligned = vec![0_u32; handle.len().div_ceil(4)];
         for (to, from) in aligned.iter_mut().zip(handle.chunks(4)) {
             let mut word = [0; 4];
             word[..from.len()].copy_from_slice(from);
@@ -136,21 +186,21 @@ impl Watch {
                 libc::O_PATH | libc::O_CLOEXEC,
             )
         };
-        let path = if opened < 0 {
-            None
-        } else {
-            // SAFETY: as above, the kernel just gave it to us.
-            let opened = unsafe { OwnedFd::from_raw_fd(opened as i32) };
-            Some(fs::read_link(format!("/proc/self/fd/{}", opened.as_raw_fd()))?)
-        };
-        // One that is gone may come again under the same number, and it is only asked for when something changes.
-        if path.is_some() {
-            if self.folders.len() > 4096 {
-                self.folders.clear();
-            }
+        if opened < 0 {
+            let why = io::Error::last_os_error();
+            // One that is gone may come again under the same number, and is asked for again then.
+            ensure!(why.raw_os_error() == Some(libc::ESTALE), "a folder in which something changed: {why}");
+            return Ok(None);
+        }
+        // SAFETY: as above, the kernel just gave it to us.
+        let opened = unsafe { OwnedFd::from_raw_fd(opened as i32) };
+        let path = fs::read_link(format!("/proc/self/fd/{}", opened.as_raw_fd()))?;
+        // One that was moved is found under its old name, but that was told of too. It is only the database's own that
+        // changes all the time.
+        if path.starts_with(&self.data) {
             self.folders.insert(key, path.clone());
         }
-        Ok(path)
+        Ok(Some(path))
     }
 }
 
@@ -204,15 +254,23 @@ impl<'a> Event<'a> {
 /// Whether a file may change without the new server hearing of it.
 fn allowed(path: &Path, data: &Path) -> bool {
     if let Ok(inside) = path.strip_prefix(data) {
-        // What is in its log is all but its settings, which are right in its folder.
-        let settings = inside.components().count() == 1 && inside.to_string_lossy().contains(".conf");
-        return !settings;
+        // What PostgreSQL makes itself. Its settings are there too, and whatever else somebody put there.
+        const OWN: [&str; 7] =
+            ["base", "global", "log", "PG_VERSION", "current_logfiles", "postmaster.pid", "postmaster.opts"];
+        let Some(first) = inside.components().next() else { return true };
+        let first = first.as_os_str().to_string_lossy();
+        return OWN.iter().any(|own| first.trim_end_matches(".tmp") == *own)
+            || first.starts_with("pg_") && !first.contains(".conf");
     }
     // Notes that the system makes for itself, and what is gone after a start in any case. Of the logs the last lines are
     // missing on the new server.
-    const NOTES: [&str; 14] = [
+    const NOTES: [&str; 17] = [
         "/var/log",
-        "/var/cache",
+        "/var/cache/apt",
+        "/var/cache/fontconfig",
+        "/var/cache/ldconfig",
+        "/var/cache/man",
+        "/var/cache/motd-news",
         "/tmp",
         "/run",
         "/lost+found",
@@ -223,7 +281,6 @@ fn allowed(path: &Path, data: &Path) -> bool {
         "/var/lib/NetworkManager",
         "/var/lib/chrony",
         "/var/lib/snapd",
-        "/var/lib/update-notifier",
         "/var/lib/fwupd",
     ];
     // Of a person who looks around while the server moves.
@@ -236,30 +293,57 @@ fn allowed(path: &Path, data: &Path) -> bool {
         || path == Path::new("/etc")
 }
 
+/// All processes, by their folders in `/proc`.
+fn processes() -> Result<Vec<PathBuf>> {
+    let mut all: Vec<PathBuf> = fs::read_dir("/proc")?.flatten().map(|process| process.path()).collect();
+    all.retain(|path| path.file_name().is_some_and(|name| name.as_bytes().iter().all(u8::is_ascii_digit)));
+    Ok(all)
+}
+
+/// What is mounted for a container, also where only that itself sees it. The kernel tells nothing of what is written there.
+fn contained() -> Result<Option<String>> {
+    let mut seen = Vec::new();
+    for process in processes()? {
+        let Ok(world) = fs::read_link(process.join("ns/mnt")) else { continue };
+        if seen.contains(&world) {
+            continue;
+        }
+        let mounts = fs::read_to_string(process.join("mounts")).unwrap_or_default();
+        let is_one =
+            |line: &&str| line.split(' ').nth(2).is_some_and(|kind| kind.contains("overlay") || kind == "aufs");
+        if let Some(line) = mounts.lines().find(is_one) {
+            return Ok(Some(line.split(' ').nth(1).unwrap_or_default().to_owned()));
+        }
+        seen.push(world);
+    }
+    Ok(None)
+}
+
 /// A program that shares memory with a file on this disk that it may write to, if there is one.
 fn shares(server: &Server, data: &Path) -> Result<Option<(String, PathBuf)>> {
     use std::os::unix::fs::MetadataExt;
     let ours: Vec<u64> = server.mounts.iter().filter_map(|mount| Some(fs::metadata(&mount.at).ok()?.dev())).collect();
-    for process in fs::read_dir("/proc")?.flatten() {
-        if !process.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
-            continue;
-        }
-        let maps = fs::read_to_string(process.path().join("maps")).unwrap_or_default();
-        for line in maps.lines() {
-            let mut words = line.split_ascii_whitespace();
-            let (Some(rights), Some(path)) = (words.nth(1), words.nth(3)) else { continue };
-            if !(rights.starts_with("rw") && rights.ends_with('s') && path.starts_with('/')) {
-                continue;
-            }
-            // Memory that has a name looks like a file too, and is on no disk of ours.
+    for process in processes()? {
+        let maps = fs::read_to_string(process.join("maps")).unwrap_or_default();
+        for path in maps.lines().filter_map(written_by_memory) {
+            // Memory that has a name looks like a file too, and is on no disk of ours. One that was removed since is
+            // nobody's any more once this server is off.
             let on_ours = fs::metadata(path).is_ok_and(|is| ours.contains(&is.dev()));
             if on_ours && !allowed(Path::new(path), data) {
-                let name = fs::read_to_string(process.path().join("comm")).unwrap_or_default();
+                let name = fs::read_to_string(process.join("comm")).unwrap_or_default();
                 return Ok(Some((name.trim().to_owned(), path.into())));
             }
         }
     }
     Ok(None)
+}
+
+/// The file behind a line of a program's `maps`, if what the program writes there goes to that file.
+fn written_by_memory(line: &str) -> Option<&str> {
+    // `7f0c-7f0d rw-s 00000000 08:01 1234    /a file`, and the name may have spaces in it.
+    let rights = line.split_ascii_whitespace().nth(1)?;
+    let path = &line[line.find('/')?..];
+    (rights.contains('w') && rights.ends_with('s')).then_some(path)
 }
 
 #[cfg(test)]
@@ -273,6 +357,8 @@ mod tests {
         for path in [
             "/var/lib/postgresql/15/main/base/5/16385",
             "/var/lib/postgresql/15/main/pg_wal/000000010000000000000001",
+            "/var/lib/postgresql/15/main",
+            "/var/lib/postgresql/15/main/current_logfiles.tmp",
             "/var/log/journal/x/system.journal",
             "/var/lib/systemd/timers/stamp-logrotate.timer",
             "/etc/touchdown-fence/committed",
@@ -284,6 +370,10 @@ mod tests {
         }
         for path in [
             "/var/lib/postgresql/15/main/postgresql.auto.conf",
+            "/var/lib/postgresql/15/main/pg_hba.conf",
+            "/var/lib/postgresql/15/main/conf.d/ours.conf",
+            "/var/lib/postgresql/15/main/server.key",
+            "/var/cache/nginx/1/a",
             "/var/lib/postgresql/15/other/base/5/1",
             "/etc/postgresql/15/main/pg_hba.conf",
             "/etc/systemd/system/shop.service",
@@ -294,6 +384,15 @@ mod tests {
         ] {
             assert!(!may(path), "{path}");
         }
+    }
+
+    #[test]
+    fn who_writes_by_memory_is_seen() {
+        let line = "7f00-7f01 rw-s 00000000 08:01 1234                       /srv/a shop/db.mdb";
+        assert_eq!(written_by_memory(line), Some("/srv/a shop/db.mdb"));
+        assert_eq!(written_by_memory(&line.replace("rw-s", "rw-p")), None);
+        assert_eq!(written_by_memory(&line.replace("rw-s", "r--s")), None);
+        assert_eq!(written_by_memory("7f00-7f01 rw-s 00000000 00:01 1 anon"), None);
     }
 
     #[test]

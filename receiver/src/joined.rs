@@ -11,11 +11,29 @@ use touchdown_wire::seal::{Open, Seal};
 
 use crate::Hurried;
 
-/// The new server that called last, and how many agents have come for one.
 #[derive(Default)]
 pub struct Exchange {
-    state: Mutex<(Option<TcpStream>, u64)>,
+    state: Mutex<State>,
     changed: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    /// The new server that called last, if no agent has come for it yet.
+    server: Option<TcpStream>,
+    /// How many agents have come for one.
+    agents: u64,
+    /// The two that are joined.
+    joined: Vec<TcpStream>,
+}
+
+impl State {
+    /// Whoever calls again has given up on its last call, also if the other one does not know that yet.
+    fn part(&mut self) {
+        for one in self.joined.drain(..) {
+            let _ = one.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 impl Exchange {
@@ -26,7 +44,9 @@ impl Exchange {
                 scope.spawn(move || {
                     if says(&stream, word).is_ok_and(|says| says) {
                         eprintln!("the new server is here");
-                        self.state.lock().unwrap().0 = Some(stream);
+                        let mut state = self.state.lock().unwrap();
+                        state.part();
+                        state.server = Some(stream);
                         self.changed.notify_all();
                     }
                 });
@@ -34,31 +54,32 @@ impl Exchange {
         });
     }
 
-    /// Joins an agent with the new server that called, or calls next, until one of them hangs up. An agent that calls again
-    /// has given up on its last call, so that one ends.
+    /// Joins an agent with the new server that called, or calls next, until one of them hangs up, or calls again.
     pub fn join(&self, from: Open<BufReader<Hurried>>, to: Seal<TcpStream>) -> io::Result<()> {
         const LONGEST: Duration = Duration::from_secs(300);
         let agent = to.get_ref().try_clone()?;
-        let hang_up = |why: &str| {
+        let hang_up = |agent: &TcpStream, why: &str| {
             let _ = agent.shutdown(Shutdown::Both);
             Err(io::Error::other(why.to_owned()))
         };
         let mut state = self.state.lock().unwrap();
-        state.1 += 1;
-        let (own, began) = (state.1, Instant::now());
+        state.part();
+        state.agents += 1;
+        let (own, began) = (state.agents, Instant::now());
         self.changed.notify_all();
         let server = loop {
-            if state.1 != own {
-                return hang_up("the agent called again");
+            if state.agents != own {
+                return hang_up(&agent, "the agent called again");
             }
-            if let Some(server) = state.0.take() {
+            if let Some(server) = state.server.take() {
                 break server;
             }
             if began.elapsed() > LONGEST {
-                return hang_up("no new server came");
+                return hang_up(&agent, "no new server came");
             }
             state = self.changed.wait_timeout(state, Duration::from_secs(5)).unwrap().0;
         };
+        state.joined = vec![agent, server.try_clone()?];
         drop(state);
         joined(from, to, &server)
     }
@@ -179,7 +200,15 @@ mod tests {
         assert_eq!(stranger.read(&mut [0]).unwrap_or(0), 0, "it was let in");
         let (mut from, _to_2) = agent(outside);
         assert_eq!(first.read(&mut [0]).unwrap_or(0), 0, "the first call goes on");
-        server(inside, &follow::word(&KEY)).write_all(b"x").unwrap();
+        let mut there = server(inside, &follow::word(&KEY));
+        there.write_all(b"x").unwrap();
+        from.read_exact(&mut [0]).unwrap();
+        // The new server was lost without a word, and another one calls. So the agent hears that it has to call again.
+        let mut other = server(inside, &follow::word(&KEY));
+        assert_eq!(from.read(&mut [0]).unwrap_or(0), 0, "it goes on with one that is gone");
+        assert_eq!(there.read(&mut [0]).unwrap_or(0), 0);
+        let (mut from, _to_3) = agent(outside);
+        other.write_all(b"y").unwrap();
         from.read_exact(&mut [0]).unwrap();
     }
 }

@@ -437,7 +437,8 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             match self.orders.next(wait).as_deref() {
                 Some("follow") if !self.begins_to_follow() => {}
                 Some("unfollow") => self.following = None,
-                Some("cut" | "land" | "follow") if !self.ready()? => self.following = None,
+                Some("cut" | "land") if !self.ready()? => {}
+                Some("follow") if !self.ready()? => self.following = None,
                 Some("cut" | "follow") => {
                     let cut = self.copier.cut(self.freezer, false)?;
                     self.report("cut", &cut);
@@ -618,7 +619,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             // The user may have thought better of it, and then nobody has to wait at all.
             self.orders.none()?;
             if switch {
-                self.following.as_mut().context("nothing follows this server any more")?.is_near()?;
+                self.following.as_mut().context("nothing follows this server any more")?.is_ready()?;
             }
             Ok(fence)
         });
@@ -673,7 +674,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             match self.orders.next(Duration::from_millis(500)).as_deref() {
                 // Somebody may have been told of something first, and only then it was written to a file.
                 Some("commit") if switch => {
-                    self.following.as_mut().context(NotNow)?.check().context(NotNow)?;
+                    self.following.as_mut().context(NotNow)?.is_all().context(NotNow)?;
                     return Ok(if self.commit()? { Left::Moved } else { Left::TooLate });
                 }
                 Some("commit") => return Ok(if self.commit()? { Left::Moved } else { Left::TooLate }),

@@ -37,43 +37,46 @@ pub struct Place {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
-    /// The new PostgreSQL calls the old one. What it said in a call before that is over.
-    Call,
-    /// What one of the two said to the other.
-    Bytes(Vec<u8>),
+    /// The new PostgreSQL calls the old one, and this call has this number. The one before it is over, but some of that may
+    /// still be on its way.
+    Call(u32),
+    /// What one of the two said to the other in this call.
+    Bytes(u32, Vec<u8>),
     /// One of them hung up.
-    End,
+    End(u32),
     /// A line of JSON, from the agent to the follower or back.
     Word(Vec<u8>),
 }
 
 pub fn write(to: &mut impl Write, message: &Message) -> io::Result<()> {
-    let (kind, bytes): (u8, &[u8]) = match message {
-        Message::Call => (1, &[]),
-        Message::Bytes(bytes) => (2, bytes),
-        Message::End => (3, &[]),
-        Message::Word(bytes) => (4, bytes),
+    let (kind, call, bytes): (u8, u32, &[u8]) = match message {
+        Message::Call(call) => (1, *call, &[]),
+        Message::Bytes(call, bytes) => (2, *call, bytes),
+        Message::End(call) => (3, *call, &[]),
+        Message::Word(bytes) => (4, 0, bytes),
     };
-    let mut head = [kind, 0, 0, 0, 0];
-    head[1..].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    let mut head = [kind, 0, 0, 0, 0, 0, 0, 0, 0];
+    head[1..5].copy_from_slice(&call.to_le_bytes());
+    head[5..].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
     to.write_all(&head)?;
     to.write_all(bytes)?;
     to.flush()
 }
 
 pub fn read(from: &mut impl Read) -> io::Result<Message> {
-    let mut head = [0; 5];
+    let mut head = [0; 9];
     from.read_exact(&mut head)?;
-    let length = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+    let number = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+    let (call, length) = (number(1), number(5) as usize);
     if length > MOST {
         return Err(crate::bad("a message longer than any may be"));
     }
     let mut bytes = vec![0; length];
     from.read_exact(&mut bytes)?;
     Ok(match head[0] {
-        1 => Message::Call,
-        2 => Message::Bytes(bytes),
-        3 => Message::End,
+        1 => Message::Call(call),
+        2 => Message::Bytes(call, bytes),
+        3 => Message::End(call),
         4 => Message::Word(bytes),
         _ => return Err(crate::bad("a message of a kind this version does not know")),
     })
@@ -85,7 +88,7 @@ mod tests {
 
     #[test]
     fn messages_come_out_as_they_went_in() {
-        let all = [Message::Call, Message::Bytes(vec![7; 70_000]), Message::Word(b"{}".into()), Message::End];
+        let all = [Message::Call(7), Message::Bytes(7, vec![7; 70_000]), Message::Word(b"{}".into()), Message::End(7)];
         let mut link = Vec::new();
         all.iter().for_each(|message| write(&mut link, message).unwrap());
         let mut from = link.as_slice();
@@ -93,8 +96,11 @@ mod tests {
             assert_eq!(read(&mut from).unwrap(), *message);
         }
         assert!(read(&mut from).is_err());
-        assert!(read(&mut &[2, 0xff, 0xff, 0xff, 0xff][..]).is_err(), "it would take four gigabytes for that");
-        assert!(read(&mut &[9, 0, 0, 0, 0][..]).is_err());
+        assert!(
+            read(&mut &[2, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff][..]).is_err(),
+            "it would take four gigabytes for that"
+        );
+        assert!(read(&mut &[9; 9][..]).is_err());
     }
 
     #[test]

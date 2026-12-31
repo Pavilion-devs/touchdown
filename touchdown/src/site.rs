@@ -283,7 +283,9 @@ pub async fn server(client: &Client, label: &str, name: &str) -> Result<Option<M
 
 /// Marks a machine that ran before the landing as the one that may become the server from now on.
 pub async fn lands(client: &Client, name: &str, machine: &MachineId) -> Result<()> {
-    client.machine(machine).update().label(LANDING, name).await.context("marking the machine that lands")?;
+    // These are all the labels that it has from then on.
+    let marked = client.machine(machine).update().label(PART_OF, name).label(LANDING, name);
+    marked.await.context("marking the machine that lands")?;
     Ok(())
 }
 
