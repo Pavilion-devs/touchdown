@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use touchdown_wire::follow::{self, Message, Place};
 use touchdown_wire::postgres::{Cluster, Session, place};
 
+use crate::fit::FOLLOW;
 use crate::serial;
 
 /// Where PostgreSQL finds the old one.
@@ -115,8 +116,16 @@ fn session(cluster: &str) -> Result<Session> {
     Ok(own.session()?)
 }
 
-/// Any other start of this server is to be a whole one, and so is the rest of this one.
+/// Waits until all has started that this first start goes for. Any other one is to be whole, and so is the rest of this one.
 fn no_longer_first() -> Result<()> {
+    let began = Instant::now();
+    // Whatever is not there by then only costs time in the landing.
+    while began.elapsed() < Duration::from_secs(30) {
+        if Command::new("systemctl").args(["is-active", "--quiet", FOLLOW[0]]).status()?.success() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
     let _ = fs::remove_file(FIRST);
     for folder in NOT_YET {
         let _ = fs::remove_dir_all(folder);

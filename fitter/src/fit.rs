@@ -53,6 +53,55 @@ const TUNNEL: [&str; 3] = ["touchdown-tunnel.service", "/etc/touchdown/tunnel", 
 /// What a server goes for that starts before the landing, the program by which its database follows the old one's, and what
 /// that has to know.
 pub const FOLLOW: [&str; 3] = ["touchdown-follow.target", "touchdown-follow.service", "/etc/touchdown/follow.json"];
+/// What Debian and Ubuntu start for themselves, and what guards the network. None of it does anything with what the server is
+/// there for, so it may start before the landing, and nobody waits for it then. Whatever is not named here waits.
+const OF_THE_SYSTEM: [&str; 45] = [
+    "accounts-daemon",
+    "acpid",
+    "apparmor",
+    "apport",
+    "blk-availability",
+    "chrony",
+    "console-setup",
+    "dbus",
+    "dbus-broker",
+    "finalrd",
+    "firewalld",
+    "fwupd",
+    "getty@tty1",
+    "grub-common",
+    "grub-initrd-fallback",
+    "irqbalance",
+    "lvm2-monitor",
+    "ModemManager",
+    "multipathd",
+    "netfilter-persistent",
+    "networkd-dispatcher",
+    "nftables",
+    "ntpsec",
+    "plymouth-quit",
+    "plymouth-quit-wait",
+    "polkit",
+    "qemu-guest-agent",
+    "rsyslog",
+    "secureboot-db",
+    "serial-getty@ttyS0",
+    "setvtrgb",
+    "snapd",
+    "snapd.apparmor",
+    "snapd.seeded",
+    "ssh",
+    "sshd",
+    "systemd-logind",
+    "systemd-timesyncd",
+    "systemd-user-sessions",
+    "thermald",
+    "udisks2",
+    "ufw",
+    "unattended-upgrades",
+    "upower",
+    "uuidd",
+];
 /// By which order the copy was fitted.
 const FITTED: &str = "/etc/touchdown/fitted";
 
@@ -855,6 +904,11 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<bool> {
     Ok(true)
 }
 
+fn of_the_system(unit: &str) -> bool {
+    let name = unit.strip_suffix(".service").or_else(|| unit.strip_suffix(".socket"));
+    name.is_some_and(|name| OF_THE_SYSTEM.contains(&name))
+}
+
 /// Has the copy's first start go only as far as its database, which follows the old server's until that is closed. `follow.rs`
 /// has the rest. Answers which units are not to start with that.
 fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
@@ -901,10 +955,15 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     // Whichever of these sets up the network, as nothing else of the start is there to ask for it.
     let networks = ["systemd-networkd.service", "networking.service", "NetworkManager.service"];
     let mut networks: Vec<String> = networks.into_iter().filter(|unit| starts(unit)).map(str::to_owned).collect();
-    // The database may listen at the old address.
+    // The database may listen at the old address. And whoever comes to that is let in by the others.
+    let is_ours = |unit: &String| {
+        ["touchdown-address-", "touchdown-redirect-", TUNNEL[0]].iter().any(|own| unit.starts_with(own))
+    };
     let ours =
         fs::read_dir("/etc/systemd/system")?.flatten().map(|file| file.file_name().to_string_lossy().into_owned());
-    networks.extend(ours.filter(|unit| unit.starts_with("touchdown-address-")));
+    networks.extend(ours.filter(|unit| is_ours(unit)));
+    let started = order.facts.units.iter().filter(|unit| unit.state == State::Runs).map(|unit| &unit.name);
+    networks.extend(started.filter(|unit| of_the_system(unit)).cloned());
     let networks = networks.join(" ");
     // That it comes before the rest changes nothing. But so systemd reads all the units that are to follow already now.
     let text = format!(
@@ -1068,11 +1127,13 @@ fn boot(place: impl Fn(&str) -> Place, running: &str, changes: &mut Vec<String>)
 pub struct Expected {
     pub facts: Facts,
     pub checks: Vec<String>,
+    /// Whether nobody is served while it starts, and it has little left to start.
+    pub hurry: bool,
 }
 
 /// Has the copy look at itself while it starts, also in emergency mode, and say what it sees.
 fn report(order: &Order) -> Result<()> {
-    let mut expected = Expected { facts: order.facts.clone(), checks: order.checks.clone() };
+    let mut expected = Expected { facts: order.facts.clone(), checks: order.checks.clone(), hurry: order.follows };
     if order.tunnel.is_some() {
         // Its last line says why, if it is not there.
         let [unit, ..] = TUNNEL;

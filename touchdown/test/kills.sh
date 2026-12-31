@@ -3,7 +3,8 @@
 # the old server, the new machine, the receiver, or the old server's power.   kills.sh BIN_DIR OUT_DIR ROUNDS SEED [WHAT MILLISECONDS]
 # After each, `touchdown settle` has to bring it to one of two ends: the old server serves and nothing is left on it, or the
 # new one serves and has every order that anybody was told of. The clients know only the old address all the time.
-ROUNDS=${3:-10}; RANDOM=${4:-1}; . "$(dirname "$0")/common.sh"
+# With FOLLOW set the new server has started before the landing, and its database follows the old one's (follow-kills.sh).
+ROUNDS=${3:-10}; RANDOM=${4:-1}; FOLLOW=${FOLLOW:-}; . "$(dirname "$0")/common.sh"
 PATIENCE=2; CARD="user,model=virtio-net-pci,hostfwd=tcp:203.0.113.2:2222-:22,hostfwd=tcp:203.0.113.2:80-:80"
 if [ -n "${PLACE:-}" ]; then road "$PLACE"; FIRST=1200; else old_server https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2 virtio-blk-pci "$CARD"; fi; shop
 who(){ folk curl -s -m 2 -o /dev/null -D - "http://$OLD_AT:$SHOP/" -d '' | tr -d '\r' | sed -n 's/^X-Start: //p'; }
@@ -15,12 +16,18 @@ off(){ echo now >&4; sleep 5; kill $NEAR 2> /dev/null; for _ in $(seq 120); do o
 declare -A DID ENDED; WHATS=(touchdown touchdown connection machine receiver power); : > "$O/rounds.txt"; began=$SECONDS
 for n in $(seq "$ROUNDS"); do
   what=${WHATS[RANDOM % ${#WHATS[@]}]}; what=${5:-$what}; N=shop$n; sudo pkill -f test/client.py; clients; WAS=$(who); [ -n "$WAS" ] || fail "round $n: the old server does not serve"
-  approach "$N" --open 80 --open 22 --pause 30 > /dev/null; PORT=$(at 22); PORT=${PORT##*:}
+  approach "$N" --open 80 --open 22 --pause 30 ${FOLLOW:+--follow} > /dev/null; PORT=$(at 22); PORT=${PORT##*:}
   echo rehearse >&3; E=$(event rehearsed 500) || fail "round $n: the rehearsal"; [ "$(of "$E" passed)" = true ] || fail "round $n: the rehearsal does not pass: $E"
-  delay=$((RANDOM % 8000)); delay=${6:-$delay}; RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
+  # A landing of that kind is over about two seconds after the word for it, and half a second of them nobody is served.
+  delay=$((RANDOM % (${#FOLLOW} ? 2200 : 8000))); delay=${6:-$delay}; RX=$(vx machine list --label "touchdown=$N" --json | jq -r '.. | objects | select(.name? | strings | endswith("-receiver")) | .id' | head -1)
   exec 4>&-; [ -z "${PLACE:-}" ] || near
   # From the moment on that the old server is about to be held, as before that there is nothing to break.
-  echo land >&3; event waiting 200 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
+  if [ -n "${FOLLOW:-}" ]; then
+    event following 300 > /dev/null || fail "round $n: nothing follows: $(grep not_following "$O/events.txt" | tail -1)"; sleep 2
+    M=$(vx machine list --label "touchdown=$N" --json | jq -r --arg name "$N" '[.. | objects | select(.name? == $name) | .id][0] // empty'); [ -n "$M" ] || fail "round $n: there is no machine that follows"
+    echo land >&3; event landing 60 > /dev/null || fail "round $n: the landing"
+  else echo land >&3; event waiting 200 > /dev/null || fail "round $n: the landing"; M=$(machine -landing); fi
+  sleep "$(printf '%d.%03d' $((delay / 1000)) $((delay % 1000)))"
   far=$(tail -1 "$O/events.txt" | jq -r .event); t=$(now)
   case $what in
     touchdown) kill -9 $T;; connection) pkill -9 -P $T;; machine) vx machine stop "$M" --force > /dev/null 2>&1;; receiver) vx machine stop "$RX" --force > /dev/null 2>&1;;

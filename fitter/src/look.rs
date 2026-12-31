@@ -98,7 +98,10 @@ fn mentions(folder: &Path, address: &str, found: &mut Vec<String>) {
 
 /// Follows a copy as it starts. `ready` hears of the first moment at which it has all that the old server had. The answer
 /// is what it is when it has started as far as it will, and does not change any more.
-pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce(&Facts)) -> Facts {
+pub fn follow(expected: &crate::fit::Expected, most: Duration, ready: impl FnOnce(&Facts)) -> Facts {
+    let (old, checks) = (&expected.facts, &expected.checks[..]);
+    // How long it rests between two looks at all of it, and at the ports.
+    let [rest, blink] = if expected.hurry { [20, 2] } else { [100, 20] }.map(Duration::from_millis);
     const PAUSE: Duration = Duration::from_millis(1500);
     /// For how long nothing may change while something is still missing and nothing failed. A program can run for some
     /// seconds before it opens its port, as all that it reads comes from a disk that was never read before.
@@ -110,7 +113,7 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
     while began.elapsed() < most {
         // The ports first, as they are the last to come and cost the least to look at, and everything else that is asked
         // now takes time from the start itself.
-        let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > Duration::from_millis(100));
+        let rested = glanced.is_none_or(|glanced: Instant| glanced.elapsed() > rest);
         if ready.is_some() && rested && wanted.is_subset(&open()) {
             let mut now = glance();
             if ["starting", "initializing"].contains(&now.state.as_str()) {
@@ -136,7 +139,7 @@ pub fn follow(old: &Facts, checks: &[String], most: Duration, ready: impl FnOnce
                 last = Some((now, since.unwrap_or(looked)));
             }
         }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(if ready.is_some() { blink } else { PAUSE / 10 });
     }
     Facts { chain: waited(old, until), ..look(checks) }
 }

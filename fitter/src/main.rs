@@ -195,7 +195,7 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             .and_then(|all| serde_json::from_slice(&all).ok())
             .context("what the old server was")?;
         let began = Instant::now();
-        let seen = look::follow(&expected.facts, &expected.checks, Duration::from_secs(240), |now| {
+        let seen = look::follow(&expected, Duration::from_secs(240), |now| {
             let address = now.card.as_ref().and_then(|card| card.addresses.first());
             let ready = json!({"event": "ready", "address": address, "seconds": began.elapsed().as_secs_f32()});
             let _ = serial::say(&ready);
