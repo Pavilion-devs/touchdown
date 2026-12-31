@@ -233,6 +233,8 @@ pub struct Receiver {
     pub lost: Option<Instant>,
     /// Whether the agent was told to stop, and need not go on trying.
     pub stop: Arc<AtomicBool>,
+    /// Whether a landing waits for this, which is not to wait as long as a copy may.
+    pub lands: Arc<AtomicBool>,
 }
 
 impl Dial for Receiver {
@@ -252,7 +254,11 @@ impl Dial for Receiver {
                 Err(why) if why.kind() == io::ErrorKind::InvalidData => {
                     return Err(why).context("the receiver");
                 }
-                Err(why) if began.elapsed() > patience.dial || self.stop.load(Ordering::Acquire) => {
+                Err(why)
+                    if began.elapsed() > patience.dial
+                        || self.lands.load(Ordering::Acquire) && began.elapsed() > Patience::LANDING.dial
+                        || self.stop.load(Ordering::Acquire) =>
+                {
                     return Err(why).with_context(|| format!("at {:?}", self.addresses)).context(NoWay);
                 }
                 Err(why) => {
@@ -360,6 +366,7 @@ mod tests {
             met: false,
             lost: None,
             stop: Arc::default(),
+            lands: Arc::default(),
         };
         let chunks = wire::chunks(size as u64);
         let mut memory = Memory(Rc::new(RefCell::new((disk, Chunks::none(chunks)))), Vec::new());
@@ -460,6 +467,7 @@ mod tests {
             met: false,
             lost: None,
             stop: Arc::default(),
+            lands: Arc::default(),
         };
         let memory =
             Memory(Rc::new(RefCell::new((vec![7; size], Chunks::none(wire::chunks(size as u64))))), Vec::new());

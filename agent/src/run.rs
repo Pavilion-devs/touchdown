@@ -268,6 +268,7 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
         met: false,
         lost: None,
         stop: Arc::clone(&orders.stop),
+        lands: Arc::clone(&orders.lands),
     };
     let rules = Rules::default();
     let mut copier = match Copier::new(Device::open(&server)?, tracker, receiver, rules) {
@@ -324,17 +325,20 @@ struct Orders {
     early: VecDeque<String>,
     /// Whether one of them was to stop, for whoever cannot look at the orders just then.
     stop: Arc<AtomicBool>,
+    /// Whether one of them was to land with a fence, and has not begun.
+    lands: Arc<AtomicBool>,
 }
 
 impl Orders {
     fn listen() -> Self {
         let (to, from) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let told = Arc::clone(&stop);
+        let (stop, lands) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (told, wanted) = (Arc::clone(&stop), Arc::clone(&lands));
         thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
                 let order = line.trim().to_owned();
                 let stop = order == "stop";
+                let lands = order.starts_with("leave ") || order.starts_with("switch ");
                 if to.send(order).is_err() {
                     return;
                 }
@@ -342,12 +346,15 @@ impl Orders {
                 if stop {
                     told.store(true, Ordering::Release);
                 }
+                if lands {
+                    wanted.store(true, Ordering::Release);
+                }
             }
             // The end of the input is an order to stop too.
             drop(to);
             told.store(true, Ordering::Release);
         });
-        Self { from, early: VecDeque::new(), stop }
+        Self { from, early: VecDeque::new(), stop, lands }
     }
 
     /// Whether there was an order to stop, or the input has ended. Other orders are kept for later.
@@ -493,7 +500,11 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                     }
                     if rounds.elapsed() > Duration::from_secs(1) {
                         let began = Instant::now();
-                        let round = self.copier.round(&mut |_, _| Ok(()))?;
+                        let round = match self.copier.round(&mut |_, _| Ok(())) {
+                            // That goes around, and the copy goes on after it as before.
+                            Err(why) if why.is::<NoWay>() && self.orders.lands.load(Ordering::Acquire) => continue,
+                            round => round?,
+                        };
                         let now = self.copier.doubts()?;
                         if now != self.doubts {
                             self.doubts = now;
@@ -582,6 +593,7 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     /// Lands with a fence in place, so that another can take the server's place. Answers whether to go on afterwards,
     /// which is not so once that is done. With `switch` there is no last cut, as the new server's database follows.
     fn leave(&mut self, longest: Duration, name: &str, switch: bool) -> Result<bool> {
+        self.orders.lands.store(false, Ordering::Release);
         self.copier.patience(Patience::LANDING);
         let left = self.leave_now(longest, name, switch);
         self.copier.patience(Patience::COPYING);
