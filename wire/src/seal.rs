@@ -56,15 +56,29 @@ pub fn call<R: Read, W: Write>(mut from: R, mut to: W, key: &Key) -> io::Result<
 }
 
 /// Answers a link, as the receiver does. Only who holds the key gets through.
-pub fn answer<R: Read, W: Write>(mut from: R, mut to: W, key: &Key) -> io::Result<(Open<R>, Seal<W>)> {
-    let mut hands = builder(key)?.build_responder().map_err(broken)?;
-    hear(&mut hands, &mut from)?;
-    say(&mut hands, &mut to)?;
-    let (mut from, to) = halves(hands, from, to)?;
-    if !from.frame()? {
-        return Err(io::ErrorKind::UnexpectedEof.into());
+pub fn answer<R: Read, W: Write>(from: R, to: W, key: &Key) -> io::Result<(Open<R>, Seal<W>)> {
+    answer_one_of(from, to, &[*key]).map(|(_, from, to)| (from, to))
+}
+
+/// The same for who holds one of these keys, and says which.
+pub fn answer_one_of<R: Read, W: Write>(mut from: R, mut to: W, keys: &[Key]) -> io::Result<(usize, Open<R>, Seal<W>)> {
+    let mut message = [0; HAND];
+    from.read_exact(&mut message)?;
+    let mut last = io::Error::from(io::ErrorKind::PermissionDenied);
+    for (which, key) in keys.iter().enumerate() {
+        let mut hands = builder(key)?.build_responder().map_err(broken)?;
+        if let Err(why) = hands.read_message(&message, &mut []) {
+            last = broken(why);
+            continue;
+        }
+        say(&mut hands, &mut to)?;
+        let (mut from, to) = halves(hands, from, to)?;
+        if !from.frame()? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        return Ok((which, from, to));
     }
-    Ok((from, to))
+    Err(last)
 }
 
 fn say(hands: &mut HandshakeState, to: &mut impl Write) -> io::Result<()> {

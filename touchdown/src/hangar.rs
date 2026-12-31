@@ -20,6 +20,7 @@ use tokio_stream::{Stream, StreamExt};
 use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::Facts;
 use touchdown_fitter::said::Listener;
+use touchdown_wire::follow::Place;
 use touchdown_wire::mapper::Volume;
 use touchdown_wire::tunnel::End;
 use virtax::{
@@ -34,6 +35,8 @@ const FITTER: &str = "/touchdown-fitter";
 const IMAGES: &str = "/touchdown/images";
 /// The serial number by which a machine that waits knows the server's disk.
 const ROOT: &str = "root";
+/// And the one by which it knows that this server is to start before the landing, and to follow the old one's database.
+const FOLLOWS: &str = "follow";
 /// How long a copy may take to start and to say what it sees.
 pub const PATIENCE: Duration = Duration::from_secs(300);
 /// How long a disk may be held by the machine that had it before.
@@ -67,6 +70,8 @@ pub struct Wishes {
     pub memory: Option<u64>,
     /// The new server's end of a tunnel from the old one, but for what only a look at that one tells.
     pub tunnel: Option<End>,
+    /// Where the new server can hear the old one's database.
+    pub follow: Option<Place>,
 }
 
 /// Completes one end of the tunnel by where people come in at the old server.
@@ -105,12 +110,15 @@ impl Hangar {
         name: &str,
         number: usize,
         image: &str,
-        fitter: Vec<u8>,
-        boot: Vec<u8>,
+        (fitter, boot): (Vec<u8>, Vec<u8>),
+        network: Option<NetworkId>,
         stop: watch::Receiver<bool>,
     ) -> Result<Self> {
         // The new server stays on this one.
-        let network = client.networks().create().name(name).label(PART_OF, name).await?;
+        let network = match network {
+            Some(there) => there,
+            None => client.networks().create().name(name).label(PART_OF, name).await?.id,
+        };
         let disks = client.disks();
         let named = |what: &str| format!("{name}-{what}-{number}");
         let system = site::from_image(client, name, image, named("fitter"));
@@ -129,15 +137,14 @@ impl Hangar {
             .block(Block::new("boot-to-be", &start.id))
             .block(Block::new("images", &images.id).mount_at(IMAGES))
             // It runs programs of the copies.
-            .net(Net::new(NET, &network.id).egress(Egress::Nothing))
+            .net(Net::new(NET, &network).egress(Egress::Nothing))
             .wait()
             .await?;
         let helper = site::arrived(helper, "the fitter's machine")?;
         let size = Bytes::new(fitter.len() as u64);
         let files = client.machine(&helper).fs();
         files.write(FITTER, tokio_stream::once(fitter), Some(0o755), Some(size)).await.context("sending the fitter")?;
-        let hangar =
-            Self { client: client.clone(), name: name.into(), helper, boot: start.id, network: network.id, stop };
+        let hangar = Self { client: client.clone(), name: name.into(), helper, boot: start.id, network, stop };
         hangar.run(&["write", "boot-to-be"], boot).await.context("writing the boot disk")?;
         client.machine(&hangar.helper).unplug("boot-to-be").await.context("taking the boot disk away")?;
         Ok(hangar)
@@ -190,7 +197,7 @@ impl Hangar {
         let order = json!({
             "facts": old, "disk": from.disk, "volumes": from.volumes,
             "report": true, "checks": wishes.checks, "fixes": wishes.fixes,
-            "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?,
+            "tunnel": wishes.tunnel.clone().map(|end| at_the_old(end, &old)).transpose()?, "follow": wishes.follow,
         });
         let start = self.copy(&self.boot, &format!("{}-start", self.name)).await?;
         let example = self.copy(disk, &format!("{}-example", self.name)).await?;
@@ -311,8 +318,17 @@ pub async fn let_go<T, F: IntoFuture<Output = Result<T, virtax::Error>>>(
 impl Waiting {
     /// Gives it the disk, which is its own from now on.
     pub async fn give(&mut self, disk: DiskId) -> Result<()> {
+        self.give_as(ROOT, disk).await
+    }
+
+    /// The same, for the server on it to start only as far as its database, and to have that follow the old one's.
+    pub async fn give_to_follow(&mut self, disk: DiskId) -> Result<()> {
+        self.give_as(FOLLOWS, disk).await
+    }
+
+    async fn give_as(&mut self, serial: &str, disk: DiskId) -> Result<()> {
         self.disks.push(disk.clone());
-        self.client.machine(&self.id).plug(Block::new(ROOT, &disk)).await.context("giving the machine its disk")?;
+        self.client.machine(&self.id).plug(Block::new(serial, &disk)).await.context("giving the machine its disk")?;
         Ok(())
     }
 

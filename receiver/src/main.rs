@@ -1,4 +1,5 @@
-//! `touchdown-receiver [ADDRESS:PORT]` runs in a machine on Virtax. Its input is the key of the move, as a line.
+//! `touchdown-receiver [ADDRESS:PORT [ADDRESS:PORT]]` runs in a machine on Virtax. Its input is the key of the move, as a line.
+//! At the second address the new server may call, whose database is to follow the old one's.
 
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6,7 +7,9 @@ use std::sync::{Mutex, mpsc};
 use std::{io, thread};
 
 use anyhow::{Context, Result};
-use touchdown_receiver::Link;
+use touchdown_receiver::joined::Exchange;
+use touchdown_receiver::{Caller, Link};
+use touchdown_wire::follow;
 use touchdown_wire::seal::{self, Key};
 
 /// The port may be open to the world, so not everyone who comes is asked in at once.
@@ -20,7 +23,16 @@ fn main() -> Result<()> {
     let listener = TcpListener::bind(&address).with_context(|| address.clone())?;
     eprintln!("listening on {}", listener.local_addr()?);
     let (links, next) = mpsc::channel::<(String, Link)>();
-    thread::spawn(move || let_in(&listener, &key, &links));
+    let exchange = match std::env::args().nth(2) {
+        Some(inside) => {
+            let inside = TcpListener::bind(&inside).context(inside)?;
+            let exchange: &'static Exchange = Box::leak(Box::default());
+            thread::spawn(move || exchange.listen(&inside, &follow::word(&key)));
+            Some(exchange)
+        }
+        None => None,
+    };
+    thread::spawn(move || let_in(&listener, &key, &links, exchange));
     let mut copy = None;
     for (who, link) in next {
         eprintln!("{who} is here");
@@ -32,8 +44,8 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Passes on who holds the key.
-fn let_in(listener: &TcpListener, key: &Key, links: &mpsc::Sender<(String, Link)>) {
+/// Passes on who holds the key, and joins those with the new server who come for that.
+fn let_in(listener: &TcpListener, key: &Key, links: &mpsc::Sender<(String, Link)>, exchange: Option<&Exchange>) {
     let at_the_door = AtomicUsize::new(0);
     let last: Mutex<Option<TcpStream>> = Mutex::new(None);
     thread::scope(|scope| {
@@ -45,8 +57,18 @@ fn let_in(listener: &TcpListener, key: &Key, links: &mpsc::Sender<(String, Link)
             let (at_the_door, last) = (&at_the_door, &last);
             scope.spawn(move || {
                 let who = stream.peer_addr().map_or_else(|_| "someone".into(), |who| who.to_string());
-                let link = Link::answer(stream, key).and_then(|link| Ok((link.stream()?, link)));
+                let caller = Caller::answer(stream, key, exchange.is_some());
                 at_the_door.fetch_sub(1, Ordering::Relaxed);
+                let link = match (caller, exchange) {
+                    (Ok(Caller::Database(from, to)), Some(exchange)) => {
+                        eprintln!("{who} is here for the new server");
+                        let ended = exchange.join(from, to);
+                        return eprintln!("{who} and the new server are done: {ended:?}");
+                    }
+                    (Ok(Caller::Database(..)), None) => Err(io::ErrorKind::PermissionDenied.into()),
+                    (Ok(Caller::Disk(link)), _) => link.stream().map(|stream| (stream, link)),
+                    (Err(why), _) => Err(why),
+                };
                 match link {
                     Ok((stream, link)) => {
                         // The agent has one link at a time. A new one means that it gave up on the last, which may look
@@ -78,7 +100,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
         let (links, next) = mpsc::channel();
-        thread::spawn(move || let_in(&listener, &[1; 32], &links));
+        thread::spawn(move || let_in(&listener, &[1; 32], &links, None));
         let call = |key| {
             let stream = TcpStream::connect(at).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(9))).unwrap();

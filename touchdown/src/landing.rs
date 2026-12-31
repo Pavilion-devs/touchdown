@@ -36,6 +36,8 @@ pub struct Landing<'a> {
     pub program: &'a [u8],
     pub fitter: &'a [u8],
     pub passed: &'a Passed,
+    /// The new server, if it runs already and its database follows the old one's.
+    pub follower: Option<Waiting>,
     pub wishes: &'a Wishes,
     /// The old server's end of the tunnel to the new one, if it is to pass people on.
     pub tunnel: Option<&'a End>,
@@ -198,29 +200,50 @@ impl Landing<'_> {
         self.unchanged().await?;
         // The old server serves, so this could only be mistaken for the new one later.
         site::sweep(self.client, self.name).await.context("removing what an earlier landing left")?;
+        if let Some(end) = self.tunnel {
+            let end = at_the_old(end.clone(), &self.passed.prepared.old)?;
+            self.agent.order(&format!("tunnel {}", serde_json::to_string(&end)?)).await?;
+        }
+        if let Some(follower) = self.follower.take() {
+            let new = waiting.insert(follower);
+            site::lands(self.client, self.name, &new.id).await?;
+            match self.leave("switch", leaving).await? {
+                Ok(held) => return self.take_over(new, &held).await,
+                Err(why) => {
+                    // Nobody was held for that, and there is still the other way.
+                    (self.say)(&json!({"event": "not_following", "why": why}));
+                    waiting.take().context("no machine")?.remove().await?;
+                }
+            }
+        }
         let began = Instant::now();
         let new = self.hangar.take_off(self.name, &self.passed.prepared, self.wishes, true).await?;
         let new = waiting.insert(new);
         (self.say)(&json!({"event": "waiting", "seconds": began.elapsed().as_secs_f32()}));
         ensure!(!*self.call_off.borrow(), "told to go around");
+        let held = self.leave("leave", leaving).await?.map_err(anyhow::Error::msg)?;
+        let mut clock = self.held(&held, "last_blocks_ms")?;
+        let (name, site, hangar, passed) = (self.name, self.site, self.hangar, self.passed);
+        let (since, until) = (clock.held, (clock.held + self.longest).into());
+        self.within(since, Self::touch_down(name, site, hangar, passed, new, &mut clock, until)).await?;
+        Ok(clock)
+    }
 
-        if let Some(end) = self.tunnel {
-            let end = at_the_old(end.clone(), &self.passed.prepared.old)?;
-            self.agent.order(&format!("tunnel {}", serde_json::to_string(&end)?)).await?;
-        }
+    /// Has the agent close the old server, by the word for how. The answer is what it said then, or why it did not.
+    async fn leave(&mut self, how: &str, leaving: &mut bool) -> Result<Result<Value, String>> {
         *leaving = true;
-        self.agent.order(&format!("leave {} {}", self.longest.as_secs(), self.name)).await?;
+        self.agent.order(&format!("{how} {} {}", self.longest.as_secs(), self.name)).await?;
         let mut call_off = self.call_off.clone();
-        let held = loop {
+        loop {
             let event = tokio::select! {
                 event = self.agent.next() => event?.context("the agent ended by itself")?,
                 _ = call_off.wait_for(|off| *off) => bail!("told to go around"),
             };
             match event["event"].as_str() {
-                Some("landed") => break event,
+                Some("landed") => return Ok(Ok(event)),
                 Some("thawed") => {
                     *leaving = false;
-                    bail!("{}", event["why"].as_str().unwrap_or("the old server was not held"));
+                    return Ok(Err(event["why"].as_str().unwrap_or("the old server was not held").to_owned()));
                 }
                 said => {
                     if said == Some("fence") {
@@ -229,27 +252,48 @@ impl Landing<'_> {
                     (self.say)(&event);
                 }
             }
-        };
+        }
+    }
+
+    /// Begins to count from when the old server was held. `first` is what it spent the time on until it said so.
+    fn held(&self, held: &Value, first: &str) -> Result<Clock> {
         let frozen = held["frozen_ms"].as_f64().context("the agent did not say for how long the server was held")?;
         (self.say)(&json!({"event": "holding", "frozen_ms": frozen}));
         let now = Instant::now();
-        let mut clock = Clock {
+        Ok(Clock {
             held: now.checked_sub(Duration::from_secs_f64(frozen / 1e3)).unwrap_or(now),
             last: now,
-            steps: serde_json::Map::from_iter([("last_blocks_ms".to_owned(), json!(frozen))]),
+            steps: serde_json::Map::from_iter([(first.to_owned(), json!(frozen))]),
             fitting: Value::Null,
             memory: Value::Null,
-        };
-        let until = tokio::time::Instant::from_std(clock.held + self.longest);
+        })
+    }
+
+    /// Waits for the new server for no longer than the old one may be held, and not if the user wants to go around.
+    async fn within(&self, held: Instant, down: impl Future<Output = Result<()>>) -> Result<()> {
+        let mut call_off = self.call_off.clone();
         tokio::select! {
-            down = Self::touch_down(self.name, self.site, self.hangar, self.passed, new, &mut clock, until) => down?,
+            down = down => down,
             _ = call_off.wait_for(|off| *off) => bail!("told to go around"),
             // Whatever it hangs in.
-            () = tokio::time::sleep_until(until) => bail!(
+            () = tokio::time::sleep_until((held + self.longest).into()) => bail!(
                 "the new server had not started all that the old one has within {} s, which --pause sets",
                 self.longest.as_secs()
             ),
         }
+    }
+
+    /// The new server has all that the old one has, and was told by the agent to go on from there.
+    async fn take_over(&self, new: &mut Waiting, held: &Value) -> Result<Clock> {
+        let mut clock = self.held(held, "log_ms")?;
+        let until = (clock.held + self.longest).into();
+        let (hangar, passed, since) = (self.hangar, self.passed, clock.held);
+        let down = async {
+            new.ear.wait_for(&["taken"], until).await?;
+            clock.step("take_over");
+            Self::arrive(hangar, passed, new, &mut clock, until).await
+        };
+        self.within(since, down).await?;
         Ok(clock)
     }
 
@@ -271,6 +315,17 @@ impl Landing<'_> {
         clock.step("fit");
         clock.fitting = fitted["took"].take();
         clock.memory = fitted["memory"].take();
+        Self::arrive(hangar, passed, new, clock, until).await
+    }
+
+    /// Waits until the new server has started all that the old one had, and answers.
+    async fn arrive(
+        hangar: &Hangar,
+        passed: &Passed,
+        new: &mut Waiting,
+        clock: &mut Clock,
+        until: tokio::time::Instant,
+    ) -> Result<()> {
         let said = new.ear.wait_for(&["ready", "seen"], until).await?;
         clock.step("start");
         let address = if said["event"] == "ready" {

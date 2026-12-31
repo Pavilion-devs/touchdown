@@ -14,6 +14,8 @@ mod copier;
 #[cfg(target_os = "linux")]
 mod fence;
 #[cfg(target_os = "linux")]
+mod follow;
+#[cfg(target_os = "linux")]
 mod freezer;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod link;
@@ -23,6 +25,8 @@ mod run;
 mod server;
 #[cfg(target_os = "linux")]
 mod tracker;
+#[cfg(target_os = "linux")]
+mod watch;
 #[cfg(target_os = "linux")]
 mod way;
 

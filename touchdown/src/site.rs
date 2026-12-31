@@ -5,13 +5,15 @@
 //! after one whose `touchdown` was killed. For the same reason the labels also say how far a landing got: `LANDING` is on
 //! a machine that may become the server, and `SERVER` on one that is.
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use touchdown_wire::tunnel;
+use touchdown_wire::follow::{self, Place};
+use touchdown_wire::{seal, tunnel};
 use virtax::{
-    Arrival, Block, Bytes, Client, Disk, DiskId, DiskState, Egress, Machine, MachineId, Net, Network, Phase,
+    Arrival, Block, Bytes, Client, Disk, DiskId, DiskState, Egress, Machine, MachineId, Net, Network, NetworkId, Phase,
     PortProtocol, Ports, PublicPort, RangeUse, Size, Target, WhenItEnds,
 };
 
@@ -54,6 +56,8 @@ pub struct Plan {
     pub open: Vec<Opening>,
     /// Whether the old server is to pass on who still comes there, for which the new one has a port of its own.
     pub way_on: bool,
+    /// Whether the new server's database is to follow the old one's before the landing.
+    pub follow: bool,
 }
 
 /// A port of the server that everyone may reach once it has landed.
@@ -90,6 +94,8 @@ pub struct Site {
     pub open: Vec<Value>,
     /// Where the old server will find it, to pass people on.
     pub tunnel: Option<String>,
+    /// The network of the new server, and where it hears the old one's database there, if it is to follow that.
+    pub follow: Option<(NetworkId, Place)>,
 }
 
 impl Site {
@@ -118,7 +124,9 @@ impl Site {
         let name = &plan.name;
         let range = range(client, plan.range.as_deref()).await?;
 
-        let network = client.networks().create().name(format!("{name}-move")).label(PART_OF, name).await?;
+        // The new server cannot call the receiver but on a network that both are on.
+        let on = if plan.follow { name.clone() } else { format!("{name}-move") };
+        let network = client.networks().create().name(on).label(PART_OF, name).await?;
         let boot = from_image(client, name, &plan.image, format!("{name}-receiver"));
         let replica = client
             .disks()
@@ -130,8 +138,9 @@ impl Site {
         let (boot, replica) = tokio::join!(boot, replica);
         let (boot, replica) = (boot?, replica?);
 
+        let inside = if plan.follow { format!("0.0.0.0:{}", follow::PORT) } else { String::new() };
         let wait_for_it =
-            format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} < {KEY}");
+            format!("until [ -x {RECEIVER} ]; do sleep 0.1; done; exec {RECEIVER} 0.0.0.0:{PORT} {inside} < {KEY}");
         let machine = client
             .machines()
             // It keeps 17 bytes for each chunk of 64 KiB.
@@ -154,6 +163,15 @@ impl Site {
             sent.with_context(|| format!("sending {path} into the receiver's machine"))?;
         }
 
+        let follow = if plan.follow {
+            let there = client.machine(&machine).get().await?;
+            let at = there.shape.nets().next().and_then(|net| net.address.as_deref()?.split('/').next()?.parse().ok());
+            let at: IpAddr = at.context("the receiver's machine has no address")?;
+            let word = follow::word(&seal::key(&plan.key)?);
+            Some((network.id, Place { at: SocketAddr::new(at, follow::PORT), word }))
+        } else {
+            None
+        };
         let port = client
             .ports()
             .allocate(range.as_str(), PortProtocol::Tcp)
@@ -185,6 +203,7 @@ impl Site {
             receiver: at(&port),
             open: open.iter().map(opened).collect(),
             tunnel,
+            follow,
         })
     }
 
@@ -260,6 +279,12 @@ pub async fn server(client: &Client, label: &str, name: &str) -> Result<Option<M
     // To take one of several for the server could bring back an old state of it.
     ensure!(all.len() < 2, "{} machines on this cluster are marked as {label}={name}", all.len());
     Ok(all.pop().map(|machine| machine.id))
+}
+
+/// Marks a machine that ran before the landing as the one that may become the server from now on.
+pub async fn lands(client: &Client, name: &str, machine: &MachineId) -> Result<()> {
+    client.machine(machine).update().label(LANDING, name).await.context("marking the machine that lands")?;
+    Ok(())
 }
 
 /// Removes the machines of landings that were called off, if some are still there. Only for when it is known that the old

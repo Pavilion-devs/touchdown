@@ -28,9 +28,9 @@ use tokio::task::JoinHandle;
 use touchdown_fitter::compare;
 use touchdown_fitter::facts::Facts;
 use touchdown_wire::tunnel::{self, End};
-use virtax::{Client, DiskId};
+use virtax::{Client, DiskId, NetworkId};
 
-use hangar::{Found, Hangar, Wishes};
+use hangar::{Found, Hangar, Waiting, Wishes};
 use landing::{Ended, Landing};
 use moves::Move;
 use rehearsal::{Passed, Rehearsed};
@@ -90,6 +90,9 @@ options:
   --no-way-on       after a landing nobody is passed on who still comes to SERVER. Else it leads them to the new server
                     by a tunnel (WireGuard), and they see no difference
   --before WORDS    the same as the line `before WORDS`
+  --follow          for a server whose only data is in PostgreSQL: the new one starts before the landing, and its database
+                    follows the old one's. So it only has to take over while nobody is served. Where that cannot be, it
+                    says why, and lands as without this
   --at-most MBIT    how many Mbit/s of SERVER's line the copy may take while people are served, as they come by the same line
                     (as many as there are). While SERVER is held, it takes all there is
   --pause SECONDS   how long nobody may be served during a landing before it is called off (60)
@@ -252,6 +255,7 @@ struct Options {
     /// How many Mbit a second the copy may take.
     at_most: Option<u32>,
     before: Option<String>,
+    follow: bool,
     take_back: bool,
     way_on: bool,
     copies: usize,
@@ -286,6 +290,7 @@ impl Options {
             pause: Duration::from_secs(60),
             at_most: None,
             before: None,
+            follow: false,
             take_back: false,
             way_on: true,
             copies: 1,
@@ -296,12 +301,13 @@ impl Options {
             match word.as_str() {
                 "--json" => options.json = true,
                 "--brief" => options.brief = true,
+                "--follow" => options.follow = true,
                 "--take-back" => options.take_back = true,
                 "--no-way-on" => options.way_on = false,
                 "--end" => options.end = true,
                 _ => {}
             }
-            if ["--json", "--brief", "--take-back", "--no-way-on", "--end"].contains(&word.as_str()) {
+            if ["--json", "--brief", "--follow", "--take-back", "--no-way-on", "--end"].contains(&word.as_str()) {
                 continue;
             }
             let value = rest.next().cloned().with_context(|| format!("{word} needs a value, or does not exist"))?;
@@ -461,6 +467,7 @@ async fn approach(options: &Options) -> Result<()> {
         key: new_key().await?,
         open: options.open.clone(),
         way_on: options.way_on,
+        follow: options.follow,
     };
     let began = Instant::now();
     let site = {
@@ -484,6 +491,10 @@ async fn approach(options: &Options) -> Result<()> {
     if let Some(to) = &site.tunnel {
         rehearsals.tunnel = Some(End { to: to.clone(), ..old_end });
         rehearsals.wishes.tunnel = Some(new_end);
+    }
+    if let Some((network, place)) = &site.follow {
+        rehearsals.network = Some(network.clone());
+        rehearsals.wishes.follow = Some(place.clone());
     }
     let mut unsettled = false;
     let flown = fly(options, &site, &agent, &plan.key, &mut rehearsals, &mut unsettled).await;
@@ -529,6 +540,21 @@ struct Rehearsals {
     now: Option<JoinHandle<Result<Rehearsed>>>,
     /// What the last one leaves to a landing, if it passed and nothing was changed since.
     passed: Option<Passed>,
+    /// The new server's network, if there is one before the first rehearsal, which makes it otherwise.
+    network: Option<NetworkId>,
+    /// The new server, when it starts before the landing.
+    follower: Follower,
+}
+
+/// The new server that starts before the landing, as its database follows the old one's.
+enum Follower {
+    None,
+    /// There was a rehearsal that passed, and it comes as soon as the agent can make a cut for it.
+    Wanted,
+    Starts(JoinHandle<Result<Waiting>>),
+    There(Box<Waiting>),
+    /// The agent says that it could take over in a moment.
+    Near(Box<Waiting>),
 }
 
 impl Rehearsals {
@@ -547,6 +573,62 @@ impl Rehearsals {
             stop: watch::channel(false).0,
             now: None,
             passed: None,
+            network: None,
+            follower: Follower::None,
+        }
+    }
+
+    /// Starts the new server, with the copy on `disk`, as far as its database.
+    fn start_to_follow(&mut self, disk: DiskId) {
+        let (hangar, passed) = (self.hangar.clone(), self.passed.clone());
+        let (name, wishes) = (self.name.clone(), self.wishes.clone());
+        self.follower = Follower::Starts(tokio::spawn(async move {
+            let hangar = hangar.lock().await;
+            let (Some(hangar), Some(passed)) = (hangar.as_ref(), passed) else { bail!("no rehearsal passed") };
+            let mut waiting = match hangar.take_off(&name, &passed.prepared, &wishes, false).await {
+                Ok(waiting) => waiting,
+                Err(why) => {
+                    let _ = hangar.throw_away(&disk).await;
+                    return Err(why);
+                }
+            };
+            let until = tokio::time::Instant::now() + hangar::PATIENCE;
+            let there = async {
+                waiting.give_to_follow(disk).await?;
+                waiting.ear.wait_for(&["fitted"], until).await
+            };
+            match there.await {
+                Ok(_) => Ok(waiting),
+                Err(why) => {
+                    waiting.remove().await?;
+                    Err(why)
+                }
+            }
+        }));
+    }
+
+    /// That the new server has its disk, or why not. Never, if none is on its way.
+    async fn follower_starts(&mut self) -> Result<()> {
+        let Follower::Starts(starts) = &mut self.follower else {
+            return std::future::pending().await;
+        };
+        let started = starts.await;
+        self.follower = Follower::None;
+        self.follower = Follower::There(Box::new(started.context("the start of the new server fell over")??));
+        Ok(())
+    }
+
+    /// Removes the new server that started before the landing, if there is one. The agent is told so when there is any.
+    async fn without_follower(&mut self, agent: &mut Agent) -> Result<()> {
+        if matches!(self.follower, Follower::Starts(_)) {
+            let _ = self.follower_starts().await;
+        }
+        match std::mem::replace(&mut self.follower, Follower::None) {
+            Follower::There(waiting) | Follower::Near(waiting) => {
+                agent.order("unfollow").await?;
+                waiting.remove().await.context("removing the new server that was there before the landing")
+            }
+            _ => Ok(()),
         }
     }
 
@@ -563,7 +645,7 @@ impl Rehearsals {
         let (client, name, image, parts) =
             (self.client.clone(), self.name.clone(), self.image.clone(), self.parts.clone());
         let (way, disk, wishes, number) = (self.way.clone(), self.disk.clone(), self.wishes.clone(), self.number);
-        let (hangar, stop) = (self.hangar.clone(), self.stop.subscribe());
+        let (hangar, stop, network) = (self.hangar.clone(), self.stop.subscribe(), self.network.clone());
         let mut stopped = stop.clone();
         self.now = Some(tokio::spawn(async move {
             let mut hangar = hangar.lock().await;
@@ -577,7 +659,7 @@ impl Rehearsals {
             let (old, open) = tokio::join!(looked, async {
                 match hangar.take() {
                     Some(hangar) => Ok(hangar),
-                    None => Hangar::open(&client, &name, number, &image, parts.0.clone(), parts.1.clone(), stop).await,
+                    None => Hangar::open(&client, &name, number, &image, (*parts).clone(), network, stop).await,
                 }
             });
             // The hangar is kept first, for the next rehearsal, also if this one cannot be done.
@@ -609,12 +691,30 @@ impl Rehearsals {
         Ok(ended)
     }
 
+    /// What comes of whatever goes on now.
+    async fn news(&mut self) -> News {
+        // One at a time, as a rehearsal removes the new server that is there before the landing.
+        if self.now.is_some() {
+            return News::Rehearsed(self.ended().await.map(Box::new));
+        }
+        News::Starts(self.follower_starts().await)
+    }
+
     async fn end(&mut self) {
         self.stop.send_replace(true);
         if self.now.is_some() {
             let _ = self.ended().await;
         }
+        if matches!(self.follower, Follower::Starts(_)) {
+            let _ = self.follower_starts().await;
+        }
     }
+}
+
+enum News {
+    Rehearsed(Result<Box<Rehearsed>>),
+    /// The new server got its disk before the landing, or did not.
+    Starts(Result<()>),
 }
 
 /// What the old server is, and what runs on it.
@@ -625,7 +725,7 @@ async fn look(way: &Way, fitter: &[u8]) -> Result<Facts> {
     Ok(serde_json::from_value(event["facts"].take())?)
 }
 
-fn rehearsed(number: usize, ended: Result<Rehearsed>) -> Value {
+fn rehearsed(number: usize, ended: Result<Box<Rehearsed>>) -> Value {
     match ended {
         Ok(rehearsed) => json!({
             "event": "rehearsed", "number": number, "passed": compare::passes(&rehearsed.found),
@@ -646,6 +746,12 @@ enum Next {
     /// To be kept, under this name.
     Disk(String),
     Rehearsal(String),
+    /// The new server that starts before the landing.
+    Follower,
+}
+
+fn not_following(why: &str) -> Value {
+    json!({"event": "not_following", "why": why})
 }
 
 async fn fly(
@@ -670,18 +776,41 @@ async fn fly(
     let mut held = false;
     let mut stopping = false;
     loop {
+        if matches!(rehearsals.follower, Follower::Wanted)
+            && next.is_none()
+            && !held
+            && !stopping
+            && rehearsals.now.is_none()
+        {
+            next = Some(Next::Follower);
+            agent.order("follow").await?;
+        }
         tokio::select! {
             event = agent.next() => {
                 let Some(mut event) = event? else {
                     ensure!(stopping, "the agent ended by itself");
                     return Ok(());
                 };
-                if event["event"] == "unable"
-                    && let Some(Next::Rehearsal(_)) = next.take()
-                {
-                    rehearsals.passed = None;
-                    let why = event["why"].as_str().unwrap_or_default().to_owned();
-                    event = rehearsed(rehearsals.number, Err(anyhow!(why)));
+                let why = event["why"].as_str().unwrap_or_default().to_owned();
+                if event["event"] == "unable" {
+                    match next.take() {
+                        Some(Next::Rehearsal(_)) => {
+                            rehearsals.passed = None;
+                            event = rehearsed(rehearsals.number, Err(anyhow!(why)));
+                        }
+                        Some(Next::Follower) => {
+                            rehearsals.follower = Follower::None;
+                            event = not_following(&why);
+                        }
+                        _ => {}
+                    }
+                } else if event["event"] == "not_following" {
+                    rehearsals.without_follower(&mut agent).await?;
+                } else if event["event"] == "following" {
+                    rehearsals.follower = match std::mem::replace(&mut rehearsals.follower, Follower::None) {
+                        Follower::There(waiting) => Follower::Near(waiting),
+                        other => other,
+                    };
                 }
                 if event["event"] == "found" {
                     // This is what the agent holds the disk against before a landing, and not what was found before the copy.
@@ -692,6 +821,7 @@ async fn fly(
                     let (name, kept) = match &next {
                         Next::Disk(name) => (name, true),
                         Next::Rehearsal(name) => (name, false),
+                        Next::Follower => (&options.name, false),
                     };
                     let began = Instant::now();
                     // The agent sends nothing until it is told to go on, so the receiver's disk stands still.
@@ -705,14 +835,29 @@ async fn fly(
                     event["name"] = json!(name);
                     event["disk"] = json!(disk.to_string());
                     event["copy_ms"] = json!(began.elapsed().as_secs_f64() * 1e3);
-                    if !kept && !stopping {
+                    if matches!(next, Next::Follower) && !stopping {
+                        event["event"] = json!("starts_to_follow");
+                        rehearsals.start_to_follow(disk);
+                    } else if !kept && !stopping {
                         event["event"] = json!("rehearsing");
                         rehearsals.start(disk);
                     }
                 }
                 options.say(&event);
             }
-            ended = rehearsals.ended() => options.say(&rehearsed(rehearsals.number, ended)),
+            news = rehearsals.news() => match news {
+                News::Rehearsed(ended) => {
+                    options.say(&rehearsed(rehearsals.number, ended));
+                    if options.follow && rehearsals.passed.is_some() {
+                        rehearsals.follower = Follower::Wanted;
+                    }
+                }
+                News::Starts(Ok(())) => {}
+                News::Starts(Err(why)) => {
+                    agent.order("unfollow").await?;
+                    options.say(&not_following(&format!("{why:#}")));
+                }
+            },
             order = orders.next_line(), if !stopping => {
                 let order = order?.unwrap_or_else(|| "stop".into());
                 match order.split_whitespace().collect::<Vec<_>>()[..] {
@@ -723,7 +868,16 @@ async fn fly(
                     }
                     ["land"] if next.is_none() && !held && rehearsals.now.is_none() => {
                         options.say(&ordered(&order));
-                        let ended = land(options, site, program, rehearsals, &mut agent, &mut orders, &mut stopping);
+                        let follower = match std::mem::replace(&mut rehearsals.follower, Follower::None) {
+                            Follower::Near(waiting) => Some(*waiting),
+                            other => {
+                                rehearsals.follower = other;
+                                rehearsals.without_follower(&mut agent).await?;
+                                None
+                            }
+                        };
+                        let ended =
+                            land(options, site, program, rehearsals, follower, &mut agent, &mut orders, &mut stopping);
                         match ended.await? {
                             Ended::Landed(landed) => {
                                 options.say(&landed);
@@ -746,6 +900,8 @@ async fn fly(
                                 ensure!(there, "without the agent the copying cannot go on");
                                 if stopping {
                                     agent.order("stop").await?;
+                                } else if options.follow && rehearsals.passed.is_some() {
+                                    rehearsals.follower = Follower::Wanted;
                                 }
                             }
                             Ended::Unsettled(why) => {
@@ -757,6 +913,8 @@ async fn fly(
                     }
                     ["rehearse"] if next.is_none() && !held && rehearsals.now.is_none() => {
                         options.say(&ordered(&order));
+                        // There may not be room for both, and the next one starts as this rehearsal says.
+                        rehearsals.without_follower(&mut agent).await?;
                         next = Some(Next::Rehearsal(rehearsals.next()));
                         agent.order("cut").await?;
                     }
@@ -767,6 +925,7 @@ async fn fly(
                         rehearsals.wishes.fixes.push(fix.to_owned());
                         // It was not there in the last rehearsal.
                         rehearsals.passed = None;
+                        rehearsals.without_follower(&mut agent).await?;
                     }
                     ["before", ..] if !held => {
                         options.say(&ordered(&order));
@@ -803,11 +962,13 @@ fn ordered(order: &str) -> Value {
 type Orders = Lines<BufReader<Stdin>>;
 
 /// Lands, and hears meanwhile whether that is to be called off. `stopping` turns true when the move is to end too.
+#[expect(clippy::too_many_arguments)]
 async fn land(
     options: &Options,
     site: &Site,
     program: &[u8],
     rehearsals: &Rehearsals,
+    follower: Option<Waiting>,
     agent: &mut Agent,
     orders: &mut Orders,
     stopping: &mut bool,
@@ -829,6 +990,7 @@ async fn land(
         program,
         fitter: &rehearsals.parts.0,
         passed,
+        follower,
         wishes: &rehearsals.wishes,
         tunnel: rehearsals.tunnel.as_ref(),
         longest: options.pause,

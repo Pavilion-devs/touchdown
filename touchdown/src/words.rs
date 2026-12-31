@@ -38,6 +38,14 @@ pub fn in_words(event: &Value) -> Option<String> {
         ),
         "held" => format!("{}: a whole copy, checked, as disk {}. Writes are held", text("name"), text("disk")),
         "landing" => "landing: a machine starts on Virtax, and waits for the server's last state".into(),
+        "starts_to_follow" => "the new server starts, as far as its database, which is to follow the old one's".into(),
+        "following" => "the new server's database follows the old one's, and could take over in a moment".into(),
+        "not_following" => {
+            format!(
+                "the new server's database does not follow the old one's, so a landing starts it anew: {}",
+                text("why")
+            )
+        }
         "waiting" => "it waits. Now a fence is put in place around the old server, still open".into(),
         "holding" => "the old server is held, and nobody is served from now on".into(),
         "catching_up" => format!(

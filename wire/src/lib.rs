@@ -4,9 +4,11 @@
 //! answers a `Hello`, a `Sync` and a `Cut`, in order. Everything else goes one way, so the link's delay is not paid for
 //! each chunk.
 
+pub mod follow;
 pub mod mapper;
 #[cfg(target_os = "linux")]
 pub mod netlink;
+pub mod postgres;
 pub mod seal;
 pub mod tunnel;
 

@@ -8,6 +8,7 @@
 use std::convert::Infallible;
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -18,10 +19,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-use crate::{fit, serial};
+use crate::{fit, follow, serial};
 
 /// The serial number of the server's disk.
 const DISK: &str = "root";
+/// And of one with which the server only starts as far as its database, which is to follow the old server's.
+const FOLLOWS: &str = "follow";
 /// Where the images of Debian and Ubuntu say how a server's disk is mounted. This is read right before it is.
 const MOUNTS: &str = "/scripts/local";
 /// What starts in every image of dracut before the disk is looked for.
@@ -195,6 +198,17 @@ fn start(words: &[String]) -> Result<Infallible> {
     Err(Command::new("/init").args(words).exec()).context("going on with the server's own start")
 }
 
+/// Has the server's own start, which comes next, go for that and no more. This is where systemd looks first, and it is gone
+/// with the next start.
+fn only_as_far_as_the_database() -> Result<()> {
+    let mounts = fs::read_to_string("/proc/mounts")?;
+    let goes_along = mounts.lines().any(|line| line.split(' ').nth(1) == Some("/run"));
+    ensure!(goes_along, "this server's start-up image keeps nothing for the server that starts from it");
+    fs::create_dir_all(Path::new(follow::FIRST).parent().context("no folder")?)?;
+    symlink(format!("/etc/systemd/system/{}", fit::FOLLOW[0]), follow::FIRST)?;
+    Ok(())
+}
+
 /// Waits for the server's disk, and fits it.
 fn take_on() -> Result<fit::Opened> {
     // Those that are built into the kernel are not found, and those that are missing show soon enough.
@@ -218,16 +232,23 @@ fn take_on() -> Result<fit::Opened> {
         memory = json!({"handed_back": format!("{why:#}"), "warmed": memory});
     }
     let mut said = None;
-    while fit::came(DISK)?.is_none() {
+    let disk = loop {
+        if let Some(disk) = [DISK, FOLLOWS].into_iter().find(|disk| fit::came(disk).is_ok_and(|came| came.is_some())) {
+            break disk;
+        }
         if said.is_none_or(|said: Instant| said.elapsed() > Duration::from_secs(2)) {
             serial::say(&json!({"event": "waiting"}))?;
             said = Some(Instant::now());
         }
         thread::sleep(Duration::from_millis(5));
-    }
+    };
     let began = Instant::now();
-    let order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
-    let copy = fit::Opened::open(DISK, &order)?;
+    let mut order: fit::Order = serde_json::from_slice(&fs::read(fit::ORDER)?).context("the order")?;
+    order.follows = disk == FOLLOWS;
+    if order.follows {
+        only_as_far_as_the_database()?;
+    }
+    let copy = fit::Opened::open(disk, &order)?;
     // GRUB may have missed a disk that was fitted before, and that is then to start like any other.
     if !copy.is_fitted(&order)? {
         let fitted = copy.fit(order)?;

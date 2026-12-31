@@ -41,6 +41,8 @@ pub struct Filesystems {
     hear: ChildStdout,
     /// Goes up before the writes are held, and is opened when they go on.
     pub fence: Option<Fence>,
+    /// Whether the writes are held when the fence is up. They are not when the new server's database follows this one's.
+    holds: bool,
     /// The name of this agent, by which it and its watchdog know their fence from that of another landing.
     pub own: String,
 }
@@ -80,6 +82,7 @@ impl Filesystems {
             say,
             hear,
             fence: None,
+            holds: true,
             own,
         })
     }
@@ -95,6 +98,13 @@ impl Filesystems {
             server::sync_filesystem(filesystem)?;
         }
         Ok(())
+    }
+
+    /// Raises the fence, for so long at the most, and holds no writes. `thaw` opens it again.
+    pub fn close(&mut self, longest: Duration) -> Result<()> {
+        self.tell(ARM, longest)?;
+        self.holds = false;
+        self.fence.as_mut().context("there is no fence")?.raise(true)
     }
 
     /// Tells the watchdog to let go no more by itself, and answers whether it had not. It still does when the agent is gone.
@@ -150,8 +160,9 @@ impl copier::Freezer for Filesystems {
 
     fn thaw(&mut self) -> Result<bool> {
         let mut held = true;
+        let holds = std::mem::replace(&mut self.holds, true);
         // All of them, whatever happens to one.
-        for filesystem in self.freeze.iter().rev() {
+        for filesystem in self.freeze.iter().rev().filter(|_| holds) {
             held &= thaw(filesystem).is_ok();
         }
         let open = self.fence.as_mut().map_or(Ok(()), |fence| fence.raise(false));

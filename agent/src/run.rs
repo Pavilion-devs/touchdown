@@ -17,6 +17,7 @@ use touchdown_wire::{MOST_DATA, seal};
 
 use crate::copier::{Copier, Cut, Dial, Disk, Doubts, Freezer, Marks, NoWay, Patience, Rules, TooMuch};
 use crate::fence::{self, Decision, Fence, Settled};
+use crate::follow::{Following, NotNow};
 use crate::freezer::{self, Filesystems};
 use crate::link::Receiver;
 use crate::say;
@@ -37,6 +38,12 @@ const USAGE: &str = "usage:
         leave SECONDS [NAME]
                as `land`, for so long at the most, and with a fence in place around the server, which is kept as that of
                the move NAME
+        follow has the new server's PostgreSQL follow the one here from the copy on that is made now, as with `cut`
+        unfollow
+               ends that
+        switch SECONDS [NAME]
+               as `leave`, but the server's writes are not held and nothing more is copied: the PostgreSQL that follows is
+               told to take over
         tunnel END
                has `leave` prepare to pass people on to the new server by a tunnel, whose end is END in JSON
         commit after `leave`: raises the fence for good, so that another can take the server's place. If the server had
@@ -289,6 +296,9 @@ fn copy(path: PathBuf, options: &Options) -> Result<()> {
     say(json!({"event": "copied", "sent": round.sent, "seconds": began.elapsed().as_secs_f32()}));
 
     let mut state = State {
+        server: &server,
+        key,
+        following: None,
         copier,
         freezer: &mut freezer,
         orders,
@@ -398,6 +408,10 @@ enum Left {
 }
 
 struct State<'a, D, M, T: Dial> {
+    server: &'a Server,
+    key: seal::Key,
+    /// There while the new server's database follows the one here.
+    following: Option<Following>,
     copier: Copier<D, M, T>,
     freezer: &'a mut Filesystems,
     orders: Orders,
@@ -421,8 +435,10 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             let pace = MOST_DATA as f64 / self.audit.max(1) as f64;
             let wait = Duration::from_secs_f64(pace.min(1.0));
             match self.orders.next(wait).as_deref() {
-                Some("cut" | "land") if !self.ready()? => {}
-                Some("cut") => {
+                Some("follow") if !self.begins_to_follow() => {}
+                Some("unfollow") => self.following = None,
+                Some("cut" | "land" | "follow") if !self.ready()? => self.following = None,
+                Some("cut" | "follow") => {
                     let cut = self.copier.cut(self.freezer, false)?;
                     self.report("cut", &cut);
                     if !self.orders.wait_for("go") {
@@ -435,11 +451,11 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                     }
                 }
                 Some("stop") => return Ok(()),
-                Some(order) if order.starts_with("leave ") => {
-                    let words = order["leave ".len()..].trim();
-                    let (longest, name) = words.split_once(' ').unwrap_or((words, ""));
+                Some(order) if order.starts_with("leave ") || order.starts_with("switch ") => {
+                    let (kind, words) = order.split_once(' ').unwrap_or_default();
+                    let (longest, name) = words.trim().split_once(' ').unwrap_or((words.trim(), ""));
                     let longest = longest.parse().context("how long to leave for")?;
-                    if !self.leave(Duration::from_secs(longest), name)? {
+                    if !self.leave(Duration::from_secs(longest), name, kind == "switch")? {
                         return Ok(());
                     }
                 }
@@ -455,6 +471,14 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 }
                 Some(other) => say(json!({"event": "ignored", "order": other})),
                 None => {
+                    match self.following.as_mut().map(Following::has_come) {
+                        Some(Ok(true)) => say(json!({"event": "following"})),
+                        Some(Err(why)) => {
+                            self.following = None;
+                            say(json!({"event": "not_following", "why": format!("{why:#}")}));
+                        }
+                        _ => {}
+                    }
                     if self.audit > 0 && self.copier.audit()? {
                         say(json!({"event": "audited", "seconds": audited.elapsed().as_secs_f32(),
                             "left_out": self.copier.doubts()?.left_out}));
@@ -478,6 +502,16 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
                 }
             }
         }
+    }
+
+    /// Has PostgreSQL keep its log for the new server, which comes from the next copy. Says so if that cannot be.
+    fn begins_to_follow(&mut self) -> bool {
+        self.following = None;
+        match Following::begin(self.server, &self.receiver, &self.key) {
+            Ok(following) => self.following = Some(following),
+            Err(why) => say(json!({"event": "unable", "why": format!("{why:#}")})),
+        }
+        self.following.is_some()
     }
 
     /// Runs what the user wants to have done before the server is held, such as that a database writes out what it has, so
@@ -529,15 +563,26 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         Ok(())
     }
 
+    /// Closes the server and has the database that follows take over. People were told of nothing after that.
+    fn hand_over(&mut self, longest: Duration) -> Result<()> {
+        self.freezer.close(longest).context(NotNow)?;
+        let began = Instant::now();
+        let end = self.following.as_mut().context(NotNow)?.hand_over().context(NotNow)?;
+        say(json!({"event": "landed", "frozen_ms": began.elapsed().as_secs_f64() * 1e3, "end": end}));
+        Ok(())
+    }
+
     /// Lands with a fence in place, so that another can take the server's place. Answers whether to go on afterwards,
-    /// which is not so once that is done.
-    fn leave(&mut self, longest: Duration, name: &str) -> Result<bool> {
+    /// which is not so once that is done. With `switch` there is no last cut, as the new server's database follows.
+    fn leave(&mut self, longest: Duration, name: &str, switch: bool) -> Result<bool> {
         self.copier.patience(Patience::LANDING);
-        let left = self.leave_now(longest, name);
+        let left = self.leave_now(longest, name, switch);
         self.copier.patience(Patience::COPYING);
+        // Whatever came of it, the new server has taken over, or never will.
+        self.following = None;
         match left {
             // The server serves, and the copy is as good as before. So another landing can be tried once the receiver is back.
-            Err(why) if why.is::<NoWay>() || why.is::<TooMuch>() => {
+            Err(why) if why.is::<NoWay>() || why.is::<TooMuch>() || why.is::<NotNow>() => {
                 say(json!({"event": "thawed", "held": false, "why": format!("{why:#}")}));
                 Ok(true)
             }
@@ -545,8 +590,10 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
         }
     }
 
-    fn leave_now(&mut self, longest: Duration, name: &str) -> Result<bool> {
-        self.nearly()?;
+    fn leave_now(&mut self, longest: Duration, name: &str, switch: bool) -> Result<bool> {
+        if !switch {
+            self.nearly()?;
+        }
         let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
         // First, as it may take long, and a server that stops in the middle of it is not to be fenced when it starts.
         let wanted = self.orders.none().and_then(|()| self.before()).and_then(|()| self.freezer.is_as_it_was());
@@ -570,12 +617,16 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
             fence::keep(&ssh, end, &of)?;
             // The user may have thought better of it, and then nobody has to wait at all.
             self.orders.none()?;
+            if switch {
+                self.following.as_mut().context("nothing follows this server any more")?.is_near()?;
+            }
             Ok(fence)
         });
         let ended = match built {
             Ok(fence) => {
                 self.freezer.fence = Some(fence);
-                self.hold(longest).and_then(|()| self.leave_or_stay())
+                let there = if switch { self.hand_over(longest) } else { self.hold(longest) };
+                there.and_then(|()| self.leave_or_stay(switch))
             }
             Err(why) => {
                 fence::settle_own(&own)?;
@@ -617,9 +668,14 @@ impl<D: Disk, M: Marks, T: Dial> State<'_, D, M, T> {
     }
 
     /// Waits for word of how the landing went, for as long as the server is held.
-    fn leave_or_stay(&mut self) -> Result<Left> {
+    fn leave_or_stay(&mut self, switch: bool) -> Result<Left> {
         loop {
             match self.orders.next(Duration::from_millis(500)).as_deref() {
+                // Somebody may have been told of something first, and only then it was written to a file.
+                Some("commit") if switch => {
+                    self.following.as_mut().context(NotNow)?.check().context(NotNow)?;
+                    return Ok(if self.commit()? { Left::Moved } else { Left::TooLate });
+                }
                 Some("commit") => return Ok(if self.commit()? { Left::Moved } else { Left::TooLate }),
                 Some("thaw") => return Ok(Left::Stays),
                 Some("stop") => return Ok(Left::Stopped),

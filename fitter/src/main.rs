@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 mod fit;
+#[cfg(target_os = "linux")]
+mod follow;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod look;
 #[cfg(target_os = "linux")]
@@ -37,7 +39,7 @@ mod linux {
     use touchdown_fitter::facts::Facts;
     use touchdown_fitter::said::Listener;
 
-    use crate::{fit, look, serial, tunnel, wait};
+    use crate::{fit, follow, look, serial, tunnel, wait};
 
     const USAGE: &str = "usage:
   touchdown-fitter look            what this server is, and what runs on it
@@ -52,6 +54,7 @@ mod linux {
                                    and holds it until the input ends
   touchdown-fitter wait            waits in a start-up image for the server's disk, and fits it
   touchdown-fitter tunnel FILE     lets those in who are passed on by the old server, as FILE says
+  touchdown-fitter follow FILE     has PostgreSQL follow the old server's, as FILE says, until it is told to take over
   touchdown-fitter compare FACTS LOG
                                    what a copy lacks, by what it wrote on its serial port
 
@@ -90,6 +93,7 @@ As the first program of a machine it waits for the server's disk, fits it, and l
                 Err(why) => Err(why),
             },
             ["tunnel", path] => tunnel::open(path),
+            ["follow", path] => follow::follow(path),
             ["compare", facts, log] => compared(facts, log),
             _ => {
                 eprintln!("{USAGE}");

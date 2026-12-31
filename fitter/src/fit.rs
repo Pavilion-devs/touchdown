@@ -26,6 +26,7 @@ use touchdown_fitter::cpio;
 use touchdown_fitter::facts::{Card, Facts, State, Step};
 use touchdown_fitter::settings::{self, Place, Start};
 
+use crate::follow::{SOCKETS, Settings};
 use crate::wait;
 use touchdown_wire as wire;
 use touchdown_wire::mapper::{self, Volume};
@@ -49,6 +50,9 @@ const EXPECTED: &str = "/etc/touchdown/expected.json";
 const REPORT: &str = "touchdown-report.service";
 /// The way by which those come who still go to the old server. The program is this one, and stays there.
 const TUNNEL: [&str; 3] = ["touchdown-tunnel.service", "/etc/touchdown/tunnel", "/etc/touchdown/tunnel.json"];
+/// What a server goes for that starts before the landing, the program by which its database follows the old one's, and what
+/// that has to know.
+pub const FOLLOW: [&str; 3] = ["touchdown-follow.target", "touchdown-follow.service", "/etc/touchdown/follow.json"];
 /// By which order the copy was fitted.
 const FITTED: &str = "/etc/touchdown/fitted";
 
@@ -71,6 +75,10 @@ pub struct Order {
     pub fixes: Vec<String>,
     /// The copy's end of a tunnel to the old server, if that is to pass people on.
     pub tunnel: Option<tunnel::End>,
+    /// Where the copy can hear the old server's database, if it may be asked to follow that.
+    pub follow: Option<wire::follow::Place>,
+    /// Whether it is to do so. Filled in here.
+    pub follows: bool,
     /// What there is in the copy to mount. Filled in here.
     pub parts: Vec<Part>,
     /// What was found when this server's disk was prepared for. With it nothing is made, and nothing else is accepted.
@@ -559,7 +567,11 @@ pub fn inside(order: &Order, images: &str) -> Result<Fitted> {
         old_host(&mut changes)?;
         // Who reports takes it away again.
         if order.report {
-            postgresql(&order.facts, &mut changes)?;
+            let quick = postgresql(&order.facts, &mut changes)?;
+            if order.follows {
+                ensure!(quick, "PostgreSQL is not started here as Debian and Ubuntu do it");
+                follows(order, &mut changes)?;
+            }
         }
     }
     clock.step("old host");
@@ -634,6 +646,13 @@ fn network(facts: &Facts, changes: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// Whether the copy starts this one of the units that set up its network.
+fn starts(unit: &str) -> bool {
+    ["multi-user.target.wants", "network-online.target.wants", "sockets.target.wants"]
+        .iter()
+        .any(|folder| fs::symlink_metadata(format!("/etc/systemd/system/{folder}/{unit}")).is_ok())
+}
+
 /// Has whatever sets up the card ask for an address, and answers whether anything had to change for that.
 fn asks(card: &Card) -> Result<bool> {
     let (name, mut changed, mut known) = (card.name.as_str(), false, false);
@@ -648,16 +667,11 @@ fn asks(card: &Card) -> Result<bool> {
         }
     }
     let manual = |text: &str| text.replace(&format!("iface {name} inet dhcp"), &format!("iface {name} inet manual"));
-    let on = |unit: &str| {
-        ["multi-user.target.wants", "network-online.target.wants", "sockets.target.wants"]
-            .iter()
-            .any(|folder| fs::symlink_metadata(format!("/etc/systemd/system/{folder}/{unit}")).is_ok())
-    };
     // `ifup` needs another program to ask for an address, and not every server has one.
     let client = ["dhclient", "udhcpc", "dhcpcd"].into_iter().any(has);
     let mut by_networkd = false;
     // The file may be left over from another time, when nothing reads it any more.
-    let ifup = on("networking.service") && has("ifup");
+    let ifup = starts("networking.service") && has("ifup");
     let interfaces = [vec!["/etc/network/interfaces".into()], files("/etc/network/interfaces.d", "")].concat();
     for path in interfaces.into_iter().filter(|_| ifup) {
         let old = read(&path);
@@ -674,7 +688,7 @@ fn asks(card: &Card) -> Result<bool> {
     if known && !by_networkd {
         return Ok(changed);
     }
-    if on("NetworkManager.service") && !by_networkd {
+    if starts("NetworkManager.service") && !by_networkd {
         let text = format!(
             "[connection]\nid=touchdown\ntype=ethernet\ninterface-name={name}\nautoconnect-priority=999\n\n[ipv4]\nmethod=auto\n"
         );
@@ -821,7 +835,8 @@ fn old_host(changes: &mut Vec<String>) -> Result<()> {
 /// Debian and Ubuntu start PostgreSQL with a script that sleeps for two seconds after it is ready, to see whether it stays
 /// so. All that needs the database waits for that. So the script goes on as ever, but nobody waits for its end once
 /// PostgreSQL has written down itself that it is ready, which is what `pg_ctl` goes by too. This is for the first start only.
-fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
+/// Answers whether it is so.
+fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<bool> {
     const THEIRS: &str = "ExecStart=-/usr/bin/pg_ctlcluster --skip-systemctl-redirect %i start";
     let runs = old.units.iter().any(|unit| unit.name.starts_with("postgresql@") && unit.state == State::Runs);
     let unit = ["/usr/lib", "/lib"].map(|folder| read(&format!("{folder}/systemd/system/postgresql@.service")));
@@ -829,12 +844,64 @@ fn postgresql(old: &Facts, changes: &mut Vec<String>) -> Result<()> {
     let mut own = fs::read_dir("/etc/systemd/system").into_iter().flatten().flatten();
     let own = own.any(|file| file.file_name().to_string_lossy().starts_with("postgresql@"));
     if !runs || own || !unit.iter().any(|unit| unit.lines().any(|line| line.trim() == THEIRS)) {
-        return Ok(());
+        return Ok(false);
     }
     let [script, setting] = POSTGRESQL;
     write(script, include_str!("postgresql.sh"), 0o755)?;
     write(setting, format!("[Service]\nExecStart=\nExecStart=-/bin/sh {script} %i\n"), 0o644)?;
     changes.push("PostgreSQL's first start is over when it is ready, and not two seconds later".into());
+    Ok(true)
+}
+
+/// Has the copy's first start go only as far as its database, which follows the old server's until that is closed. `follow.rs`
+/// has the rest.
+fn follows(order: &Order, changes: &mut Vec<String>) -> Result<()> {
+    let place = order.follow.clone().context("nobody said where the old server's database can be heard")?;
+    let mut clusters = order.facts.units.iter().filter(|unit| unit.state == State::Runs);
+    let cluster = clusters.find_map(|unit| unit.name.strip_prefix("postgresql@")?.strip_suffix(".service"));
+    let cluster = cluster.context("the old server ran no PostgreSQL")?.to_owned();
+    let (version, name) = cluster.split_once('-').context("a cluster without a version")?;
+    let data = run(&["pg_conftool", "-s", version, name, "show", "data_directory"])?.trim().to_owned();
+    // This makes one of it that follows. It takes the file away itself when it takes over.
+    let sign = format!("{data}/standby.signal");
+    let of = fs::metadata(&data).with_context(|| data.clone())?;
+    write(&sign, "", 0o600)?;
+    std::os::unix::fs::chown(&sign, Some(of.uid()), Some(of.gid()))?;
+    // Where the old one is has to be said only this once, so none of the settings changes for it.
+    let users = read("/etc/passwd");
+    let of = of.uid().to_string();
+    let user = users.lines().find(|line| line.split(':').nth(2) == Some(&of)).and_then(|line| line.split(':').next());
+    let user = user.context("the database's files belong to nobody")?;
+    let [script, _] = POSTGRESQL;
+    let start = "--skip-systemctl-redirect \"$1\" start";
+    let text = read(script);
+    ensure!(text.contains(start), "our own script for PostgreSQL has changed");
+    let words = format!(
+        "-o \"-c primary_conninfo='host={SOCKETS} port=5432 user={user}' -c primary_slot_name='' -c restore_command='' \
+         -c hot_standby=on -c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms\""
+    );
+    write(script, text.replace(start, &format!("--skip-systemctl-redirect {words} \"$1\" start")), 0o755)?;
+
+    let [target, unit, settings] = FOLLOW;
+    let goes_for = run(&["systemctl", "get-default"])?.trim().to_owned();
+    ensure!(goes_for.ends_with(".target"), "the copy's start goes for {goes_for}");
+    let own = Settings { place, cluster: cluster.clone(), target: goes_for.clone() };
+    write(settings, serde_json::to_vec(&own)?, 0o600)?;
+    let text = format!(
+        "[Unit]\nDescription=Has the database follow that of the server that this one takes the place of\n\
+         After=network.target\n\n[Service]\nExecStart={PROGRAM} follow {settings}\nStandardOutput=null\n"
+    );
+    write(&format!("/etc/systemd/system/{unit}"), text, 0o644)?;
+    // Whichever of these sets up the network, as nothing else of the start is there to ask for it.
+    let networks = ["systemd-networkd.service", "networking.service", "NetworkManager.service"];
+    let networks = networks.into_iter().filter(|unit| starts(unit)).collect::<Vec<_>>().join(" ");
+    // That it comes before the rest changes nothing. But so systemd reads all the units that are to follow already now.
+    let text = format!(
+        "[Unit]\nDescription=As far as this server starts before it takes the place of another\nRequires=sysinit.target\n\
+         Wants=network-online.target {networks} postgresql@{cluster}.service {unit}\nAfter=sysinit.target\nBefore={goes_for}\n"
+    );
+    write(&format!("/etc/systemd/system/{target}"), text, 0o644)?;
+    changes.push(format!("the PostgreSQL {cluster} follows that of the old server until it takes over"));
     Ok(())
 }
 
@@ -1014,6 +1081,12 @@ pub fn no_more_reports() {
     // This has systemd read its units again. The script has to be there for as long as they name it.
     if run(&["systemctl", "disable", "--quiet", REPORT]).is_ok() {
         let _ = fs::remove_file(script);
+    }
+    let [target, unit, settings] = FOLLOW;
+    for path in
+        [target, unit].map(|unit| format!("/etc/systemd/system/{unit}")).iter().map(String::as_str).chain([settings])
+    {
+        let _ = fs::remove_file(path);
     }
     for path in [&format!("/etc/systemd/system/{REPORT}"), EXPECTED, PROGRAM] {
         let _ = fs::remove_file(path);

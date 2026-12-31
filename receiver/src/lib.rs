@@ -3,6 +3,8 @@
 //! The copy is written past the memory of the machine this runs in. So what is read back for a cut comes from Virtax,
 //! and a `disk copy` made after the cut has all of it.
 
+pub mod joined;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -160,7 +162,7 @@ impl Voice {
 
 /// Reads until a time, if there is one, however little comes at once: a stranger may send a byte now and then to keep
 /// others waiting.
-struct Hurried {
+pub struct Hurried {
     stream: TcpStream,
     until: Option<Instant>,
 }
@@ -178,19 +180,43 @@ impl Read for Hurried {
     }
 }
 
-impl Link {
-    /// Finds out whether who is there holds the key, which is an error if not.
-    pub fn answer(stream: TcpStream, key: &Key) -> io::Result<Self> {
+/// What the agent wants, which its key tells.
+pub enum Caller {
+    /// To send the disk.
+    Disk(Link),
+    /// To speak with the new server, whose database is to follow.
+    Database(Open<BufReader<Hurried>>, Seal<TcpStream>),
+}
+
+impl Caller {
+    /// Finds out whether who is there holds a key of the move, which is an error if not. The second one only counts where
+    /// databases may `follow`.
+    pub fn answer(stream: TcpStream, key: &Key, follow: bool) -> io::Result<Self> {
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(PATIENCE))?;
         let from = Hurried { stream: stream.try_clone()?, until: Some(Instant::now() + PATIENCE) };
-        let (mut from, to) = seal::answer(BufReader::with_capacity(256 << 10, from), stream.try_clone()?, key)?;
+        let from = BufReader::with_capacity(256 << 10, from);
+        let keys = [*key, wire::follow::key(key)];
+        let (which, mut from, to) = seal::answer_one_of(from, stream.try_clone()?, &keys[..1 + usize::from(follow)])?;
         from.get_mut().get_mut().until = None;
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
+        if which == 1 {
+            return Ok(Self::Database(from, to));
+        }
         let to = Arc::new(Voice(Mutex::new(to)));
         to.beat();
-        Ok(Self { stream, from, to })
+        Ok(Self::Disk(Link { stream, from, to }))
+    }
+}
+
+impl Link {
+    /// Lets the agent in that sends the disk.
+    pub fn answer(stream: TcpStream, key: &Key) -> io::Result<Self> {
+        match Caller::answer(stream, key, false)? {
+            Caller::Disk(link) => Ok(link),
+            Caller::Database(..) => Err(io::ErrorKind::PermissionDenied.into()),
+        }
     }
 
     /// With this, another thread can end the link.
