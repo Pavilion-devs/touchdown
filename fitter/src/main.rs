@@ -200,6 +200,13 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             let seconds = began.elapsed().as_secs_f32();
             let ready = json!({"event": "ready", "address": address, "seconds": seconds, "ports_seconds": opened});
             let _ = serial::say(&ready);
+            // When the login prompt starts just then, what is not out yet is thrown away, and nobody is told.
+            thread::spawn(move || {
+                for later in [300, 1000] {
+                    thread::sleep(Duration::from_millis(later));
+                    let _ = serial::say(&ready);
+                }
+            });
         });
         // Again and again, as others write there too.
         for _ in 0..6 {
