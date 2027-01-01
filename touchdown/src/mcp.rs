@@ -292,7 +292,8 @@ impl Server {
                 heard::set(words)
             ));
         }
-        let phone = if only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };
+        let phone =
+            if only_chat { "\n\nHow they can allow it in this chat: https://usetouchdown.xyz/docs/#phone" } else { "" };
         Ok(format!(
             "Nothing was done. A person has to allow this, and this client cannot ask them. They can type this into a \
              terminal of their own:\n\n{command}\n\nLeave that to them. What they have to know:\n{words}{phone}"

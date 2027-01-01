@@ -279,7 +279,8 @@ mod tests {
     #[test]
     fn the_name_allows_only_what_was_shown_and_once() {
         let chat = chat("once");
-        let shown = "Ready.\n> **Land shop, from `root@old`?**\n>\n> * Changed by: `[ 1 != 2 ]`\n> * Ports: 80\n\nSend shop.";
+        let shown =
+            "Ready.\n> **Land shop, from `root@old`?**\n>\n> * Changed by: `[ 1 != 2 ]`\n> * Ports: 80\n\nSend shop.";
         assert!(!chat.is_heard());
         assert!(chat.hear(&sent("shop", shown)).unwrap().is_none(), "nothing was asked");
         assert!(chat.is_heard() && !chat.allowed("shop", QUESTION));
@@ -342,7 +343,8 @@ mod tests {
         assert_eq!(shown(&file, "Move my shop").unwrap(), "", "a session that only begins");
         let agent = |text: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
         let person = |text: &str| json!({"type": "user", "message": {"content": text}});
-        let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Land shop?"}]}});
+        let result =
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Land shop?"}]}});
         let mut lines = vec![person("Move it"), agent("The old question"), person("Wait")];
         lines.extend([agent("All is"), result, agent("ready.")]);
         let mut now = |line: Option<Value>, message: &str| {
