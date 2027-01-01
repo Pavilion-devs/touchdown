@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Finds out whether a server gets to where it cannot restart itself without anybody's doing.   byte.sh BIN_DIR OUT_DIR [SYSTEM]
-# reboot.sh shows that a machine of Virtax does not come back with a 2 at 0x80B000. Each page of PostgreSQL's files starts with how far its log
-# was, and for a server that has written between 8 and 12 GiB of it the first byte of that is a 2. Here one writes that much, and nobody
-# puts anything anywhere.
+# Whether a server gets to where it cannot start itself again without anybody's doing.   byte.sh BIN_DIR OUT_DIR [SYSTEM]
+# reboot.sh shows that a machine of Virtax does not come back with a 2 at 0x80B000. Here a PostgreSQL writes much, nobody puts anything anywhere,
+# and as soon as a 2 is there the server starts itself again. Touchdown has Linux leave that page alone, and that is taken back first.
 SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop; clients
 approach shop --open 80 --open 22 --pause 60; PORT=$(at 22); PORT=${PORT##*:}
 echo rehearse >&3; E=$(event rehearsed 500) || fail "the rehearsal"
 echo land >&3; E=$(event landed 200) || fail "the landing"; steps "$E"; M=$(of "$E" machine); sleep 10; sudo pkill -f test/client.py
+WAS=$(new 'cat /proc/sys/kernel/random/boot_id'); new 'sed -i "s/ memmap=4K.\{1,2\}0x80B000//" /boot/grub/grub.cfg; grep -c memmap= /boot/grub/grub.cfg; sync' > "$O/menu.txt"; vx machine stop "$M" --force --wait > /dev/null; vx machine start "$M" > /dev/null
+for _ in $(seq 120); do N=$(new 'cat /proc/sys/kernel/random/boot_id' 2> /dev/null); [ -n "$N" ] && [ "$N" != "$WAS" ] && break; N=; sleep .5; done; [ -n "$N" ] || fail "it is not back with Linux using that page"
 say "== $SYSTEM, Linux $(new uname -r)"; new 'cat > /root/byte.py' < "$TESTS/byte.py"
 new 'cat > /usr/local/bin/junk; cd /; su postgres -c "psql -qc \"create table junk (what text)\""; systemd-run -q --unit junk --uid postgres /bin/bash /usr/local/bin/junk' << 'JUNK' || fail "the service that writes much"
 while psql -qc "truncate junk" -c "insert into junk select repeat(md5(i::text), 30) from generate_series(1, 40000) i" -c "select count(*) from junk" > /dev/null; do :; done

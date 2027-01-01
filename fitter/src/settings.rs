@@ -225,6 +225,30 @@ pub fn menu(text: &str, place: impl Fn(&str) -> Place) -> (String, Vec<String>) 
     (out, changes)
 }
 
+/// Has Linux leave the page at 0x80B000 alone, for GRUB, which would take the dollar for its own. A machine that starts
+/// itself again keeps its memory, and Virtax's firmware reads the first byte there before it has written it: 1 and 2 mean
+/// that the memory is encrypted. If a program has left such a byte, the firmware goes astray, and starts over for ever.
+pub const SPARE: &str = r"memmap=4K\$0x80B000";
+
+/// The same for the settings from which a boot menu is made again, when the server gets another kernel.
+pub const SPARED: &str = "# Written by Touchdown. A restart on Virtax goes wrong by what a program may have left in this one page.\n\
+                          GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX \"'memmap=4K\\$0x80B000'\n";
+
+/// Adds that to all that a boot menu starts.
+pub fn spare(menu: &str) -> String {
+    let starts = |line: &str| {
+        let mut words = line.split_whitespace();
+        words.next().is_some_and(|word| ["linux", "linux16", "linuxefi"].contains(&word))
+            && words.next().and_then(|path| path.rsplit('/').next()).is_some_and(|file| file.starts_with("vmlinuz"))
+            && !line.contains(SPARE)
+    };
+    let all = menu.split_inclusive('\n').map(|line| match line.trim_end() {
+        start if starts(start) => format!("{start} {SPARE}{}", &line[start.len()..]),
+        _ => line.to_owned(),
+    });
+    all.collect()
+}
+
 /// Where a text names an address, by line. Not where it is only part of a longer one.
 pub fn names(text: &str, address: &str) -> Vec<usize> {
     let part = |c: char| c.is_ascii_digit() || c == '.';
@@ -501,6 +525,21 @@ mod tests {
         let (new, changes) = menu(text, placed);
         assert_eq!(new, text.replace("/dev/sda2", "UUID=77aa"));
         assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn every_start_spares_the_page_that_the_firmware_reads() {
+        let text = "menuentry 'Debian' {\n\tlinux\t/boot/vmlinuz-6.1.0-28-amd64 root=UUID=x ro quiet $vt_handoff\n\
+                    \tinitrd\t/boot/initrd.img-6.1.0-28-amd64\n}\nlinux16 /boot/memtest86+.bin\n linux /vmlinuz-6 ro";
+        let new = spare(text);
+        let expected = text.replace("$vt_handoff", r"$vt_handoff memmap=4K\$0x80B000") + r" memmap=4K\$0x80B000";
+        assert_eq!(new, expected);
+        assert_eq!(spare(&new), new, "done twice it is another");
+        assert_eq!(
+            start(&new, "").unwrap().words,
+            r"root=UUID=x ro quiet memmap=4K\$0x80B000 noresume console=ttyS0,115200"
+        );
+        assert!(SPARED.ends_with(&format!("'{SPARE}'\n")), "{SPARED}");
     }
 
     #[test]

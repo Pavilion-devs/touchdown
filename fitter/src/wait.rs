@@ -79,9 +79,8 @@ const ITS_KIND: &str = "virtio:d00000005v";
 /// is first used, and that takes far longer than the use itself. So a server that starts, and above all a database that
 /// reads its pages again, would wait for that once more for each of them.
 ///
-/// What it writes are zeros, and nothing else may stay there. A machine that starts itself again keeps its memory, and its
-/// firmware believes what it finds: with a 1 at 0x80B000 it takes itself for one whose memory is encrypted, fails at once,
-/// and starts again, for ever.
+/// What it writes are zeros. A machine that starts itself again keeps its memory, and its firmware believes some of what it
+/// finds there. See `settings::SPARE`.
 pub fn warm() -> Result<()> {
     let began = Instant::now();
     // Should it be too much after all, only this program is ended, and not the first one, without which nothing goes on.

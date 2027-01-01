@@ -104,6 +104,8 @@ const OF_THE_SYSTEM: [&str; 47] = [
     "upower",
     "uuidd",
 ];
+/// The server's own tools make its boot menu again with what is in here.
+const SPARED: &str = "/etc/default/grub.d/zz-touchdown.cfg";
 /// By which order the copy was fitted.
 const FITTED: &str = "/etc/touchdown/fitted";
 
@@ -1129,11 +1131,15 @@ fn boot(place: impl Fn(&str) -> Place, running: &str, changes: &mut Vec<String>)
     let menu = ["/boot/grub", "/boot/grub2"].into_iter().find(|menu| Path::new(menu).join("grub.cfg").exists());
     let menu = menu.context("the copy has no boot menu of GRUB, and others are not supported yet")?;
     let path = format!("{menu}/grub.cfg");
-    let (text, said) = settings::menu(&read(&path), place);
-    if !said.is_empty() {
+    let before = read(&path);
+    let (text, said) = settings::menu(&before, place);
+    changes.extend(said);
+    let text = settings::spare(&text);
+    if text != before {
         change(&path, &text)?;
-        changes.extend(said);
+        changes.push("its memory has 4 KiB less, as a restart on Virtax could go wrong by what is left there".into());
     }
+    write(SPARED, settings::SPARED, 0o644)?;
     let start = settings::start(&text, running).context("the copy's boot menu starts no kernel")?;
     let alone = fs::metadata("/boot")?.dev() != fs::metadata("/")?.dev();
     let menu = if alone { menu.trim_start_matches("/boot") } else { menu };
