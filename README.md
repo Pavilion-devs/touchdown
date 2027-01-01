@@ -14,6 +14,7 @@ It's built for anyone who wants to move to Virtax but has a server that can't be
 - **Tests:** [what we measured, failures included](TESTS.md)
 - **For judges:** [the 2-minute path](JUDGE.md)
 - **Demo video:** [on YouTube, 2:49](https://youtu.be/AxlhZlRbSSY). It was made on 1 January, and its numbers are from that morning. [The landing in it is a real one](TESTS.md#the-landing-in-the-video).
+- **Posts on X:** [killed in the middle of a landing](https://x.com/pavsmavs/status/2137914292976689190) (29 December), [a live server moved from a phone](https://x.com/pavsmavs/status/2138103298322534761) (30 December), and [1.1 s instead of 3.2 s](https://x.com/pavsmavs/status/2138923330262495499) (1 January)
 
 ![A landing: the old server is held at 77,131 confirmed orders, the plane comes down, and the new server on Virtax goes on taking orders](docs/touchdown.gif)
 
@@ -45,7 +46,7 @@ The estimate is only the time that the copying took us, for 2.3 GiB. Starting th
 ## What's hard about it
 
 - **The disk never stands still.** eBPF programs in the old server's kernel see every write. The kernel may skip such a program, and did so 506 times in one of our runs. So each is attached three times, and the agent keeps looking for a write that nobody told it of.
-- **There must never be two servers.** One entry in the old server's kernel decides who serves, and it takes only the first answer. We killed something in the middle of a landing more than 1,900 times to check that.
+- **There must never be two servers.** One entry in the old server's kernel decides who serves, and it takes only the first answer. We killed something in the middle of a landing more than 2,500 times to check that.
 - **Starting a server takes long, and nobody should wait for it.** The new machine starts early, runs the old server's own kernel, and has already used all its memory once. It then stands at the line where it mounts the disk that it doesn't have yet.
 - **People are in the middle of something.** An answer that the old server gives while it's held must not get out, as that order could be missing on the new one. So Touchdown ends each open connection exactly where it stood, and keeps the first packet of everyone who comes during the pause.
 - **A held server must never stay held.** A watchdog lets it go, even when the agent dies by `kill -9`.
