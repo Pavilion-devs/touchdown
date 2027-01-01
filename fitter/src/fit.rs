@@ -1132,12 +1132,16 @@ fn boot(place: impl Fn(&str) -> Place, running: &str, changes: &mut Vec<String>)
     let menu = menu.context("the copy has no boot menu of GRUB, and others are not supported yet")?;
     let path = format!("{menu}/grub.cfg");
     let before = read(&path);
-    let (text, said) = settings::menu(&before, place);
+    let (renamed, said) = settings::menu(&before, place);
     changes.extend(said);
-    let text = settings::spare(&text);
+    let text = settings::spare(&renamed);
+    if text != renamed {
+        changes.push(
+            "Linux leaves 4 KiB of memory alone, as a restart on Virtax could go wrong by what is in there".into(),
+        );
+    }
     if text != before {
         change(&path, &text)?;
-        changes.push("its memory has 4 KiB less, as a restart on Virtax could go wrong by what is left there".into());
     }
     write(SPARED, settings::SPARED, 0o644)?;
     let start = settings::start(&text, running).context("the copy's boot menu starts no kernel")?;

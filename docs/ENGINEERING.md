@@ -75,11 +75,22 @@ Its host gives it each page only when it is used, and takes back what the machin
 
 We restart every landed server once more, to see that it still starts when Touchdown is gone. On 1 January one of them did not come back. All orders were on it, its landing had been fine, and then [it started 2,400 times in 74 seconds](https://github.com/Pavilion-devs/touchdown/actions/runs/53068505589) and never got as far as Linux.
 
-When a machine on Virtax restarts itself, it keeps what was in its memory. The first thing that runs again is its firmware, and before it has written anything it reads one byte, at 0x80B000. A 1 there means that AMD encrypts this machine's memory, and a 2 that Intel does. Neither is true here, so the firmware takes a wrong turn and the machine starts over, or hangs.
+When a machine on Virtax restarts itself, it keeps what was in its memory. The first thing that runs again is its firmware, and before it has written anything it reads one byte, at 0x80B000. A 1 there means that AMD encrypts this machine's memory, and a 2 that Intel does. Neither is true here, but the firmware believes it, goes astray, and the machine starts over.
 
-That byte is in ordinary memory, and Touchdown had been writing a 1 to all free memory to get it from the host before the pause, as described above. Mostly Linux uses that page for something else later, and this time it seems it hadn't. Touchdown writes zeros now.
+Our first answer was wrong. Touchdown used to write ones to all free memory, to get it from the host before the pause, so we took that 1 for the cause, wrote zeros instead, and thought we were done. Then we put one value after another there and counted. With 0, 3 and 255 a server is back within seconds. With a 1 it depends on what else is in its memory: where that was full of ones, as Touchdown left it, [none of four came back](https://github.com/Pavilion-devs/touchdown/actions/runs/53071828487), and with the byte alone nearly all did. With a 2 none ever did. And a 2 is what starts a machine over every 30 ms, as ours had, while a 1 takes ten times as long or hangs. So it had been a 2, and Touchdown never wrote one.
 
-To be sure of the cause, [a test](../touchdown/test/reboot.sh) leaves one value after another in that byte and restarts the server. With 0, 3 or 255 it is back after 6 to 12 seconds. With 1 or 2 it was not back after six minutes, on Debian 12 and 13 and on Ubuntu 22.04 and 24.04 ([all four](https://github.com/Pavilion-devs/touchdown/actions/runs/53071828487)). Stopped and started from outside, it always came back, as its memory is new then. So if a machine of yours on Virtax ever does this, with or without Touchdown, that is the way out. Nothing keeps Linux from leaving a 1 or a 2 there by itself, and only Virtax or its firmware can put an end to that.
+That page is ordinary memory, and Linux gives it to any program. [A second test](../touchdown/test/byte.sh) only has PostgreSQL write, and watches the byte. On one of three servers [there was a 2 in it after 3 GiB](https://github.com/Pavilion-devs/touchdown/actions/runs/53083862134), from the head of a row in a table. We restarted that server, and it started 25,280 times in eleven minutes without coming back.
+
+So this can happen to any machine on Virtax that restarts itself, with or without Touchdown. Stopped and started from outside it always came back, as its memory is new then. Only Virtax or its firmware can put an end to it for all of them. Touchdown keeps it from the servers that it lands. It tells their Linux to leave those 4 KiB alone, in the boot menu and in the settings from which the server makes its menu again. [The test](../touchdown/test/reboot.sh) asks the kernel about that page and looks into it, restarts the server three times, has it make its boot menu again, and restarts it once more.
+
+A server that landed before 1 January, or any other machine on Virtax with Debian or Ubuntu that starts by GRUB, is safe from it after this and one restart from outside:
+
+```bash
+cat > /etc/default/grub.d/zz-touchdown.cfg << 'END'
+GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX "'memmap=4K\$0x80B000'
+END
+update-grub
+```
 
 ## One start took thirty seconds longer
 
@@ -87,7 +98,7 @@ Of more than a thousand starts that we measured, [one](https://github.com/Pavili
 
 Thirty seconds is how long Linux waits when a program closes a serial port that nothing gets out of. By that port a new server tells Touchdown that it is ready, and nobody is let in before. So we looked there first. [A test](../touchdown/test/stuck.sh) stops the port from the moment the server starts, and Touchdown would not land such a server at all. Now, if nothing has moved there for a fifth of a second, the kernel's own log says it instead, which gets to the same port by another way, and the server lands as any other does.
 
-Whether it was that, we don't know. In 78,000 messages on five systems the port was never stuck by itself. Then we [landed servers again and again](https://github.com/Pavilion-devs/touchdown/actions/runs/53073529929), and after 217 landings with a start of 1.5 to 3.6 s one rehearsal took 95 s. Touchdown did not land that one, as the old server may not be held for so long, and it went on serving. Whether both had the same cause we don't know either. Since then a new server that isn't up after ten seconds says what it is waiting for, and Touchdown keeps that.
+Whether it was that, we don't know. In 78,000 messages on five systems the port was never stuck by itself. Then we [landed servers again and again](https://github.com/Pavilion-devs/touchdown/actions/runs/53073529929), and after 217 landings with a start of 1.5 to 3.6 s one rehearsal took 95 s. Touchdown did not land that one, as the old server may not be held for so long, and it went on serving. Whether both had the same cause we don't know either. Since then a new server that isn't up after ten seconds says what it is waiting for, and Touchdown keeps that. In [282 more](https://github.com/Pavilion-devs/touchdown/actions/runs/53077156809) [landings](https://github.com/Pavilion-devs/touchdown/actions/runs/53082593566), each with its rehearsal, none was: the slowest start took 8.1 s.
 
 ## People who come during the pause would wait far longer than the pause
 

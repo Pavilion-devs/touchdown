@@ -12,15 +12,14 @@ say "== $SYSTEM, Linux $(new uname -r)"; new 'cat > /root/page.py' < "$TESTS/pag
 up(){ local t=$SECONDS; while [ $((SECONDS - t)) -lt "$1" ]; do N=$(new 'cat /proc/sys/kernel/random/boot_id' 2> /dev/null) && [ -n "$N" ] && [ "$N" != "$WAS" ] && return 0; sleep .5; done; return 1; }
 boots(){ sudo journalctl -u virtax-worker --no-pager | grep "restarted itself" | grep "$M" | grep -o "boots=[0-9]*" | tail -1 | cut -d= -f2; }
 restart(){ WAS=$(new 'cat /proc/sys/kernel/random/boot_id'); t=$(now); before=$(boots); new "${1:-sync; echo 1 > /proc/sys/kernel/sysrq; (sleep .3; echo b > /proc/sysrq-trigger) > /dev/null 2>&1 &}" 2> /dev/null; sleep 2; up 60; }
-spared(){ new 'grep -qi "^ *0080b000-0080bfff : reserved" /proc/iomem'; }
+# The kernel has no use for the page, and what the firmware left there does no harm.
+spared(){ page=$(new 'grep -i "^ *0080b000-0080bfff : reserved" /proc/iomem; python3 /root/page.py show' 2>&1 | tr '\n' ' '); [[ $page = *"reserved; it has "* && $page != *"has 01"* && $page != *"has 02"* ]]; }
 
 say "== nothing gets into that page"
-spared && ok "Linux leaves it alone: $(new 'grep -i "0080b000" /proc/iomem')" || bad "Linux uses it: $(new 'grep -i "^ *00[0-9a-f]*-" /proc/iomem' | head -12 | tr '\n' '|')"
-say "      where its kernel is in memory: $(new 'dmesg | grep -i kaslr | tail -2' | tr '\n' '|')"
-quiet="systemctl stop orders postgresql 'snapd*' unattended-upgrades 2> /dev/null; sync; echo 3 > /proc/sys/vm/drop_caches"
-got=$(new "$quiet; python3 /root/page.py take" 2>&1); [[ $got = not* ]] && ok "a program that takes what memory there is doesn't get it ($got)" || bad "a program gets it: $got"
-for turn in 1 2 3; do restart || { bad "it is not back after $(since "$t") s"; break; }; done; [ -n "$N" ] && ok "it started itself again $turn times, and is back"
-new 'update-grub' > "$O/update-grub.txt" 2>&1 && restart && spared && ok "its own tools made its boot menu again, and Linux still leaves the page alone" || bad "after its boot menu was made again it is not back, or uses the page: $(tail -2 "$O/update-grub.txt" | tr '\n' '|')"
+spared && ok "Linux leaves it alone: $page" || bad "Linux uses it: $page"
+say "      where its kernel is in memory: $(new 'grep -i "kernel code" /proc/iomem; dmesg | grep -i kaslr | tail -2' | tr '\n' ' ')"
+well=; for turn in 1 2 3; do restart && spared || { well=no; bad "it is not back after $(since "$t") s, or uses the page: $page"; break; }; done; [ -n "$well" ] || ok "it started itself again three times, is back, and still leaves it alone"
+new 'update-grub' > "$O/update-grub.txt" 2>&1 && restart && spared && ok "its own tools made its boot menu again, and Linux still leaves the page alone" || bad "after its boot menu was made again it is not back, or uses the page: $page $(tail -2 "$O/update-grub.txt" | tr '\n' ' ')"
 
 say "== what Virtax's firmware makes of one value or another there"
 for value in 0 3 255 1 "1 4096" 2; do
