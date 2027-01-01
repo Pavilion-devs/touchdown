@@ -199,6 +199,16 @@ fn up() -> u64 {
     seconds.map_or(u64::MAX, |seconds| (seconds * 1e6) as u64)
 }
 
+/// What systemd is starting or stopping right now.
+pub fn jobs() -> Vec<String> {
+    let all = output(&["systemctl", "list-jobs", "--no-legend", "--plain"]);
+    let job = |line: &str| {
+        let [_, unit, what, "running"] = line.split_whitespace().collect::<Vec<_>>()[..] else { return None };
+        Some(format!("{what} {unit}"))
+    };
+    all.lines().filter_map(job).take(20).collect()
+}
+
 /// What this start waited for until all that the old server has was there, which was at `until`.
 fn waited(old: &Facts, until: u64) -> Vec<Step> {
     const ASKED: &str = "--property=Id,After,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,\

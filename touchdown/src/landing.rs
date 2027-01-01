@@ -82,6 +82,8 @@ struct Clock {
     fitting: Value,
     /// How much of its memory the new machine had used before the pause, and how long that took.
     memory: Value,
+    /// Why the new server's start took long, if it did.
+    late: Value,
 }
 
 impl Clock {
@@ -269,6 +271,7 @@ impl Landing<'_> {
             steps: serde_json::Map::from_iter([(first.to_owned(), json!(frozen))]),
             fitting: Value::Null,
             memory: Value::Null,
+            late: Value::Null,
         })
     }
 
@@ -329,7 +332,9 @@ impl Landing<'_> {
         clock: &mut Clock,
         until: tokio::time::Instant,
     ) -> Result<()> {
+        let began = Instant::now();
         let said = new.ear.wait_for(&["ready", "seen"], until).await?;
+        clock.late = new.ear.held_up(began.elapsed(), &said);
         clock.step("start");
         if clock.fitting.is_null() {
             // Nothing was fitted in this pause. So how long after the takeover the ports were open, and all was seen to be there.
@@ -444,7 +449,7 @@ impl Landing<'_> {
         Ok(json!({
             "event": "landed", "name": self.name, "machine": new.id.to_string(), "open": open,
             "pause_ms": pause.as_secs_f64() * 1e3, "steps": clock.steps, "fitting": clock.fitting,
-            "memory": clock.memory,
+            "memory": clock.memory, "late": clock.late,
         }))
     }
 }

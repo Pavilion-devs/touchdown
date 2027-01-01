@@ -71,19 +71,24 @@ INTERNET, BUSY = KINDS[-1][0], KINDS[-2][0]
 LATE = {(52540350810, "words-debian-12"), (52650760750, "old-address-ubuntu-26.04"), (52663228046, "old-address-ubuntu-22.04")}
 late = {pause for test in tests if (test.get("run"), test["name"]) in LATE for pause in test["pauses"]}
 assert len(late) == 3
+# And here the new server's start took thirty seconds longer than any other. docs/ENGINEERING.md tells of it too.
+LONG = {(53066620318, "old-address-ubuntu-24.04")}
+slow = {pause for test in tests if (test.get("run"), test["name"]) in LONG for pause in test["pauses"]}
 THESE = {name for name, _ in FOLLOWING}
-github = set().union(*(found for (name, where), found in longest.items() if where == "github" and name not in THESE)) - late
+github = set().union(*(found for (name, where), found in longest.items() if where == "github" and name not in THESE)) - late - slow
 metal = set().union(*(found for (name, where), found in longest.items() if where == "metal" and name not in {BUSY, *THESE}))
 quick, laden = ({where: set().union(*(found for (name, at), found in longest.items() if at == where and name in names)) for where in ("github", "metal")} for names in (THESE - {FOLLOWING[-1][0]}, {FOLLOWING[-1][0]}))
 rented = set().union(*(found for (name, where), found in longest.items() if where == "boxd" and name not in (INTERNET, BUSY)))
 far = [(test, int(found[1])) for test in tests if test["name"].startswith("internet") and all(check["ok"] for check in test["checks"]) for check in test["checks"] if (found := re.search(r"^all (\d+) orders that the old", check["what"]))]
 iron = {(at, number) for at, number in landings if at in {test["at"] for test in tests if test["of"] == "metal"}}
-struck = sum(len(test.get("kills", [])) for test in tests if test["of"] == "metal")  # kills() above knows of each that did not end right
+struck = sum(len(test.get("kills", [])) for test in tests if test["of"] == "metal")
+amiss = [check["what"] for test in tests if test["of"] == "metal" for check in test["checks"] if not check["ok"] and check["what"].startswith("round ")]
+assert len(amiss) < 2, "another kill went wrong on the real server, and the words below do not tell of it"
 between = lambda pauses: f"{min(pauses):.1f} to {max(pauses):.1f} s"
 results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, how in [
     ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings)} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
-    ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners, and {between(metal)} on a real server. Three more times it was {between(late)} at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
-    ("On real hardware", f"{len(iron)} of these landings were on a rented server with no virtual machine under Virtax: **{between(metal)}** when nothing was broken on purpose, and none of {sum(int(number) for _, number in iron):,} confirmed orders lost. {struck} times we killed something in the middle, and each ended right."),
+    ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners, and {between(metal)} on a real server. Three more times it was {between(late)} at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended." + (f" Once it was {max(slow):.1f} s, as [the new server's start took thirty seconds longer](docs/ENGINEERING.md#one-start-took-thirty-seconds-longer) than any other." if slow else "") + f" On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
+    ("On real hardware", f"{len(iron)} of these landings were on a rented server with no virtual machine under Virtax: **{between(metal)}** when nothing was broken on purpose, and none of {sum(int(number) for _, number in iron):,} confirmed orders lost. {struck + len(amiss)} times we killed something in the middle" + (", and each ended right." if not amiss else f": {struck} ended right, and once `settle` first said that it knew of no new server while one served. That's mended.")),
     *([("With `--follow`", f"**{between(quick['github'])}** at GitHub, and {between(quick['metal'])} on the real server. That's for a server whose only data is in one PostgreSQL. When its disk was kept busy on purpose, it was up to {max(laden['github'] | laden['metal']):.1f} s.")] if quick["github"] and quick["metal"] and laden["metal"] else []),
     ("The worst pause", f"**{max(longest[BUSY, 'boxd']):.1f} s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server."),
     ("Over the internet", f"A rented server in Amsterdam landed in Frankfurt {['no times', 'once', 'twice', 'three times'][len(far)]}: **{between(longest[INTERNET, 'boxd'])}**, and none of {sum(number for _, number in far):,} confirmed orders lost."),

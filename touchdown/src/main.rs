@@ -783,7 +783,7 @@ fn rehearsed(number: usize, ended: Result<Box<Rehearsed>>) -> Value {
         Ok(rehearsed) => json!({
             "event": "rehearsed", "number": number, "passed": compare::passes(&rehearsed.found),
             "found": rehearsed.found, "changes": rehearsed.changes,
-            "waits_for": rehearsed.chain, "prepare_seconds": rehearsed.preparing.as_secs_f32(), "up_seconds": rehearsed.up.map(|up| up.as_secs_f32()),
+            "waits_for": rehearsed.chain, "late": rehearsed.late, "prepare_seconds": rehearsed.preparing.as_secs_f32(), "up_seconds": rehearsed.up.map(|up| up.as_secs_f32()),
         }),
         Err(why) => json!({"event": "rehearsed", "number": number, "passed": false, "why": format!("{why:#}")}),
     }

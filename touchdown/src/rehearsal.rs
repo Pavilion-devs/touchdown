@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use serde_json::Value;
 use touchdown_fitter::compare::{self, Finding};
 use touchdown_fitter::facts::{Facts, Step};
 use virtax::DiskId;
@@ -19,6 +20,8 @@ pub struct Rehearsed {
     pub up: Option<Duration>,
     /// What that was spent on.
     pub chain: Vec<Step>,
+    /// And why it took long, if it did.
+    pub late: Value,
     /// What a landing needs, when it passed.
     pub passed: Option<Passed>,
 }
@@ -62,15 +65,15 @@ pub async fn rehearse(
         },
         Err(_) => {
             let _ = hangar.throw_away(&disk).await;
-            Ok((vec![], vec![], None, vec![]))
+            Ok(Flown::default())
         }
     };
     let prepared = prepared?;
-    let (found, ports, up, chain) = match flown {
+    let Flown { found, ports, up, chain, late } = match flown {
         Ok(flown) => flown,
         Err(why) => match why.downcast_ref::<Stuck>() {
             // This is what a rehearsal is there to find out.
-            Some(stuck) => (vec![Finding { bad: true, what: stuck.to_string() }], vec![], None, vec![]),
+            Some(stuck) => Flown { found: vec![Finding { bad: true, what: stuck.to_string() }], ..Flown::default() },
             None => return Err(why),
         },
     };
@@ -82,24 +85,31 @@ pub async fn rehearse(
             None
         }
     };
-    Ok(Rehearsed { found, changes, preparing, up, chain, passed })
+    Ok(Rehearsed { found, changes, preparing, up, chain, late, passed })
+}
+
+/// What a copy showed of itself. The names are those of [`Rehearsed`] and [`Passed`].
+#[derive(Default)]
+struct Flown {
+    found: Vec<Finding>,
+    ports: Vec<u16>,
+    up: Option<Duration>,
+    chain: Vec<Step>,
+    late: Value,
 }
 
 /// Follows a copy that got its disk until it says what it is.
-async fn fly(
-    hangar: &Hangar,
-    waiting: &mut Waiting,
-    old: &Facts,
-) -> Result<(Vec<Finding>, Vec<u16>, Option<Duration>, Vec<Step>)> {
+async fn fly(hangar: &Hangar, waiting: &mut Waiting, old: &Facts) -> Result<Flown> {
     let (began, until) = (Instant::now(), tokio::time::Instant::now() + PATIENCE);
     let mut said = waiting.ear.wait_for(&["ready", "seen"], until).await?;
     // If that was not `ready`, that was lost, or it never was, which shows below.
     let up = began.elapsed();
+    let late = waiting.ear.held_up(up, &said);
     if said["event"] == "ready" {
         said = waiting.ear.wait_for(&["seen"], until).await?;
     }
     let new: Facts = serde_json::from_value(said["facts"].take())?;
     let (found, ports) = judged(hangar, old, &new).await?;
     let up = compare::passes(&found).then_some(up);
-    Ok((found, ports, up, new.chain))
+    Ok(Flown { found, ports, up, chain: new.chain, late })
 }

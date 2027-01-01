@@ -30,6 +30,8 @@ mod linux {
     use std::io::{self, Read};
     use std::net::{SocketAddr, TcpStream};
     use std::process::ExitCode;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -195,11 +197,33 @@ As the first program of a machine it waits for the server's disk, fits it, and l
             .and_then(|all| serde_json::from_slice(&all).ok())
             .context("what the old server was")?;
         let began = Instant::now();
+        let up = Arc::new(AtomicBool::new(false));
+        let waits = Arc::clone(&up);
+        // Whoever waits for a slow start wants to know what it is waiting for.
+        thread::spawn(move || {
+            for more in [10, 15, 30] {
+                thread::sleep(Duration::from_secs(more));
+                if waits.load(Ordering::Relaxed) {
+                    return;
+                }
+                let late =
+                    json!({"event": "late", "seconds": began.elapsed().as_secs_f32(), "waits_for": look::jobs()});
+                let _ = serial::say(&late);
+            }
+        });
         let seen = look::follow(&expected, Duration::from_secs(240), |now, opened| {
+            up.store(true, Ordering::Relaxed);
             let address = now.card.as_ref().and_then(|card| card.addresses.first());
             let seconds = began.elapsed().as_secs_f32();
             let ready = json!({"event": "ready", "address": address, "seconds": seconds, "ports_seconds": opened});
             let _ = serial::say(&ready);
+            // When the login prompt starts just then, what is not out yet is thrown away, and nobody is told.
+            thread::spawn(move || {
+                for later in [300, 1000] {
+                    thread::sleep(Duration::from_millis(later));
+                    let _ = serial::say(&ready);
+                }
+            });
         });
         // Again and again, as others write there too.
         for _ in 0..6 {

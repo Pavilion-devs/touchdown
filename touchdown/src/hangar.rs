@@ -341,6 +341,9 @@ impl Waiting {
 
 type Port = Pin<Box<dyn Stream<Item = Result<Vec<u8>, virtax::Error>> + Send>>;
 
+/// Hardly any start takes this long.
+const LATE: Duration = Duration::from_secs(12);
+
 /// Hears what a machine says on its serial port.
 pub struct Ear {
     client: Client,
@@ -349,6 +352,8 @@ pub struct Ear {
     port: Option<Port>,
     listener: Listener,
     heard: VecDeque<Value>,
+    /// What it said of why its start takes long.
+    late: Vec<Value>,
     /// When it is given up, as it wrote that it will not start.
     stuck: Option<tokio::time::Instant>,
 }
@@ -362,6 +367,7 @@ impl Ear {
             port: None,
             listener: Listener::default(),
             heard: VecDeque::new(),
+            late: Vec::new(),
             stuck: None,
         }
     }
@@ -377,6 +383,9 @@ impl Ear {
                 if event["event"] == "failed" {
                     bail!("{}", event["why"].as_str().unwrap_or("the copy failed"));
                 }
+                if event["event"] == "late" {
+                    self.late.push(event);
+                }
             }
             let mut stop = self.stop.clone();
             tokio::select! {
@@ -384,6 +393,14 @@ impl Ear {
                 _ = stop.wait_for(|stop| *stop) => bail!("told to stop"),
             }
         }
+    }
+
+    /// What is known of why a start that took this long did, if that was long. `said` is how it said that it is up.
+    pub fn held_up(&self, took: Duration, said: &Value) -> Value {
+        if took < LATE {
+            return Value::Null;
+        }
+        json!({"by_its_clock": said["seconds"], "waited_for": self.late, "wrote": self.listener.others(40)})
     }
 
     /// Hears a little more.
