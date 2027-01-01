@@ -170,7 +170,7 @@ python3 -I site/table.py
 git diff --stat
 ```
 
-**With a real Virtax cluster, on GitHub.** Fork the repo, open **Actions**, pick **into virtax** and press **Run workflow**. Each test gets a runner with an old server and a Virtax cluster of its own. [This run](https://github.com/Pavilion-devs/touchdown/actions/runs/52710095758) had fifteen tests on Virtax 0.1.27, and all passed.
+**With a real Virtax cluster, on GitHub.** Fork the repo, open **Actions**, pick **into virtax** and press **Run workflow**. Each test gets a runner with an old server and a Virtax cluster of its own. [This run](https://github.com/Pavilion-devs/touchdown/actions/runs/53018688237) had fifteen tests on Virtax 0.1.29, and all passed.
 
 ## What is new, and what is not
 
