@@ -1,0 +1,15 @@
+      shop1: first round: 1437 MiB in 42.5 s
+      shop2: first round: 1442 MiB in 42.7 s
+      shop3: first round: 1445 MiB in 40.0 s
+      shop4: first round: 1455 MiB in 41.9 s
+      shop5: first round: 1461 MiB in 67.7 s
+      shop6: first round: 1463 MiB in 42.7 s
+      shop7: first round: 1468 MiB in 44.5 s
+      shop8: first round: 1461 MiB in 63.5 s
+ok    all 20454 orders that the old server confirmed are on the new one, which confirmed 413 more. No number was given twice, and the clients went 1.2 s without an order
+      shop9: first round: 1464 MiB in 51.9 s
+      shop10: first round: 1467 MiB in 47.4 s
+      shop11: first round: 1469 MiB in 63.7 s
+ok    all 11092 orders that the old server confirmed are on the new one, which confirmed 422 more. No number was given twice, and the clients went 1.2 s without an order
+      shop12: first round: 1474 MiB in 58.3 s
+FAILED: round 12, touchdown after 1409 ms: it does not settle: {"ended":0,"event":"way_on","met":true,"to":"203.0.113.1:31840","wanted":true} 

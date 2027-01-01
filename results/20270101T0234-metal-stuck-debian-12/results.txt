@@ -1,0 +1,8 @@
+== debian-12, Linux 6.1.0-60-cloud-amd64
+      shop: first round: 1440 MiB in 37.3 s
+ok    the rehearsal passes, 1.7 s after the copy got its disk, and is over after 16.6 s
+      nobody was served for 1.8 s: copy 0.07, fence 0.02, fit 0.1, last blocks 0.13, open 0.03, plug 0.01, reach 0, start 1.46 s
+ok    all 7916 orders that the old server confirmed are on the new one, which confirmed 200 more. No number was given twice, and the clients went 2.0 s without an order
+ok    the new server found its port stuck 3 times
+ok    nobody waited for that port: the new server had started after 1.5 s
+PASSED

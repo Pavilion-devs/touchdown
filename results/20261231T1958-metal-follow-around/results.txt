@@ -1,0 +1,11 @@
+== told to stop while the new server starts
+      first: first round: 1442 MiB in 40.5 s
+ok    all is gone from Virtax 1.6 s later
+ok    nothing is left on the old server
+== told to go around as the landing begins
+      shop: first round: 1444 MiB in 44.4 s
+      it went around 1.2 s later: told to go around
+FAILED: 1 slots, and these machines: ID                        NAME           KIND  PHASE    CPUS  MEMORY   WORKER
+mch_e8d1c075586ae05a73d0  shop-receiver  oci   running  2     386 MiB  worker-0
+mch_b65bb3ec720d8024fd82  shop-fitter-1  oci   running  2     1 GiB    worker-0
+mch_92751f5d7789aec88a53  shop           efi   running  2     1 GiB    worker-0

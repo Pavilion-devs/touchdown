@@ -1,0 +1,5 @@
+      shop: first round: 1435 MiB in 61.9 s
+ok    settle sees that the new machine became the server while it asked the old one
+ok    nor is the old one taken back at that moment: the new server was opened just now and serves. Remove it first, if the old one is to take over again
+      the mark came too late to be seen, the machine is gone, and the old server serves
+PASSED

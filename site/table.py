@@ -26,7 +26,7 @@ def kills(virtax):
     # The old server lost its power, and nobody served until a person decided. The test took that for right, but Touchdown could have known.
     waited = [(at, line) for at, line in ended if virtax and re.match(r"power .*: lost$", line)]
     well = [one for one in ended if one not in waited]
-    wrong = waited + [(test["at"], check["mended"]) for test in where for check in test["checks"] if not check["ok"] and check["what"].startswith("round ")]
+    wrong = waited + [(test["at"], check["mended"]) for test in where if "kills" in test["name"] for check in test["checks"] if not check["ok"] and check["what"].startswith("round ")]
     return len(well), len(wrong), sum(at > max(wrong)[0] for at, _ in well)
 
 

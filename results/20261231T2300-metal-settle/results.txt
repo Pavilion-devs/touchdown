@@ -1,0 +1,7 @@
+      shop: first round: 1431 MiB in 43.9 s
+ok    settle sees that the new machine became the server while it asked the old one
+ok    nor is the old one taken back at that moment: the new server was opened just now and serves. Remove it first, if the old one is to take over again
+ok    all 9826 orders that the old server confirmed are on the new one, which confirmed 412 more. No number was given twice, and the clients went 3.8 s without an order
+ok    and nothing of the landing is left on Virtax
+ok    once that one is gone, --take-back has the old one serve again
+PASSED

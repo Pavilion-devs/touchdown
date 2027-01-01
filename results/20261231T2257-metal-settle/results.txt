@@ -1,0 +1,6 @@
+      shop: first round: 1446 MiB in 58.1 s
+FAILED: settle: {"event":"failed","why":"the old server is fenced, but nothing on this cluster belongs to a landing called shop. If its new server is nowhere else either, --take-back has the old one take over again"}
+FAILED: the old server was taken back, and the new one is marked as the server: {"event":"left_over","why":"the new server is gone, but not all that led to it: a network: machines still have nets on the network (network net_c1e3839996d967d0c7a0)"}
+{"disks":[],"event":"settled","server":"old","things":10}
+FAILED: the old server serves again, beside the new one
+FAILED: not all of it went well

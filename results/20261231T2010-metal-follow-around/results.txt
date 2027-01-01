@@ -1,0 +1,12 @@
+== told to stop while the new server starts
+      first: first round: 1433 MiB in 66.2 s
+ok    all is gone from Virtax 1.5 s later
+ok    nothing is left on the old server
+== told to go around as the landing begins
+      shop: first round: 1434 MiB in 48.0 s
+      it went around 1.3 s later: told to go around
+ok    another new server follows, and the first one is gone, with what the old one kept for it
+== the receiver cannot be reached any more in the middle of a landing
+FAILED: it should go around: {"event":"ordered","order":"land"}
+{"event":"landing","name":"shop"}
+{"event":"link_lost","seconds":120,"why":"connection timed out"}

@@ -1,0 +1,6 @@
+1 touchdown 1791 ms, after 'way_on', and 0.1 s later touchdown had ended: new
+2 touchdown 1983 ms, after 'left', and 0.1 s later touchdown had ended: new
+3 machine 126 ms, after 'landing', and 33.3 s later touchdown had ended: old
+4 touchdown 347 ms, after 'landing', and 0.1 s later touchdown had ended: old
+5 touchdown 2673 ms, after 'way_on', and 0.1 s later touchdown had ended: new
+6 touchdown 2297 ms, after 'holding', and 0.1 s later touchdown had ended: old

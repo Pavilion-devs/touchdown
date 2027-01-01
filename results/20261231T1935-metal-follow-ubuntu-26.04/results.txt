@@ -1,0 +1,17 @@
+== ubuntu-26.04, Linux 7.0.0-48-generic, PostgreSQL 18
+      shop: first round: 2489 MiB in 38.9 s
+ok    11.3 s after the rehearsal the new server's database follows
+ok    the old one keeps its log for it
+ok    a file changed on the old server, and that is noticed: /srv/note changed on the old server, which only a landing with a last cut takes along
+ok    the old one keeps nothing for it any more
+      over 2.3 s after the word for it
+      nobody was served for 0.7 s: fence 0.02, log 0.02, open 0.04, reach 0, start 0.56, take over 0.1 s
+ok    the database that followed took over
+ok    visitors go on by the old address, and the longest wait was 1.2 s
+ok    all 21231 orders that the old server confirmed are on the new one, which confirmed 1224 more. No number was given twice, and the clients went 0.9 s without an order
+ok    the new server started all it has, and nothing of the following is left on it
+ok    what starts with the default target started once and with the whole system, and the database listens at the old address, where people are led to
+      numbers of orders that nobody got: 21
+ok    after another start it serves as before
+ok    all 21231 orders that the old server confirmed are on the new one, which confirmed 3311 more. No number was given twice, and the clients went 0.9 s without an order
+PASSED

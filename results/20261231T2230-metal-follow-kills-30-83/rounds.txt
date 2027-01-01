@@ -1,0 +1,11 @@
+1 receiver 568 ms, after 'landing', and 56.6 s later touchdown had ended: old
+2 connection 294 ms, after 'landing', and 1.6 s later touchdown had ended: old
+3 receiver 130 ms, after 'landing', and 58.0 s later touchdown had ended: old
+4 connection 160 ms, after 'landing', and 1.4 s later touchdown had ended: old
+5 touchdown 1137 ms, after 'holding', and 0.1 s later touchdown had ended: old
+6 connection 509 ms, after 'landing', and 1.5 s later touchdown had ended: old
+7 power 675 ms, after 'landing', and 13.7 s later touchdown had ended: old
+8 touchdown 1672 ms, after 'holding', and 0.0 s later touchdown had ended: new
+9 touchdown 1162 ms, after 'holding', and 0.0 s later touchdown had ended: old
+10 machine 96 ms, after 'landing', and 33.0 s later touchdown had ended: old
+11 touchdown 1857 ms, after 'left', and 0.1 s later touchdown had ended: new

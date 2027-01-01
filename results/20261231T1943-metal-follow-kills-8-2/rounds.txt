@@ -1,0 +1,8 @@
+1 touchdown 1782 ms, after 'holding', and 0.1 s later touchdown had ended: new
+2 receiver 1566 ms, after 'way_on', and 0.9 s later touchdown had ended: new
+3 receiver 1285 ms, after 'holding', and 2.3 s later touchdown had ended: new
+4 machine 527 ms, after 'landing', and 32.9 s later touchdown had ended: old
+5 power 179 ms, after 'landing', and 9.7 s later touchdown had ended: old
+6 touchdown 1027 ms, after 'fence', and 0.1 s later touchdown had ended: old
+7 machine 757 ms, after 'landing', and 32.2 s later touchdown had ended: old
+8 machine 501 ms, after 'landing', and 32.9 s later touchdown had ended: old

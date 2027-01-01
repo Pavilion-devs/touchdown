@@ -1,0 +1,6 @@
+== ubuntu-24.04, busy, Linux 6.8.0-155-generic, PostgreSQL 16
+      shop: first round: 2476 MiB in 72.8 s
+ok    an order that comes while the copy of the new server is cut is done after that
+ok    35.0 s after the rehearsal the new server's database follows
+ok    the old one keeps its log for it
+FAILED: why it no longer follows: {"again_seconds":15,"event":"not_following","why":"the new server is 495 MiB of the log behind after 5 s, which is too much to keep"}

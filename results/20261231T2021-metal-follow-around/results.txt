@@ -1,0 +1,19 @@
+== told to stop while the new server starts
+      first: first round: 1435 MiB in 47.2 s
+ok    all is gone from Virtax 1.4 s later
+ok    nothing is left on the old server
+== told to go around as the landing begins
+      shop: first round: 1438 MiB in 38.5 s
+      it went around 1.2 s later: told to go around
+ok    another new server follows, and the first one is gone, with what the old one kept for it
+== the receiver cannot be reached any more in the middle of a landing
+      it went around 53.6 s later: the link broke (it was given up) and did not come back: there is no way to the receiver: at [203.0.113.1:31451]: connection timed out
+      the old server was held for that: no, as it was noticed before
+ok    the old server serves, and nobody was served for 0.5 s at the most
+ok    as the line is back, another new server follows, 60.8 s after that landing began
+== and now it lands
+      nobody was served for 0.9 s: fence 0.02, log 0.01, open 0.58, reach 0.01, start 0.14, take over 0.1 s
+ok    the database that followed took over
+ok    all 45116 orders that the old server confirmed are on the new one, which confirmed 426 more. No number was given twice, and the clients went 1.0 s without an order
+ok    the new server has no slot of the old one's
+PASSED

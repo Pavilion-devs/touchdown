@@ -1,0 +1,18 @@
+      shop: first round: 1436 MiB in 39.9 s
+      nobody was served for 1.6 s: copy 0.07, fence 0.02, fit 0.11, last blocks 0.12, open 0.04, plug 0.01, reach 0.01, start 1.25 s
+== debian-12, Linux 6.1.0-60-cloud-amd64
+      the first 16 bytes there, each time they were others:
+        10 d1 05 00 01 00 00 00 00 a0 53 a0 00 00 00 00   PostgreSQL's log is at 0/A6FFE000
+        00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00   PostgreSQL's log is at 0/CCEBC000
+        33 65 63 34 65 66 35 63 34 65 36 61 62 66 65 36   PostgreSQL's log is at 1/25FFE000
+        00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00   PostgreSQL's log is at 1/533FC000
+        10 d1 05 00 01 00 00 00 00 60 24 55 01 00 00 00   PostgreSQL's log is at 1/56EEC000
+        30 39 61 64 64 33 66 64 35 39 39 32 35 35 33 33   PostgreSQL's log is at 1/7D104D28
+        00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00   PostgreSQL's log is at 1/A9248F20
+        64 63 66 63 63 35 66 32 65 32 36 35 38 65 66 30   PostgreSQL's log is at 1/AE0A49F8
+        10 d1 05 00 01 00 00 00 00 20 18 d4 01 00 00 00   PostgreSQL's log is at 1/D586C000
+        00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00   PostgreSQL's log is at 2/20E34000
+        63 39 63 33 37 32 30 37 65 34 36 61 36 34 31 35   PostgreSQL's log is at 2/2608DDD0
+        10 d1 05 00 01 00 00 00 00 a0 e1 50 02 00 00 00   PostgreSQL's log is at 2/52D40000
+      no 2 in ten minutes
+PASSED

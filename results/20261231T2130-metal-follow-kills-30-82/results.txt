@@ -1,0 +1,53 @@
+      shop1: first round: 1437 MiB in 68.9 s
+ok    all 19964 orders that the old server confirmed are on the new one, which confirmed 134 more. No number was given twice, and the clients went 15.5 s without an order
+      shop2: first round: 1440 MiB in 44.3 s
+ok    all 7435 orders that the old server confirmed are on the new one, which confirmed 497 more. No number was given twice, and the clients went 0.5 s without an order
+      shop3: first round: 1442 MiB in 62.9 s
+ok    all 10443 orders that the old server confirmed are on the new one, which confirmed 372 more. No number was given twice, and the clients went 16.1 s without an order
+      shop4: first round: 1448 MiB in 69.3 s
+ok    all 14469 orders that the old server confirmed are on the new one, which confirmed 527 more. No number was given twice, and the clients went 0.8 s without an order
+      shop5: first round: 1434 MiB in 52.5 s
+ok    all 8718 orders that the old server confirmed are on the new one, which confirmed 464 more. No number was given twice, and the clients went 0.7 s without an order
+      shop6: first round: 1435 MiB in 54.4 s
+ok    all 8802 orders that the old server confirmed are on the new one, which confirmed 1071 more. No number was given twice, and the clients went 10.1 s without an order
+      shop7: first round: 1443 MiB in 47.4 s
+ok    all 11675 orders that the old server confirmed are on the new one, which confirmed 457 more. No number was given twice, and the clients went 1.0 s without an order
+      shop8: first round: 1445 MiB in 52.4 s
+      shop9: first round: 1448 MiB in 57.5 s
+ok    all 9125 orders that the old server confirmed are on the new one, which confirmed 172 more. No number was given twice, and the clients went 1.0 s without an order
+      shop10: first round: 1453 MiB in 49.2 s
+ok    all 7587 orders that the old server confirmed are on the new one, which confirmed 128 more. No number was given twice, and the clients went 15.5 s without an order
+      shop11: first round: 1456 MiB in 49.0 s
+ok    all 12355 orders that the old server confirmed are on the new one, which confirmed 494 more. No number was given twice, and the clients went 1.3 s without an order
+      shop12: first round: 1459 MiB in 44.2 s
+ok    all 6850 orders that the old server confirmed are on the new one, which confirmed 475 more. No number was given twice, and the clients went 0.4 s without an order
+      shop13: first round: 1460 MiB in 42.3 s
+      shop14: first round: 1461 MiB in 42.3 s
+ok    all 7406 orders that the old server confirmed are on the new one, which confirmed 548 more. No number was given twice, and the clients went 0.9 s without an order
+      shop15: first round: 1463 MiB in 67.5 s
+ok    all 11474 orders that the old server confirmed are on the new one, which confirmed 498 more. No number was given twice, and the clients went 0.7 s without an order
+      shop16: first round: 1463 MiB in 53.9 s
+ok    all 6996 orders that the old server confirmed are on the new one, which confirmed 632 more. No number was given twice, and the clients went 0.6 s without an order
+      shop17: first round: 1465 MiB in 68.1 s
+      shop18: first round: 1466 MiB in 70.2 s
+      shop19: first round: 1466 MiB in 69.5 s
+      shop20: first round: 1468 MiB in 48.2 s
+      shop21: first round: 1469 MiB in 44.8 s
+ok    all 9295 orders that the old server confirmed are on the new one, which confirmed 496 more. No number was given twice, and the clients went 1.0 s without an order
+      shop22: first round: 1469 MiB in 48.6 s
+ok    all 8652 orders that the old server confirmed are on the new one, which confirmed 523 more. No number was given twice, and the clients went 0.7 s without an order
+      shop23: first round: 1469 MiB in 58.1 s
+ok    all 9970 orders that the old server confirmed are on the new one, which confirmed 578 more. No number was given twice, and the clients went 0.5 s without an order
+      shop24: first round: 1475 MiB in 50.5 s
+ok    all 13011 orders that the old server confirmed are on the new one, which confirmed 578 more. No number was given twice, and the clients went 1.0 s without an order
+      shop25: first round: 1475 MiB in 51.2 s
+      shop26: first round: 1475 MiB in 47.7 s
+      shop27: first round: 1477 MiB in 51.6 s
+      shop28: first round: 1478 MiB in 65.7 s
+      shop29: first round: 1478 MiB in 70.5 s
+ok    all 17056 orders that the old server confirmed are on the new one, which confirmed 171 more. No number was given twice, and the clients went 11.8 s without an order
+      shop30: first round: 1484 MiB in 44.9 s
+ok    all 10512 orders that the old server confirmed are on the new one, which confirmed 443 more. No number was given twice, and the clients went 0.4 s without an order
+ok    30 times something was killed in the middle of a landing (connection 5, power 4, touchdown 7, machine 9, receiver 5), in 3077 s
+ok    10 times the old server served in the end, with nothing left on it, and 20 times the new one, with all orders. 0 times the new machine was gone for good, and nobody served until told
+PASSED

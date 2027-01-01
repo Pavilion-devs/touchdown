@@ -1,0 +1,21 @@
+== debian-12, Linux 6.1.0-60-cloud-amd64, PostgreSQL 15
+      shop: first round: 1442 MiB in 47.5 s
+ok    4.7 s after the rehearsal the new server's database follows
+ok    the old one keeps its log for it
+ok    a file changed on the old server, and that is noticed: /srv/note changed on the old server, which only a landing with a last cut takes along
+ok    the old one keeps nothing for it any more
+      nobody was served for 0.6 s: fence 0.02, log 0.02, open 0.04, reach 0, start 0.36, take over 0.11 s
+ok    the database that followed took over
+ok    visitors go on by the old address, and the longest wait was 2.0 s
+ok    all 14801 orders that the old server confirmed are on the new one, which confirmed 1146 more. No number was given twice, and the clients went 0.7 s without an order
+FAILED: the new server: active
+f
+/etc/systemd/system/touchdown-follow.service
+/etc/systemd/system/touchdown-follow.target
+/etc/touchdown/follow.json
+a note
+ok    what starts with the default target started once and with the whole system, and the database listens at the old address
+      numbers of orders that nobody got: 12
+ok    after another start it serves as before
+ok    all 14801 orders that the old server confirmed are on the new one, which confirmed 1964 more. No number was given twice, and the clients went 0.7 s without an order
+FAILED: not all of it went well

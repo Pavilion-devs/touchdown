@@ -1,0 +1,16 @@
+      m1: first round: 1555 MiB in 47.8 s
+== plain (up 2.3 s in the rehearsal, which waited longest for postgresql@15-main.service 0.4 s)
+      nobody was served for 2.3 s: copy 0.08, fence 0.02, fit 0.09, last blocks 0.13, open 0.05, plug 0.01, reach 0, start 1.93 s
+      of fit: mount 0.01, network 0, old address 0, way in 0, old host 0, old start-up image 0, boot menu 0, fixes 0, report 0, unmount 0.01 s
+ok    all 9539 orders that the old server confirmed are on the new one, which confirmed 277 more. No number was given twice, and the clients went 2.5 s without an order
+      once more: Startup finished in 810ms (kernel) + 1.886s (userspace) = 2.697s 
+      timed: Startup finished in 862ms (kernel) + 1.930s (userspace) = 2.792s 
+[    0.195596] initcall init_hw_perf_events+0x0/0x693 returned 0 after 12000 usecs
+[    0.365232] initcall acpi_init+0x0/0x4bd returned 0 after 108000 usecs
+[    0.412520] initcall inet_init+0x0/0x296 returned 0 after 13810 usecs
+[    0.533618] initcall crypto_kdf108_init+0x0/0x156 returned 0 after 101945 usecs
+[    0.586103] initcall load_system_certificate_list+0x0/0x2b returned 0 after 17563 usecs
+[    0.680352] initcall crypto_algapi_init+0x0/0x7e returned 0 after 74803 usecs
+[    1.604959] initcall aesni_init+0x0/0x1000 [aesni_intel] returned 0 after 26976 usecs
+      plain: 2.3 s, of that for the start 1.9 s
+PASSED
