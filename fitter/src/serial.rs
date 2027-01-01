@@ -15,8 +15,6 @@ use touchdown_fitter::said;
 
 /// What is longer than this is said only once, as everyone waits for it.
 const SHORT: usize = 1024;
-/// And this is so long that nobody waits for it. It is said again later by who has the time.
-const LONG: usize = 4096;
 /// A port out of which nothing has gone for this long is stuck. The port of a machine is no real line, and is never slow.
 const STUCK: Duration = Duration::from_millis(200);
 /// Who speaks. What two say at once would end up in each other's lines.
@@ -31,16 +29,15 @@ pub fn say(event: &Value) -> Result<()> {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let lines = said::lines(event.to_string().as_bytes());
     let text = format!("\r\n{}\r\n", lines.join("\r\n"));
-    let again = if text.len() < LONG { lines } else { Vec::new() };
     let text = if text.len() < SHORT { text.repeat(3) } else { text };
     for port in ["/dev/ttyS0", "/dev/hvc0", "/dev/console"] {
         // Opened anew each time, as the login prompt hangs up on everyone when it starts.
-        if let Ok(port) = open(port, &again) {
+        if let Ok(port) = open(port, &lines) {
             if !is_out(&port, text.as_bytes()) {
                 // Nobody waits for the rest when the port is closed, now or as this program ends.
                 // SAFETY: a system call about a file that is open.
                 unsafe { libc::tcflush(port.as_raw_fd(), libc::TCOFLUSH) };
-                by_the_kernel(&again);
+                by_the_kernel(&lines);
             }
             return Ok(());
         }
