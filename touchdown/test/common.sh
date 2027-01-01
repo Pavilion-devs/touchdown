@@ -114,6 +114,7 @@ approach(){ # name, more words: starts a move, with its orders on file 3, and wa
   E=$(event copied "${FIRST:-400}") || fail "$1: first round"; say "      $1: first round: $(($(of "$E" sent) >> 20)) MiB in $(printf %.1f "$(of "$E" seconds)") s"; }
 traces(){ old 'ls -d /sys/fs/bpf/touchdown /etc/touchdown-fence /etc/systemd/system/touchdown-fence.service /etc/systemd/system/sysinit.target.wants/touchdown-fence.service /sys/class/net/touchdown /etc/systemd/system/*touchdown-way-on.service /etc/systemd/system/*/touchdown-way-on.service 2>/dev/null; ls /dev/shm | grep touchdown; true'; }
 judge(){ # what the clients were told, held against what the new server has
+  new 'journalctl -b -o short-monotonic --no-pager | tail -4000' > "$O/new-journal.txt" 2> /dev/null # how it started, for when that was odd
   new "${ASK:-cd /; su postgres -c \"psql -qAtc 'select id from orders'\"}" > "$O/there.txt" || fail "asking the new server for its orders"
   python3 "$TESTS/judge.py" "$O/clients.txt" "$O/there.txt" > "$O/judged.txt" && ok "$(cat "$O/judged.txt")" || bad "$(cat "$O/judged.txt")"; }
 steps(){ # tells of a landing

@@ -104,7 +104,7 @@ jobs:
         if: always()
         run: |
           mkdir -p out; sudo chmod -R a+rX out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
-          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
+          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 3000 --no-pager > out/journal.txt 2>&1 || true
           sudo ip netns exec world ip addr > out/network.txt 2>&1; ip addr >> out/network.txt; ip route >> out/network.txt; sudo nft list ruleset >> out/network.txt 2>&1 || true
           # As the kills in the lab without Virtax have the name `kills`.
           case $TEST in kills*) TEST=virtax-$TEST;; esac; echo "NAME=${TEST// /-}" >> "$GITHUB_ENV"
