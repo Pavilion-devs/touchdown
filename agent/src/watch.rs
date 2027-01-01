@@ -257,41 +257,57 @@ fn allowed(path: &Path, data: &Path) -> bool {
         // What PostgreSQL makes itself. Its settings are there too, and whatever else somebody put there.
         const OWN: [&str; 7] =
             ["base", "global", "log", "PG_VERSION", "current_logfiles", "postmaster.pid", "postmaster.opts"];
-        let Some(first) = inside.components().next() else { return true };
-        let first = first.as_os_str().to_string_lossy();
+        let mut parts = inside.components().map(|part| part.as_os_str().to_string_lossy());
+        let Some(first) = parts.next() else { return true };
+        // A slot for replication is in no log, so the new server knows of none that is made meanwhile. Ours may be there.
+        if first == "pg_replslot" {
+            return parts.next().is_none_or(|slot| slot.starts_with("touchdown_"));
+        }
         return OWN.iter().any(|own| first.trim_end_matches(".tmp") == *own)
             || first.starts_with("pg_") && !first.contains(".conf");
     }
-    // Notes that the system makes for itself, and what is gone after a start in any case. Of the logs the last lines are
-    // missing on the new server.
-    const NOTES: [&str; 22] = [
+    // Notes that the system makes for itself or fetches anew, and what is gone after a start in any case. Of the logs the last
+    // lines are missing on the new server. Nothing that somebody has set may be in here, so these names are narrow: next to the
+    // notes of systemd is who may run services without a login, and next to those of snapd is what was set for a snap.
+    const NOTES: [&str; 33] = [
         "/var/log",
-        "/var/cache/apt",
-        "/var/cache/fontconfig",
-        "/var/cache/ldconfig",
-        "/var/cache/man",
-        "/var/cache/motd-news",
         "/tmp",
         "/run",
         "/lost+found",
-        "/var/lib/systemd",
-        "/var/lib/private/systemd",
+        "/var/cache/apt",
+        "/var/cache/fontconfig",
+        "/var/cache/fwupd",
+        "/var/cache/ldconfig",
+        "/var/cache/man",
+        "/var/cache/motd-news",
+        "/var/cache/snapd",
+        "/var/lib/apt/daily_lock",
+        "/var/lib/apt/lists",
+        "/var/lib/apt/periodic",
+        "/var/lib/systemd/coredump",
+        "/var/lib/systemd/random-seed",
+        "/var/lib/systemd/timers",
+        "/var/lib/systemd/timesync",
+        "/var/lib/private/systemd/timesync",
         "/var/lib/logrotate",
         "/var/lib/dhcp",
+        "/var/lib/dhcpcd",
         "/var/lib/NetworkManager",
         "/var/lib/chrony",
-        "/var/lib/snapd",
         "/var/lib/fwupd",
+        "/var/lib/plocate",
         // What Ubuntu greets each login with, ours too, and who was last here.
-        "/var/lib/landscape",
+        "/var/lib/landscape/landscape-sysinfo.cache",
+        "/var/lib/update-manager",
         "/var/lib/update-notifier",
         "/var/lib/ubuntu-release-upgrader",
         "/var/lib/lastlog",
         "/var/lib/wtmpdb",
+        "/var/lib/sudo/lectured",
     ];
     // Of a person who looks around while the server moves.
-    const LEFT_BY_A_LOGIN: [&str; 5] =
-        [".bash_history", ".psql_history", ".lesshst", ".viminfo", "motd.legal-displayed"];
+    const LEFT_BY_A_LOGIN: [&str; 6] =
+        [".bash_history", ".psql_history", ".lesshst", ".viminfo", ".sudo_as_admin_successful", "motd.legal-displayed"];
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     NOTES.iter().any(|note| path.starts_with(note))
         || LEFT_BY_A_LOGIN.iter().any(|left| name.starts_with(left))
@@ -368,6 +384,8 @@ mod tests {
             "/var/lib/postgresql/15/main/current_logfiles.tmp",
             "/var/log/journal/x/system.journal",
             "/var/lib/systemd/timers/stamp-logrotate.timer",
+            "/var/lib/systemd/random-seed",
+            "/var/lib/postgresql/15/main/pg_replslot/touchdown_4711_0/state.tmp",
             "/var/lib/landscape/landscape-sysinfo.cache",
             "/home/ada/.cache/motd.legal-displayed",
             "/etc/touchdown-fence/committed",
@@ -382,6 +400,11 @@ mod tests {
             "/var/lib/postgresql/15/main/pg_hba.conf",
             "/var/lib/postgresql/15/main/conf.d/ours.conf",
             "/var/lib/postgresql/15/main/server.key",
+            "/var/lib/postgresql/15/main/pg_replslot/theirs/state",
+            "/var/lib/systemd/linger/ada",
+            "/var/lib/systemd/deb-systemd-helper-enabled/shop.service.dsh-also",
+            "/var/lib/snapd/state.json",
+            "/var/lib/landscape/client/broker.bpickle",
             "/var/cache/nginx/1/a",
             "/var/lib/postgresql/15/other/base/5/1",
             "/etc/postgresql/15/main/pg_hba.conf",

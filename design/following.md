@@ -25,7 +25,9 @@ So the new server never decides anything. It may take over its database as often
 4. The agent watches which files are written on the old server from before that cut on. If anything changes that is not PostgreSQL's own, a log or a
    note of the system's own, there is no following, and the landing is of today's kind. The kernel tells of all but two things: what a program writes by
    memory that it shares with a file, and what is written in a container. So both are looked for right before the switch, and also mean a landing of
-   today's kind.
+   today's kind. Those notes are a list in `agent/src/watch.rs`, and it is a narrow one: whatever somebody may have set ends the following, as
+   a setting of a snap, or a slot for replication that somebody makes meanwhile. What the programs wrote to `/var/log` since that cut is on
+   the old server only. Whoever needs every line of it on the new one lands without `--follow`.
 5. The first start of the new server goes for `touchdown-follow.target`, by a link in `/run` that is gone with the next start. As soon as the
    database answers, the server's own target is back in its place, so nothing of this is left for later.
 

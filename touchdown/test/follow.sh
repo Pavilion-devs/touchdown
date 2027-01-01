@@ -38,7 +38,13 @@ echo rehearse >&3; E=$(event rehearsed 500 2) || fail "the second rehearsal"; [ 
 grep -q '"event":"ignored"' "$O/events.txt" && bad "an order was ignored" || ok "an order that comes while the copy of the new server is cut is done after that"
 follows following 200; ok "$(since "$t") s after the rehearsal the new server's database follows"; [ "$(slots)" = 1 ] && ok "the old one keeps its log for it" || bad "the old one has $(slots) slots"
 
-echo 'a note' | old 'cat > /srv/note'; follows not_following 30; grep -q /srv/note <<< "$E" && ok "a file changed on the old server, and that is noticed: $(of "$E" why)" || fail "why it no longer follows: $E"
+if [ "${4:-}" != late ]; then
+  echo 'a note' | old 'cat > /srv/note'; follows not_following 30; grep -q /srv/note <<< "$E" && ok "a file changed on the old server, and that is noticed: $(of "$E" why)" || fail "why it no longer follows: $E"
+else
+  # A slot for replication is made in no log, so the new server would know nothing of it.
+  sql "select pg_create_physical_replication_slot('theirs', true)" > /dev/null; follows not_following 30; sql "select pg_drop_replication_slot('theirs')" > /dev/null
+  grep -q pg_replslot/theirs <<< "$E" && ok "somebody else's slot for replication is noticed: $(of "$E" why)" || fail "why it no longer follows: $E"
+fi
 sleep 2; [ "$(slots)" = 0 ] && ok "the old one keeps nothing for it any more" || bad "the old one still has $(slots) slots"
 follows following 200 2; [ "$(slots)" = 1 ] && ok "after a while it tries again by itself, with a new copy" || bad "the old one has $(slots) slots"; sleep 3
 flows || fail "nobody is served while the new one follows"
