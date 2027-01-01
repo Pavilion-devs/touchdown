@@ -45,7 +45,7 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
 <div class="wide">
   <div class="start"><h1>How to move a server</h1><div><p>It is all on this page, and most people only need the first part. Would you rather leave it to your coding agent? <a href="#agents">Add Touchdown to it</a>, or hand it these docs.</p><button type="button" class="dark copy" data-from="#docs"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="2"/><path d="M10.500 5.500V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4.500a2 2 0 0 0 2 2h1.500"/></svg><span>Copy for your agent</span></button></div></div>
   <div class="docs">
-    <nav class="menu" aria-label="On this page"><a href="#start">Start</a><a href="#rehearse">Rehearse</a><a href="#land">Land</a><a href="#around">Call it off</a><a href="#old-address">The old address</a><a href="#fork">Try things on a copy</a><a href="#breaks">When it breaks</a><a href="#databases">Databases</a><a href="#agents">Coding agents</a><a href="#command">The command</a><a href="#cannot">What it can’t do</a></nav>
+    <nav class="menu" aria-label="On this page"><a href="#start">Start</a><a href="#rehearse">Rehearse</a><a href="#land">Land</a><a href="#follow">In a second</a><a href="#around">Call it off</a><a href="#old-address">The old address</a><a href="#fork">Try things on a copy</a><a href="#breaks">When it breaks</a><a href="#databases">Databases</a><a href="#agents">Coding agents</a><a href="#command">The command</a><a href="#cannot">What it can’t do</a></nav>
     <div class="sheet" id="docs">
       <section id="start">
         <h2>Start</h2>
@@ -86,6 +86,15 @@ about: How to move a live Linux server into Virtax with Touchdown: check it, reh
         <p>If anything is not as it was in the rehearsal, the old server goes on as before, and you are told why.</p>
         <p>People who had a request open during those seconds get their answer from the new server, or their connection ends and they come again. An order that was confirmed is never lost.</p>
         <p>People who come for the first time during those seconds wait, and are let in the moment the new server opens. The old server keeps the first packet of each of them, and sends it on.</p>
+      </section>
+      <section id="follow">
+        <h2>Land in about a second</h2>
+        <p>Most of a landing is waiting for the new server’s database to start. If all your data is in one PostgreSQL, that can be over before anyone waits:</p>
+        <copy>touchdown approach root@old.example.com --follow --name shop --open 80</copy>
+        <p>Once a rehearsal has passed, the new server starts as far as its database, and that one follows the old server’s: it gets each change a moment after it was written. A landing then only has to fence the old server, see that the new one has the last change, and let it take over.</p>
+        <p>Touchdown watches every other file meanwhile. If one changes that somebody may have set, the new server has no way to get it, so Touchdown says which one it was, makes a new copy and follows again. A <code>land</code> at that moment is an ordinary landing. The same goes for a server with containers, with two databases, or with a PostgreSQL that others follow already.</p>
+        <p>What it costs: the new server takes up memory on Virtax while it follows, and what your programs wrote to <code>/var/log</code> in that time stays on the old server. Land without <code>--follow</code> if you need every line of it on the new one.</p>
+        <p>Could it be even less? <a href="https://github.com/Pavilion-devs/touchdown/blob/main/design/faster.md#where-we-stopped-and-why">We looked into that, and stopped here on purpose.</a></p>
       </section>
       <section id="around">
         <h2>Call it off</h2>

@@ -52,7 +52,7 @@ KINDS = [("Debian 12", r"^(rehearse|words-debian-12|agent-debian-12|old-address-
          ("Ubuntu 24.04", r"^(old-address|pause)-ubuntu-24.04(?!-lvm)"), ("Ubuntu 26.04", r"^(old-address|pause|words)-ubuntu-26.04"), ("Ubuntu Server 24.04 with LVM, as its own installer makes it", r"^(lvm|old-address-ubuntu-24.04-lvm)"), ("Debian 12, the shop in containers", r"^old-address-debian-12-docker"), ("The company's server", r"^company"), ("40 GiB, of which 10 MiB are written each second", r"^big-disk"), ("64 GiB, of which 22 MiB are written each second", r"^big-64"), ("A rented server at a hosting company in Amsterdam, over the internet", r"^internet")]
 # The new server's database follows the old one's before the landing, with `--follow`.
 SYSTEMS = "Debian 12", "Debian 13", "Ubuntu 22.04", "Ubuntu 24.04", "Ubuntu 26.04"
-FOLLOWING = [*((f"{system}, with `--follow`", rf"^follow-{system.lower().replace(' ', '-')}(-early)?$") for system in SYSTEMS), ("With `--follow`, and a database that writes 5 to 15 MB to its log each second", r"^follow-.*-busy$")]
+FOLLOWING = [*((f"{system}, with `--follow`", rf"^follow-{system.lower().replace(' ', '-')}(-early|-late)?$") for system in SYSTEMS), ("With `--follow`, and a database that writes 5 to 15 MB to its log each second", r"^follow-.*-busy$")]
 longest = {}  # for each kind and place: all its pauses
 PLACES = {"github": "At GitHub, in a virtual machine", "metal": "On a real server, with nothing in between", "boxd": "At boxd, in a machine inside a machine inside a machine"}
 pauses = ["| | " + " | ".join(PLACES.values()) + " |", "| - | - | - | - |"]

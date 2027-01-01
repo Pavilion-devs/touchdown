@@ -94,7 +94,7 @@ options:
   --before WORDS    the same as the line `before WORDS`
   --follow          for a server whose only data is in PostgreSQL: the new one starts before the landing, and its database
                     follows the old one's. So it only has to take over while nobody is served. Where that cannot be, it
-                    says why, and lands as without this
+                    says why, and lands as without this. What is written to /var/log meanwhile stays on SERVER
   --early SERVICE   with --follow: this one may run on the new server before the landing too, while the database there can only
                     be read, so nobody waits for its start. Only for a program that does nothing by itself and keeps
                     nothing that it has read, as it must not matter that it runs twice for a while
