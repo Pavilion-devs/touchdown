@@ -119,6 +119,8 @@ This is where that time goes, and what it would take to be without it:
 | The other programs start, and Touchdown looks whether all is there that the old server had | 0.14 to 1.15 s | The old server is closed for good, and the shop on the new one does not run |
 | The new server can be reached, and Virtax opens it | 0.01 to 0.06 s, and on a busy disk up to 2.2 s | Nobody gets to it |
 
+In the landing that [our video](../TESTS.md#the-landing-in-the-video) shows, the opening took 0.2 s, and Touchdown counted 0.7 s in all.
+
 **30 ms is less than the first, second and last of these take together.** They took 0.04 s at least, and 0.07 s in the middle. They make sure that one server serves,
 that only one does, and that it has every order, so none of them can go. Our model of 30 December got to 29 ms because
 its disk was memory, it had no fence of the kernel, and nothing in it was a real server.

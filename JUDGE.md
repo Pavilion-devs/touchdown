@@ -2,7 +2,7 @@
 
 Everything below works in your browser. There's nothing to install, and you need no server and no key. The replays are recordings of real landings on a real Virtax cluster, played at real speed.
 
-There's also a [demo video of 2:38 on YouTube](https://youtu.be/_JJmG5o2wQI). It was made on 28 December, and more tests ran since, so the numbers here are higher.
+There's also a [demo video of 2:49 on YouTube](https://youtu.be/AxlhZlRbSSY). It was made on 1 January, and its numbers are from that morning.
 
 ## The path
 

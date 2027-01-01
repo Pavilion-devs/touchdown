@@ -1,38 +1,37 @@
-What Touchdown wrote during the move that our video shows, on 28 December 2026. In front: seconds since it began. Left out: the lines that count the copy's percents.
+What Touchdown wrote during the move that our video shows, on 1 January 2027. In front: seconds since it began. Left out: the lines that count the copy's percents. Changed: the real server's public address, which is 203.0.113.7 here.
 
-    4.6  $ touchdown approach bakery --name bakery --open 80
-    7.2  vda can be moved while it runs: 12.0 GiB, Ubuntu 24.04.3 LTS, Linux 6.8.0-71-generic, starts by BIOS
-   16.3  the receiver runs on Virtax, at 203.0.113.1:31933. The new server will be at 203.0.113.1:32685 for port 80
-   17.2  the agent sees every write from now on
-  255.0  first round done: 2.8 GiB in 238 s
-  256.9  rehearse
-  269.6  still catching up: 1 MiB had changed on the old server, and sending that took 12 s
-  270.0  rehearsing: the copy is fitted and started, which takes a minute or so
-  383.0    changed: the network card is called ens3, as before
-  383.0    changed: ens3 asks for its address, as Virtax gives one
-  383.0    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
-  383.0    changed: cloud-init is off, as it would set the server up again as a new one
-  383.0    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
-  383.0    ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
-  383.0  rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
-  387.2  fix systemctl enable reports.service
-  388.2  rehearse
-  388.9  rehearsing: the copy is fitted and started, which takes a minute or so
-  479.3    changed: the network card is called ens3, as before
-  479.3    changed: ens3 asks for its address, as Virtax gives one
-  479.3    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
-  479.3    changed: cloud-init is off, as it would set the server up again as a new one
-  479.3    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
-  479.3    changed: ran `systemctl enable reports.service`
-  479.3  rehearsal passed: 10.3 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@16-main.service 3.1 s, apparmor.service 2.6 s, multipathd.service 0.5 s
-  479.3    PostgreSQL starts faster when it writes out what it has right before each cut: before su postgres -c 'psql -qc checkpoint'
-  484.0  land
-  484.5  landing: a machine starts on Virtax, and waits for the server's last state
-  550.3  it waits. Now a fence is put in place around the old server, still open
-  551.5  the old server is held, and nobody is served from now on
-  558.9  landed: bakery serves on Virtax, and the old server is fenced. Nobody was served for 7.5 s
-  558.9    in seconds: copy 0.0, fence 0.0, fit 1.0, last blocks 0.1, open 0.0, plug 0.0, reach 0.0, start 6.3
-  558.9    port 80 is at 203.0.113.1:32685
-  559.0  who still comes to the old address is passed on to the new server. 5 connections with the old server were ended, so that they come again
-  559.4  removed 10 things from Virtax
-  559.7  $
+    9.9  $ touchdown approach bakery --name bakery --open 80 --follow
+   12.5  vda can be moved while it runs: 12.0 GiB, Ubuntu 24.04.3 LTS, Linux 6.8.0-155-generic, starts by BIOS
+   15.1  the receiver runs on Virtax, at 203.0.113.7:31254. The new server will be at 203.0.113.7:30721 for port 80
+   16.6  the agent sees every write from now on
+  316.3  first round done: 3.2 GiB in 300 s
+  318.3  rehearse
+  325.9  still catching up: 1 MiB had changed on the old server, and sending that took 7 s
+  326.5  rehearsing: the copy is fitted and started, which takes a minute or so
+  359.7    changed: the network card is called ens3, as before
+  359.7    changed: ens3 asks for its address, as Virtax gives one
+  359.7    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+  359.7    changed: cloud-init is off, as it would set the server up again as a new one
+  359.7    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  359.7    ✗ reports.service was started by hand on the old server, and nothing starts it when the server starts: `systemctl enable reports.service` there
+  359.7  rehearsal failed: put this right, on the old server or with `fix`, and rehearse again
+  364.0  fix systemctl enable reports.service
+  364.8  rehearse
+  365.9  rehearsing: the copy is fitted and started, which takes a minute or so
+  379.2    changed: the network card is called ens3, as before
+  379.2    changed: ens3 asks for its address, as Virtax gives one
+  379.2    changed: those who still come to 10.3.245.3 are let in by a tunnel from the old server
+  379.2    changed: cloud-init is off, as it would set the server up again as a new one
+  379.2    changed: PostgreSQL's first start is over when it is ready, and not two seconds later
+  379.2    changed: ran `systemctl enable reports.service`
+  379.2  rehearsal passed: 2.2 s after it got its disk the copy had all that the old server has. What it waited for longest: postgresql@16-main.service 0.6 s
+  380.5  the new server starts, as far as its database, which is to follow the old one's
+  416.8  the new server's database follows the old one's, and could take over in a moment
+  522.1  land
+  522.4  landing: a machine starts on Virtax, and waits for the server's last state
+  524.7  the old server is held, and nobody is served from now on
+  525.6  landed: bakery serves on Virtax, and the old server is fenced. Nobody was served for 0.7 s
+  525.6    in seconds: fence 0.0, log 0.0, open 0.2, reach 0.0, start 0.3, take over 0.1
+  525.6    port 80 is at 203.0.113.7:30721
+  525.6  who still comes to the old address is passed on to the new server. 5 connections with the old server were ended, so that they come again
+  526.6  removed 9 things from Virtax

@@ -13,7 +13,7 @@ It's built for anyone who wants to move to Virtax but has a server that can't be
 - **Architecture:** [which part runs where, and how a landing goes](https://usetouchdown.xyz/architecture/)
 - **Tests:** [what we measured, failures included](TESTS.md)
 - **For judges:** [the 2-minute path](JUDGE.md)
-- **Demo video:** [on YouTube, 2:38](https://youtu.be/_JJmG5o2wQI), or [as a file](https://github.com/Pavilion-devs/touchdown/releases/download/v0.1.0/touchdown-demo.mp4). It was made on 28 December, and its numbers are from that afternoon. More tests ran since, so the ones here are higher.
+- **Demo video:** [on YouTube, 2:49](https://youtu.be/AxlhZlRbSSY). It was made on 1 January, and its numbers are from that morning. [The landing in it is a real one](TESTS.md#the-landing-in-the-video).
 
 ![A landing: the old server is held at 77,131 confirmed orders, the plane comes down, and the new server on Virtax goes on taking orders](docs/touchdown.gif)
 
