@@ -1,5 +1,5 @@
 # The page at the physical address 0x80B000, of which Virtax's firmware believes the first byte when a machine starts itself again.
-#   page.py take                 uses all free memory, and says whether that page was among it
+#   page.py take                 uses nearly all free memory, and says whether that page was among it
 #   page.py put VALUE [BYTES]    writes VALUE into its first byte, or into as many as BYTES says. Linux only lets it where it has no use for the page
 import ctypes, mmap, os, struct, sys
 
@@ -14,7 +14,7 @@ if sys.argv[1] == "put":
 open("/proc/self/oom_score_adj", "w").write("1000")
 open("/proc/sys/vm/lowmem_reserve_ratio", "w").write("1000000 1000000 1000000")
 pagemap, held = open("/proc/self/pagemap", "rb", buffering=0), []
-while int(next(l for l in open("/proc/meminfo") if l.startswith("MemFree")).split()[1]) >> 10 > 12:
+while int(next(l for l in open("/proc/meminfo") if l.startswith("MemFree")).split()[1]) >> 10 > 48:  # with less, the kernel would end this program
     piece = mmap.mmap(-1, PIECE)
     piece[:] = bytes(PIECE)
     held.append(piece)

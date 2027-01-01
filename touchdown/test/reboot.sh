@@ -18,7 +18,7 @@ say "== nothing gets into that page"
 spared && ok "Linux leaves it alone: $(new 'grep -i "0080b000" /proc/iomem')" || bad "Linux uses it: $(new 'grep -i "^ *00[0-9a-f]*-" /proc/iomem' | head -12 | tr '\n' '|')"
 say "      where its kernel is in memory: $(new 'dmesg | grep -i kaslr | tail -2' | tr '\n' '|')"
 quiet="systemctl stop orders postgresql 'snapd*' unattended-upgrades 2> /dev/null; sync; echo 3 > /proc/sys/vm/drop_caches"
-got=$(new "$quiet; python3 /root/page.py take" 2>&1); [[ $got = not* ]] && ok "a program that takes all free memory doesn't get it ($got)" || bad "a program gets it: $got"
+got=$(new "$quiet; python3 /root/page.py take" 2>&1); [[ $got = not* ]] && ok "a program that takes what memory there is doesn't get it ($got)" || bad "a program gets it: $got"
 for turn in 1 2 3; do restart || { bad "it is not back after $(since "$t") s"; break; }; done; [ -n "$N" ] && ok "it started itself again $turn times, and is back"
 new 'update-grub' > "$O/update-grub.txt" 2>&1 && restart && spared && ok "its own tools made its boot menu again, and Linux still leaves the page alone" || bad "after its boot menu was made again it is not back, or uses the page: $(tail -2 "$O/update-grub.txt" | tr '\n' '|')"
 
