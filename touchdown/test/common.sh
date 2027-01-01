@@ -65,6 +65,8 @@ start_old(){ # how qemu calls its disk, and its network
   for _ in $(seq 90); do old true 2>/dev/null && return; sleep 1; done; fail "the old server does not start"; }
 shop(){ # a service on port 80 of the old server that takes orders from others, each written down before it is confirmed
   packages python3-psycopg2
+  # Debian 13 goes through all packages once in a server's first hour and then takes this away, and any server has that behind it.
+  old 'systemctl disable -q --now apt-listchanges.timer 2> /dev/null; true'
   old 'cat > /usr/local/bin/orders.py; printf "[Unit]\nAfter=postgresql.service\n[Service]\nUser=postgres\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nExecStart=/usr/bin/python3 /usr/local/bin/orders.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/orders.service; systemctl daemon-reload; systemctl enable -q --now orders.service' < "$TESTS/orders.py" || fail "the order service"; }
 road(){ # PLACE: the old server is one that a hosting company runs somewhere else. PLACE is a folder with `key`, by which root gets in,
   # and `where`, which sets OLD_AT, OLD_PORT (for SSH), SHOP (the public port of its port 80), LINK (a UDP port of its own that can be
