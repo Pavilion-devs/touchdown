@@ -38,7 +38,7 @@ clean = [ok for _, ok, _ in those(r"^cut \d+: both filesystems clean, all confir
 unopened = those(r"^this copy was not checked")
 assert len(unopened) == 2 and not those(r"^cut \d+: .*has errors"), "a copy had errors, or was not checked, and the words below do not tell of it"
 rows = [
-    ("A server lands on real Virtax while eight clients order without a pause", f"{len(landings)} landings", f"{orders:,} confirmed orders, {len(lost) or 'none'} lost, no number given twice"),
+    ("A server lands on real Virtax while eight clients order without a pause", f"{len(landings):,} landings", f"{orders:,} confirmed orders, {len(lost) or 'none'} lost, no number given twice"),
     ("Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power", f"{agents[0] + agents[1]:,} kills",
      f"{agents[0]:,} times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, {agents[2]:,} in a row were right"),
     ("The same with a whole landing on real Virtax, and the new machine too", f"{virtax[0] + virtax[1]} kills",
@@ -86,7 +86,7 @@ amiss = [check["what"] for test in tests if test["of"] == "metal" for check in t
 assert len(amiss) < 2, "another kill went wrong on the real server, and the words below do not tell of it"
 between = lambda pauses: f"{min(pauses):.1f} to {max(pauses):.1f} s"
 results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, how in [
-    ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings)} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
+    ("Orders", f"**None lost** of {orders:,} confirmed ones in {len(landings):,} landings on real Virtax, and no number given twice. Eight clients order all the time." if not lost else f"{len(lost)} times orders were lost"),
     ("Pause", f"The clients go **{between(github)}** without an order on GitHub's runners, and {between(metal)} on a real server. Three more times it was {between(late)} at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended." + (f" Once it was {max(slow):.1f} s, as [the new server's start took thirty seconds longer](docs/ENGINEERING.md#one-start-took-thirty-seconds-longer) than any other." if slow else "") + f" On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's {between(rented)}."),
     ("On real hardware", f"{len(iron)} of these landings were on a rented server with no virtual machine under Virtax: **{between(metal)}** when nothing was broken on purpose, and none of {sum(int(number) for _, number in iron):,} confirmed orders lost. {struck + len(amiss)} times we killed something in the middle" + (", and each ended right." if not amiss else f": {struck} ended right, and once `settle` first said that it knew of no new server while one served. That's mended.")),
     *([("With `--follow`", f"**{between(quick['github'])}** at GitHub, and {between(quick['metal'])} on the real server. That's for a server whose only data is in one PostgreSQL. When its disk was kept busy on purpose, it was up to {max(laden['github'] | laden['metal']):.1f} s.")] if quick["github"] and quick["metal"] and laden["metal"] else []),
@@ -95,7 +95,7 @@ results = ["| What | Result |", "|---|---|", *(f"| {what} | {how} |" for what, h
     ("Killed on real Virtax", f"**{virtax[0]} of {virtax[0] + virtax[1]}** kills at a random moment ended right, the last {virtax[2]} in a row. The {virtax[1]} others showed four mistakes, all mended."),
     ("Killed in the lab", f"**{agents[0]:,} of {agents[0] + agents[1]:,}** ended right, the last {agents[2]:,} in a row. There the copy goes to a plain disk, so a round is quicker."),
     ("The copy", f"**{sum(same)} of {len(same)}** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test."),
-    ("Everything", f"{len(tests)} test runs, {sum(check['ok'] for _, check in checks):,} checks passed and {sum(not check['ok'] for _, check in checks)} failed. Those are [there too](https://usetouchdown.xyz/tests/)."),
+    ("Everything", f"{len(tests):,} test runs, {sum(check['ok'] for _, check in checks):,} checks passed and {sum(not check['ok'] for _, check in checks)} failed. Those are [there too](https://usetouchdown.xyz/tests/)."),
 ])]
 assert len(same) - sum(same) == 1
 

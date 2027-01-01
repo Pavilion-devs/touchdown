@@ -9,11 +9,11 @@ You can also click through all of them at [usetouchdown.xyz/tests](https://useto
 <!-- measured -->
 | What | How often | How it ended |
 | - | - | - |
-| A server lands on real Virtax while eight clients order without a pause | 659 landings | 15,661,715 confirmed orders, none lost, no number given twice |
+| A server lands on real Virtax while eight clients order without a pause | 1,909 landings | 41,582,762 confirmed orders, none lost, no number given twice |
 | Something is killed at a random moment of a landing: our program on the old server, its watchdog, the connection, the receiver, or the server's power | 1,546 kills | 1,542 times exactly one server had the say, with every confirmed order. After a loss of power that is told by a person. Four early ones showed two mistakes: a server that served said that it did not know, and our question how it had ended got no answer. Since both are mended, 1,382 in a row were right |
-| The same with a whole landing on real Virtax, and the new machine too | 464 kills | 459 times the same. Once the receiver was gone, and Touchdown waited for it for over two minutes without a word, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. Since all three are mended, 337 in a row were right |
-| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 219 times | 218 the same, 1 not compared because of a mistake in our first test |
-| A copy is taken in the middle of all that, and checked | 567 copies | All file systems clean, all confirmed writes there. 209 of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test |
+| The same with a whole landing on real Virtax, and the new machine too | 989 kills | 982 times the same. Twice the receiver was gone, and Touchdown waited for it for two minutes, while the old server served. Twice the new server had been switched off right after the landing, and Touchdown said that it serves. Twice the old server lost its power, and nobody served until a person decided, although Touchdown could have known. And once `settle` said that it knew of no new server, half a second after the kill, while one served. All four are mended, and the last 279 in a row were right |
+| The copy is compared with the disk byte by byte, while programs had written to it as fast as they could | 246 times | 245 the same, 1 not compared because of a mistake in our first test |
+| A copy is taken in the middle of all that, and checked | 636 copies | All file systems clean, all confirmed writes there. 233 of them were started, with a sound database. 2 more could not be checked, because of a mistake in our test |
 <!-- end -->
 
 ## How long people wait
@@ -23,17 +23,23 @@ The longest that the clients went without an order, with a database that takes o
 <!-- pauses -->
 | | At GitHub, in a virtual machine | On a real server, with nothing in between | At boxd, in a machine inside a machine inside a machine |
 | - | - | - | - |
-| Debian 12 | 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.2, 3.3, 3.4, 3.6, 3.7, 8.2 s | 2.6, 2.7, 2.8 s | 3.8, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 5.2, 5.4, 6.2 s |
-| Debian 13 | 2.7, 2.8, 2.9, 3.0, 3.1, 3.2, 3.3, 3.4, 3.7, 3.8, 3.9 s | 3.0 s | 6.4, 7.4, 8.4 s |
-| Ubuntu 22.04 | 2.4, 2.5, 2.6, 2.7, 2.8, 3.0, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 4.0, 4.1, 4.9, 8.9 s | 3.1, 3.2 s | 5.5, 5.9, 6.2 s |
-| Ubuntu 24.04 | 1.9, 2.0, 2.3, 2.4, 2.6, 2.7, 2.8, 3.1, 3.2, 3.4, 3.6, 3.9, 4.0, 4.1, 4.2, 4.7 s | 2.8, 3.3 s | 6.3, 6.5, 7.4, 10.5 s |
-| Ubuntu 26.04 | 4.9, 5.0, 5.1, 5.3, 5.4, 5.7, 5.8, 5.9, 6.0, 6.2, 6.4, 6.7, 6.8, 6.9, 7.1, 11.0 s | 5.5, 5.7, 6.1 s | 8.9, 9.4, 10.0 s |
+| Debian 12 | 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.2, 3.3, 3.4, 3.6, 3.7, 8.2 s | 1.7, 1.9, 2.6, 2.7, 2.8 s | 3.8, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 5.2, 5.4, 6.2 s |
+| Debian 13 | 1.9, 2.0, 2.2, 2.3, 2.4, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.2, 3.3, 3.4, 3.6, 3.7, 3.8, 3.9 s | 3.0 s | 6.4, 7.4, 8.4 s |
+| Ubuntu 22.04 | 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 4.0, 4.1, 4.9, 8.9 s | 3.1, 3.2 s | 5.5, 5.9, 6.2 s |
+| Ubuntu 24.04 | 1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.6, 2.7, 2.8, 3.0, 3.1, 3.2, 3.3, 3.4, 3.6, 3.7, 3.8, 3.9, 4.0, 4.1, 4.2, 4.7, 32.8 s | 2.8, 3.0, 3.1, 3.3 s | 6.3, 6.5, 7.4, 10.5 s |
+| Ubuntu 26.04 | 3.6, 3.7, 4.3, 4.4, 4.6, 4.7, 4.8, 4.9, 5.0, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 6.0, 6.2, 6.4, 6.7, 6.8, 6.9, 7.1, 11.0 s | 5.5, 5.7, 6.1 s | 8.9, 9.4, 10.0 s |
 | Ubuntu Server 24.04 with LVM, as its own installer makes it |  | 2.9 s | 5.9, 6.0 s |
-| Debian 12, the shop in containers | 3.4, 3.6, 3.7, 3.8, 4.1, 4.2, 4.3, 4.5, 4.6, 4.7, 4.8, 5.0, 5.1 s | 4.0, 4.7 s | 6.9, 7.7 s |
-| The company's server | 4.2, 4.5, 4.8, 5.0, 5.1, 5.3, 5.4, 5.5, 5.7, 5.8, 5.9, 6.0, 6.1, 6.3, 6.5, 6.7 s | 4.8, 5.0, 5.6 s | 8.4, 9.1 s |
+| Debian 12, the shop in containers | 3.2, 3.4, 3.6, 3.7, 3.8, 3.9, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 5.0, 5.1, 5.2, 5.3 s | 3.9, 4.0, 4.2, 4.4, 4.5, 4.7, 4.8 s | 6.9, 7.7 s |
+| The company's server | 4.0, 4.2, 4.3, 4.5, 4.8, 4.9, 5.0, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 6.0, 6.1, 6.3, 6.5, 6.7 s | 4.7, 4.8, 4.9, 5.0, 5.1, 5.4, 5.6, 5.9 s | 8.4, 9.1 s |
 | 40 GiB, of which 10 MiB are written each second |  | 2.9, 3.0, 3.2 s | 5.6 s |
 | 64 GiB, of which 22 MiB are written each second |  |  | 41.1 s |
 | A rented server at a hosting company in Amsterdam, over the internet |  |  | 5.3, 5.5, 5.6 s |
+| Debian 12, with `--follow` | 0.4, 0.5, 0.6, 0.7, 0.8 s | 0.5, 0.7, 1.2 s |  |
+| Debian 13, with `--follow` | 0.5, 0.6, 0.7, 0.8, 0.9, 1.0 s |  |  |
+| Ubuntu 22.04, with `--follow` | 0.5, 0.6, 0.7, 0.8 s |  |  |
+| Ubuntu 24.04, with `--follow` | 0.5, 0.6, 0.7, 0.8, 0.9 s | 1.0, 1.7 s |  |
+| Ubuntu 26.04, with `--follow` | 0.6, 0.7, 0.8, 0.9, 1.1, 1.5 s | 0.9, 1.1 s |  |
+| With `--follow`, and a database that writes 5 to 15 MB to its log each second | 0.6, 0.8, 0.9, 1.0, 1.1 s | 2.5, 4.8 s |  |
 <!-- end -->
 
 ## On a real server

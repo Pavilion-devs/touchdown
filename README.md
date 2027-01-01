@@ -149,15 +149,16 @@ A server that takes orders all the time is moved into real Virtax, and every con
 <!-- results -->
 | What | Result |
 |---|---|
-| Orders | **None lost** of 15,661,715 confirmed ones in 659 landings on real Virtax, and no number given twice. Eight clients order all the time. |
-| Pause | The clients go **1.9 to 7.1 s** without an order on GitHub's runners, and 2.6 to 6.1 s on a real server. Three more times it was 8.2 to 11.0 s at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
-| On real hardware | 142 of these landings were on a rented server with no virtual machine under Virtax: **2.6 to 6.1 s** when nothing was broken on purpose, and none of 1,843,604 confirmed orders lost. 160 times we killed something in the middle, and each ended right. |
+| Orders | **None lost** of 41,582,762 confirmed ones in 1,909 landings on real Virtax, and no number given twice. Eight clients order all the time. |
+| Pause | The clients go **1.3 to 7.1 s** without an order on GitHub's runners, and 1.7 to 6.1 s on a real server. Three more times it was 8.2 to 11.0 s at GitHub, as [one packet was lost](docs/ENGINEERING.md#the-first-packet-to-the-new-server-can-be-lost); that's mended. Once it was 32.8 s, as [the new server's start took thirty seconds longer](docs/ENGINEERING.md#one-start-took-thirty-seconds-longer) than any other. On our test machine at boxd, where Virtax runs in a machine inside a machine inside a machine, it's 3.8 to 10.5 s. |
+| On real hardware | 308 of these landings were on a rented server with no virtual machine under Virtax: **1.7 to 6.1 s** when nothing was broken on purpose, and none of 3,614,097 confirmed orders lost. 390 times we killed something in the middle: 389 ended right, and once `settle` first said that it knew of no new server while one served. That's mended. |
+| With `--follow` | **0.4 to 1.5 s** at GitHub, and 0.5 to 1.7 s on the real server. That's for a server whose only data is in one PostgreSQL. When its disk was kept busy on purpose, it was up to 4.8 s. |
 | The worst pause | **41.1 s**, for a server that writes about as fast as its line can carry. Touchdown says so before it holds such a server. |
 | Over the internet | A rented server in Amsterdam landed in Frankfurt three times: **5.3 to 5.6 s**, and none of 274,323 confirmed orders lost. |
-| Killed on real Virtax | **459 of 464** kills at a random moment ended right, the last 337 in a row. The 5 others showed three mistakes, all mended. |
+| Killed on real Virtax | **982 of 989** kills at a random moment ended right, the last 279 in a row. The 7 others showed four mistakes, all mended. |
 | Killed in the lab | **1,542 of 1,546** ended right, the last 1,382 in a row. There the copy goes to a plain disk, so a round is quicker. |
-| The copy | **218 of 219** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
-| Everything | 1087 test runs, 9,182 checks passed and 134 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
+| The copy | **245 of 246** comparisons, byte by byte and with programs writing all the time, found it the same. The other one compared nothing, because of a mistake in our first test. |
+| Everything | 1,876 test runs, 16,759 checks passed and 206 failed. Those are [there too](https://usetouchdown.xyz/tests/). |
 <!-- end -->
 
 "Ended right" means that exactly one server had the say, with every confirmed order. In the lab there is no Virtax to ask, so after a loss of power the test tells the old server itself.
