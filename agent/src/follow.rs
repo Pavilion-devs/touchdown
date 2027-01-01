@@ -26,6 +26,8 @@ use touchdown_wire::seal::{self, Key, Seal};
 use crate::server::Server;
 use crate::watch::Watch;
 
+/// The others who follow this PostgreSQL, or make a copy of it at the moment. Ours says its name as it comes (`fitter/src/fit.rs`).
+const OTHERS: &str = "select count(*) from pg_stat_replication where application_name <> 'touchdown'";
 /// How much of the log the new database may still lack when a landing begins. It gets that while people are served.
 const LITTLE: u64 = 16 << 20;
 /// For how long the follower may say nothing.
@@ -153,6 +155,7 @@ impl Following {
     /// To be asked right before the fence goes up. Fails if the new one could not take over at once with all there is.
     pub fn is_ready(&mut self) -> Result<()> {
         self.watch.look_again()?;
+        ensure!(self.session.one(OTHERS)? == "0", "others follow this PostgreSQL by now");
         self.is_near()
     }
 
@@ -210,6 +213,9 @@ fn possible(session: &mut Session) -> Result<()> {
     ensure!(session.one("show wal_level")? != "minimal", "this PostgreSQL's log is too short, as wal_level is minimal");
     let others = session.one("select count(*) from pg_replication_slots where not temporary")?;
     ensure!(others == "0", "others follow this PostgreSQL by {others} slots, which the new one would not know of");
+    // Somebody may follow it without a slot too, or be making a copy of it. The new server would begin another log than the one
+    // that they have.
+    ensure!(session.one(OTHERS)? == "0", "others follow this PostgreSQL already");
     // It would count the new server as one of those that it waits for.
     ensure!(
         session.one("show synchronous_standby_names")?.is_empty(),

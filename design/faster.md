@@ -1,7 +1,7 @@
 # A shorter pause: what is possible, measured on 30 December
 
-The first half of this page is from 30 December, before anything was built. Both steps are built now, on the branch `measure/faster`, and are
-merged only if the stop points below are passed. [What came of it, and why we stop there](#where-we-stopped-and-why) is at the end.
+The first half of this page is from 30 December, before anything was built, and is left as it was. Both steps are built now: [how it works](following.md),
+and [what came of it, and why we stop there](#where-we-stopped-and-why).
 The numbers up to there are from our rented server (Xeon E5-1620 v4, two SATA SSDs as a mirror, on which 16 MiB take 150 ms to be safe).
 
 ## Where the 2.4 s go today
@@ -86,7 +86,7 @@ shop goes on. Every other server lands as today.
 | A file outside the database changes after the copy, such as an upload | Watch every write outside the database during the approach. If there is one, land the way we do today |
 | Both servers take orders, as the connection breaks between taking over and telling the old one | The new shop is held until the old server has it in writing. This costs one more way there and back |
 | The new database does not take over | Before the old one is told: it goes on. The new one never answered anybody |
-| The database confirms orders before they are on the disk (`synchronous_commit=off`), or has tables that are not in its log | The rehearsal sees that, and we land the way we do today |
+| The database confirms orders before they are on the disk (`synchronous_commit=off`), or has tables that are not in its log | The mark that the new one has to have is written to the disk, and with it all that was confirmed before. Tables that are in no log are empty after every landing, as after every crash |
 | A program that writes as it starts, and finds a database that only reads | The rehearsal starts it like that first. If it fails, we land the way we do today |
 
 ## Stop points

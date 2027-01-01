@@ -944,7 +944,7 @@ fn follows(order: &Order, changes: &mut Vec<String>) -> Result<Vec<String>> {
     let to_the_end =
         ["", "_lsn", "_name", "_time", "_xid"].map(|what| format!("-c recovery_target{what}=''")).join(" ");
     let words = format!(
-        "-o \"-c primary_conninfo='host={SOCKETS} port=5432 user={user}' -c primary_slot_name='' -c restore_command='' \
+        "-o \"-c primary_conninfo='host={SOCKETS} port=5432 user={user} application_name=touchdown' -c primary_slot_name='' -c restore_command='' \
          -c hot_standby=on {gives_way}-c recovery_min_apply_delay=0 -c wal_retrieve_retry_interval=100ms {to_the_end} \
          -c recovery_target_timeline=latest\""
     );

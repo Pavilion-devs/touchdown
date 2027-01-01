@@ -2,7 +2,7 @@
 //! thing it hears of. So anything else that changes has to be seen, and then the landing is one with a last cut.
 //!
 //! The kernel tells of every change to a file, by whom ever, but for what a program writes by way of memory that it shares
-//! with the file. So nobody may do that when this begins. And it does not tell of all that happens in a container.
+//! with the file. So nobody may do that when this begins, nor when the landing does. And it does not tell of all that happens in a container.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -10,10 +10,11 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
 use touchdown_wire::FENCE;
@@ -36,6 +37,7 @@ const FOLDER_AND_NAME: u8 = 2;
 pub struct Watch {
     server: Server,
     data: PathBuf,
+    since: SystemTime,
     seen: Arc<Mutex<Seen>>,
 }
 
@@ -54,6 +56,7 @@ struct Seen {
 
 impl Watch {
     pub fn begin(server: &Server, data: &Path) -> Result<Self> {
+        let since = SystemTime::now();
         let how = FAN_CLOEXEC | FAN_NONBLOCK | FAN_UNLIMITED_QUEUE | FAN_REPORT_DIR_FID | FAN_REPORT_NAME;
         // SAFETY: plain numbers.
         let from = unsafe { libc::syscall(libc::SYS_fanotify_init, how, libc::O_RDONLY) };
@@ -92,7 +95,7 @@ impl Watch {
                 thread::sleep(Duration::from_millis(100));
             }
         });
-        let watch = Self { server: server.clone(), data: data.to_owned(), seen };
+        let watch = Self { server: server.clone(), data: data.to_owned(), since, seen };
         watch.look_again()?;
         Ok(watch)
     }
@@ -112,7 +115,7 @@ impl Watch {
         if let Some(what) = contained()? {
             bail!("there are containers on this server ({what}), and what changes in them is not seen");
         }
-        if let Some((program, path)) = shares(&self.server, &self.data)? {
+        if let Some((program, path)) = shares(&ours(&self.server), &self.data, self.since)? {
             bail!("{program} writes to {} by way of memory, which is not seen", path.display());
         }
         self.check()
@@ -342,31 +345,63 @@ fn contained() -> Result<Option<String>> {
     Ok(None)
 }
 
-/// A program that shares memory with a file on this disk that it may write to, if there is one.
-fn shares(server: &Server, data: &Path) -> Result<Option<(String, PathBuf)>> {
-    use std::os::unix::fs::MetadataExt;
-    let ours: Vec<u64> = server.mounts.iter().filter_map(|mount| Some(fs::metadata(&mount.at).ok()?.dev())).collect();
+/// The numbers of the filesystems on this disk.
+fn ours(server: &Server) -> Vec<u64> {
+    server.mounts.iter().filter_map(|mount| Some(fs::metadata(&mount.at).ok()?.dev())).collect()
+}
+
+/// A program that changes files on these filesystems without a word of the kernel, if there is one.
+fn shares(ours: &[u64], data: &Path, since: SystemTime) -> Result<Option<(String, PathBuf)>> {
     for process in processes()? {
-        let maps = fs::read_to_string(process.join("maps")).unwrap_or_default();
-        for path in maps.lines().filter_map(written_by_memory) {
-            // Memory that has a name looks like a file too, and is on no disk of ours. One that was removed since is
-            // nobody's any more once this server is off.
-            let on_ours = fs::metadata(path).is_ok_and(|is| ours.contains(&is.dev()));
-            if on_ours && !allowed(Path::new(path), data) {
-                let name = fs::read_to_string(process.join("comm")).unwrap_or_default();
-                return Ok(Some((name.trim().to_owned(), path.into())));
-            }
+        if let Some(path) = changes_by_memory(&process, ours, data, since) {
+            let name = fs::read_to_string(process.join("comm")).unwrap_or_default();
+            return Ok(Some((name.trim().to_owned(), path)));
         }
     }
     Ok(None)
 }
 
-/// The file behind a line of a program's `maps`, if what the program writes there goes to that file.
-fn written_by_memory(line: &str) -> Option<&str> {
+/// The file that a program shares memory with and may write to by that, or that it has written to like that `since` then and
+/// still has open. The kernel tells of such a file once nobody has it open any more.
+fn changes_by_memory(process: &Path, ours: &[u64], data: &Path, since: SystemTime) -> Option<PathBuf> {
+    // One that was removed since is nobody's any more once this server is off. Memory that has a name looks like a file too,
+    // and is on no disk of ours.
+    let on_ours = |is: &fs::Metadata| is.is_file() && is.nlink() > 0 && ours.contains(&is.dev());
+    let maps = fs::read_to_string(process.join("maps")).unwrap_or_default();
+    for (at, path) in maps.lines().filter_map(written_by_memory) {
+        // By way of the program, as it may see another file under that name than we do.
+        let file = fs::metadata(process.join("map_files").join(at)).or_else(|_| fs::metadata(path));
+        if file.is_ok_and(|is| on_ours(&is)) && !allowed(Path::new(path), data) {
+            return Some(path.into());
+        }
+    }
+    for open in fs::read_dir(process.join("fd")).into_iter().flatten().flatten() {
+        // A busy database has thousands open, so what costs least is asked first.
+        let Ok(path) = fs::read_link(open.path()) else { continue };
+        let changed = |is: fs::Metadata| on_ours(&is) && is.modified().is_ok_and(|then| then > since);
+        if !path.is_absolute() || allowed(&path, data) || !fs::metadata(open.path()).is_ok_and(changed) {
+            continue;
+        }
+        let about = fs::read_to_string(process.join("fdinfo").join(open.file_name())).unwrap_or_default();
+        let flags = about.lines().find_map(|line| line.strip_prefix("flags:")).unwrap_or_default().trim();
+        let may_write = i32::from_str_radix(flags, 8).is_ok_and(|flags| flags & libc::O_ACCMODE != libc::O_RDONLY);
+        if may_write {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Where a line of a program's `maps` is, as `map_files` has it, and the file behind it, if what the program writes there goes
+/// to that file.
+fn written_by_memory(line: &str) -> Option<(String, &str)> {
     // `7f0c-7f0d rw-s 00000000 08:01 1234    /a file`, and the name may have spaces in it.
-    let rights = line.split_ascii_whitespace().nth(1)?;
+    let mut words = line.split_ascii_whitespace();
+    let (from, to) = words.next()?.split_once('-')?;
+    let rights = words.next()?;
     let path = &line[line.find('/')?..];
-    (rights.contains('w') && rights.ends_with('s')).then_some(path)
+    let at = format!("{}-{}", from.trim_start_matches('0'), to.trim_start_matches('0'));
+    (rights.contains('w') && rights.ends_with('s')).then_some((at, path))
 }
 
 #[cfg(test)]
@@ -421,10 +456,54 @@ mod tests {
     #[test]
     fn who_writes_by_memory_is_seen() {
         let line = "7f00-7f01 rw-s 00000000 08:01 1234                       /srv/a shop/db.mdb";
-        assert_eq!(written_by_memory(line), Some("/srv/a shop/db.mdb"));
+        assert_eq!(written_by_memory(line), Some(("7f00-7f01".into(), "/srv/a shop/db.mdb")));
+        let low = written_by_memory("00400000-00401000 rw-s 00000000 08:01 1 /srv/db").unwrap();
+        assert_eq!(low.0, "400000-401000");
         assert_eq!(written_by_memory(&line.replace("rw-s", "rw-p")), None);
         assert_eq!(written_by_memory(&line.replace("rw-s", "r--s")), None);
         assert_eq!(written_by_memory("7f00-7f01 rw-s 00000000 00:01 1 anon"), None);
+    }
+
+    /// Maps it, writes to it that way, and lets go of the memory again if that is wanted.
+    fn write_by_memory(file: &File, and_let_go: bool) {
+        use std::ptr;
+        let may = libc::PROT_READ | libc::PROT_WRITE;
+        // SAFETY: memory of its own, as long as the file, and nobody else has the file.
+        unsafe {
+            let at = libc::mmap(ptr::null_mut(), 4096, may, libc::MAP_SHARED, file.as_raw_fd(), 0);
+            assert_ne!(at, libc::MAP_FAILED);
+            at.cast::<u8>().write_volatile(7);
+            if and_let_go {
+                assert_eq!(libc::munmap(at, 4096), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_written_by_memory_is_found_as_long_as_the_kernel_does_not_tell_of_it() {
+        // Not in /tmp, where files may change.
+        let folder = std::env::current_exe().unwrap().parent().unwrap().to_owned();
+        let path = folder.join(format!("by-memory-{}", std::process::id()));
+        fs::write(&path, [0; 4096]).unwrap();
+        // The times of files are a few milliseconds behind the clock.
+        thread::sleep(Duration::from_millis(50));
+        let since = SystemTime::now();
+        thread::sleep(Duration::from_millis(50));
+        let ours = [fs::metadata(&folder).unwrap().dev()];
+        let found =
+            || changes_by_memory(Path::new("/proc/self"), &ours, Path::new("/var/lib/postgresql/15/main"), since);
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        assert_eq!(found(), None);
+        write_by_memory(&file, true);
+        assert_eq!(found().as_ref(), Some(&path));
+        drop(file);
+        assert_eq!(found(), None);
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        write_by_memory(&file, false);
+        drop(file);
+        assert_eq!(found().as_ref(), Some(&path));
+        fs::remove_file(&path).unwrap();
+        assert_eq!(found(), None);
     }
 
     #[test]

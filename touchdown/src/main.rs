@@ -857,6 +857,13 @@ async fn fly(
                         Some(Next::Follower) => {
                             rehearsals.follower = Follower::None;
                             event = not_following(&why);
+                            // One followed before, so what is in the way came since then, and may be gone again soon.
+                            if !stopping
+                                && rehearsals.changed > 0
+                                && let Some(wait) = rehearsals.try_again()
+                            {
+                                event["again_seconds"] = json!(wait.as_secs());
+                            }
                         }
                         _ => {}
                     }

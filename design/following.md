@@ -1,6 +1,7 @@
 # Following: a landing without a start in the pause
 
-Not merged. Branch `measure/faster`, wanted with `touchdown approach … --follow`. Without that word nothing changes.
+It is wanted with `touchdown approach … --follow`. Without that word a landing is as it was, but for
+one thing that the kills with it showed: if the receiver cannot be reached any more, a landing is given up after ten seconds, and not after two minutes.
 
 On 31 December a landing of Debian 12 on our rented server took 1.7 s, and 1.33 s of that was the new server's start. Here it has started before,
 and its database follows the old one. In the pause it only takes over, and starts the programs that use the database.
@@ -27,7 +28,8 @@ So the new server never decides anything. It may take over its database as often
    memory that it shares with a file, and what is written in a container. So both are looked for right before the switch, and also mean a landing of
    today's kind. Those notes are a list in `agent/src/watch.rs`, and it is a narrow one: whatever somebody may have set ends the following, as
    a setting of a snap, or a slot for replication that somebody makes meanwhile. What the programs wrote to `/var/log` since that cut is on
-   the old server only. Whoever needs every line of it on the new one lands without `--follow`.
+   the old server only. Whoever needs every line of it on the new one lands without `--follow`. The same goes for `/tmp`, which Debian and
+   Ubuntu empty at each start.
 5. The first start of the new server goes for `touchdown-follow.target`, by a link in `/run` that is gone with the next start. As soon as the
    database answers, the server's own target is back in its place, so nothing of this is left for later.
 
@@ -52,14 +54,14 @@ The old server's writes are not held in this kind of landing. The watchdog calls
 ## When it is not possible
 
 It says why, and lands as today: no PostgreSQL that Debian or Ubuntu set up, or more than one; `wal_level` is `minimal`; `full_page_writes` or `fsync` is off;
-others follow it, or it follows another one; it waits for others before it confirms anything; it stores its log elsewhere, as for backups; it has tablespaces in other folders; there are containers;
-a file changed; the new one is too far behind, or so far that the log for it would take up more than 4 GiB or a quarter of the free disk.
+others follow it or make a copy of it, or it follows another one; it waits for others before it confirms anything; it stores its log elsewhere, as for backups; it has tablespaces in other folders; there are containers;
+a file changed, or a program writes to one by memory that it shares with it; the new one is too far behind, or so far that the log for it would take up more than 4 GiB or a quarter of the free disk.
 
 A table that is `UNLOGGED` is empty afterwards, as in every landing, and as after every crash.
 
 Something may change that soon is as it was, such as a file that a job writes once a day. So another copy is made and started after 15 seconds, and
 if that ends the same way after 30, and so on up to 10 minutes. Whatever lands meanwhile lands as today. An order that comes while the copy
-is cut waits for the cut, which takes a second or so.
+is cut waits for the cut, which takes a second or so. What was in the way at the first try, such as containers, is not tried again until the next rehearsal.
 
 ## Which programs may start before it
 

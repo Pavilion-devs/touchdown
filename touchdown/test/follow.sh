@@ -45,6 +45,9 @@ else
   sql "select pg_create_physical_replication_slot('theirs', true)" > /dev/null; follows not_following 30; sql "select pg_drop_replication_slot('theirs')" > /dev/null
   echo 'a note' | old 'cat > /srv/note'
   grep -q pg_replslot/theirs <<< "$E" && ok "somebody else's slot for replication is noticed: $(of "$E" why)" || fail "why it no longer follows: $E"
+  # Somebody makes a copy of the database as it tries again, and is done a while later.
+  old 'install -d -o postgres /tmp/theirs; systemd-run -q --uid=postgres --unit=theirs pg_receivewal -D /tmp/theirs'; follows not_following 60 2; old 'systemctl stop theirs'
+  grep -q "others follow this PostgreSQL already" <<< "$E" && ok "who follows without a slot is noticed: $(of "$E" why)" || fail "why it does not follow: $E"
 fi
 sleep 2; [ "$(slots)" = 0 ] && ok "the old one keeps nothing for it any more" || bad "the old one still has $(slots) slots"
 follows following 200 2; [ "$(slots)" = 1 ] && ok "after a while it tries again by itself, with a new copy" || bad "the old one has $(slots) slots"; sleep 3
