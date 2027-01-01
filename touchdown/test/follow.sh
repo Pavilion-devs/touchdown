@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Lands a server on real Virtax whose new one starts before the landing, and has its database follow the old one's.   follow.sh BIN_DIR OUT_DIR SYSTEM [busy|early]
+# Lands a server on real Virtax whose new one starts before the landing, and has its database follow the old one's.   follow.sh BIN_DIR OUT_DIR SYSTEM [busy|early|late]
 # Eight visitors order without a pause. Before the landing a file changes, and that is noticed.
 # With `busy` the old database writes some 20 MB to its log each second meanwhile, until the end. With `early` the shop
-# runs on the new server before the landing too.
+# runs on the new server before the landing too. With `late` nobody comes by SSH for more than a minute before the landing, and then
+# Ubuntu writes down anew what it greets a login with, as Touchdown comes for its last look.
 SYSTEM=${3:-debian-12}; . "$(dirname "$0")/common.sh"
 own_address "$SYSTEM"; old_server "$URL" virtio-blk-pci "$CARD"; shop
 # One that starts with whatever a start goes for, by no other name than that, and wants to write to the database. And the database
@@ -43,7 +44,9 @@ follows following 200 2; [ "$(slots)" = 1 ] && ok "after a while it tries again 
 flows || fail "nobody is served while the new one follows"
 
 [ "${4:-}" != busy ] || { log(){ sql "select pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint"; }; A=$(log); sleep 3; B=$(log); say "      the log of the old database grows by some $(((B - A) / 3000000)) MB a second"; }
+[ "${4:-}" != late ] || { N=$(grep -c '"event":"not_following"' "$O/events.txt"); sleep 70; }
 t=$(now); echo land >&3; E=$(event landed 200) || fail "the landing"; say "      over $(since "$t") s after the word for it"; steps "$E"; say "      after the start of all else its ports were open and all was there after: $(jq -c .fitting <<< "$E") s"; [ "$(of "$E" steps.take_over_ms)" != null ] && ok "the database that followed took over" || bad "it landed the other way: $(grep not_following "$O/events.txt" | tail -1)"
+[ "${4:-}" != late ] || { [ "$(grep -c '"event":"not_following"' "$O/events.txt")" = "$N" ] && ok "a login after more than a minute without one keeps nothing from following" || bad "$(grep '"event":"not_following"' "$O/events.txt" | tail -1)"; }
 V=$(event way_on 30) || fail "nobody is passed on: $(grep no_way_on "$O/events.txt")"; wait $T || fail "touchdown did not end well"
 flows 200 || fail "nobody who comes to the old address is served: $(tail -3 "$O/clients.txt")"; ok "visitors go on by the old address, and the longest wait was $(w=$(grep "^# waited" "$O/clients.txt" | cut -d' ' -f3 | sort -n | tail -1); echo "${w:-less than 1}") s"
 sleep 5; judge; new "systemctl show --property=Id,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic '*'; journalctl -b -o short-monotonic --no-pager | tail -400" > "$O/started.txt"

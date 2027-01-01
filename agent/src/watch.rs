@@ -264,7 +264,7 @@ fn allowed(path: &Path, data: &Path) -> bool {
     }
     // Notes that the system makes for itself, and what is gone after a start in any case. Of the logs the last lines are
     // missing on the new server.
-    const NOTES: [&str; 17] = [
+    const NOTES: [&str; 22] = [
         "/var/log",
         "/var/cache/apt",
         "/var/cache/fontconfig",
@@ -282,9 +282,16 @@ fn allowed(path: &Path, data: &Path) -> bool {
         "/var/lib/chrony",
         "/var/lib/snapd",
         "/var/lib/fwupd",
+        // What Ubuntu greets each login with, ours too, and who was last here.
+        "/var/lib/landscape",
+        "/var/lib/update-notifier",
+        "/var/lib/ubuntu-release-upgrader",
+        "/var/lib/lastlog",
+        "/var/lib/wtmpdb",
     ];
     // Of a person who looks around while the server moves.
-    const LEFT_BY_A_LOGIN: [&str; 4] = [".bash_history", ".psql_history", ".lesshst", ".viminfo"];
+    const LEFT_BY_A_LOGIN: [&str; 5] =
+        [".bash_history", ".psql_history", ".lesshst", ".viminfo", "motd.legal-displayed"];
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     NOTES.iter().any(|note| path.starts_with(note))
         || LEFT_BY_A_LOGIN.iter().any(|left| name.starts_with(left))
@@ -361,6 +368,8 @@ mod tests {
             "/var/lib/postgresql/15/main/current_logfiles.tmp",
             "/var/log/journal/x/system.journal",
             "/var/lib/systemd/timers/stamp-logrotate.timer",
+            "/var/lib/landscape/landscape-sysinfo.cache",
+            "/home/ada/.cache/motd.legal-displayed",
             "/etc/touchdown-fence/committed",
             "/etc/systemd/system/touchdown-fence.service",
             "/etc/systemd/system",
