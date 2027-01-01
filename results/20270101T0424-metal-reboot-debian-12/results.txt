@@ -1,0 +1,17 @@
+      shop: first round: 1434 MiB in 20.0 s
+      nobody was served for 1.5 s: copy 0.08, fence 0.02, fit 0.11, last blocks 0.11, open 0.03, plug 0.02, reach 0.01, start 1.13 s
+== debian-12, Linux 6.1.0-60-cloud-amd64
+== nothing gets into that page
+ok    Linux leaves it alone: 0080b000-0080bfff : Reserved reserved; it has 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+      where its kernel is in memory:   01600000-02401ef1 : Kernel code 
+ok    it started itself again three times, is back, and still leaves it alone
+ok    its own tools made its boot menu again, and Linux still leaves the page alone
+== what Virtax's firmware makes of one value or another there
+      0: back after 6.8 s
+      3: back after 7.4 s
+      255: back after 7.3 s
+      1: back after 7.4 s
+      1 in all of it: back after 7.4 s
+      2: not back after 65.5 s, started 1480 times
+ok    stopped and started from outside, it is back
+PASSED

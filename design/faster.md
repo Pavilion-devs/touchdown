@@ -102,6 +102,9 @@ shop goes on. Every other server lands as today.
 Touchdown counted 0.6 s in the middle, and 0.3 s at best. The clients see more of it than Touchdown does: 0.8 s without an order in the middle, and
 0.5 s at best. No order was lost, and none was given twice.
 
+By the next morning it was 221 landings, with the final version and those before it. The clients went 0.6 s without an order in the middle at GitHub, and 0.9 s
+on the rented server. Still none was lost.
+
 It can be much more on a busy disk. In two landings on the rented server, where the old server, the new one and Virtax share two old SSDs that we kept busy on
 purpose, Touchdown counted 2.2 and 2.8 s, and the clients went 2.5 and 4.8 s without an order. In the second, they had also waited 4.8 s for
 that disk almost two minutes before the landing. And two landings of Ubuntu 26.04 took 1.0 and 1.4 s, with the first two versions of that evening.

@@ -131,7 +131,7 @@ The diagram is a real Excalidraw file: open [`site/drawings/parts.excalidraw`](s
 |---|---|---|
 | Old server | Until the landing | Nothing that stays. To see that its kernel reports every write, one small file without a name is written, and is gone at once |
 | Old server | At the landing | A small program and two systemd services, so that it stays closed and leads people on after a restart, too. They're removed if the landing is called off |
-| The copy | Before it starts | Another way to boot, the network card and the address, and what you told it to `fix` |
+| The copy | Before it starts | Another way to boot, [4 KiB of memory that Linux leaves alone](docs/ENGINEERING.md#a-server-that-restarted-itself-could-not-find-its-way-back), the network card and the address, and what you told it to `fix` |
 
 ### When something fails
 
