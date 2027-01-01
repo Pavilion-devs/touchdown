@@ -77,9 +77,9 @@ We restart every landed server once more, to see that it still starts when Touch
 
 When a machine on Virtax restarts itself, it keeps what was in its memory. The first thing that runs again is its firmware, and before it has written anything it reads one byte, at 0x80B000. A 1 there means that AMD encrypts this machine's memory, and a 2 that Intel does. Neither is true here, so the firmware takes a wrong turn and the machine starts over, or hangs.
 
-That byte is in ordinary memory, and Touchdown had been writing a 1 to all free memory to get it from the host before the pause, as described above. Mostly Linux used that page for something else later. This time it hadn't. Touchdown writes zeros now.
+That byte is in ordinary memory, and Touchdown had been writing a 1 to all free memory to get it from the host before the pause, as described above. Mostly Linux uses that page for something else later, and this time it seems it hadn't. Touchdown writes zeros now.
 
-To be sure of the cause, [a test](../touchdown/test/reboot.sh) puts one value after another there and restarts the server. With 0, 3 or 255 it is back after 6 to 12 seconds. With 1 or 2 it was not back after six minutes, on Debian 12 and 13 and on Ubuntu 22.04 and 24.04 ([all four](https://github.com/Pavilion-devs/touchdown/actions/runs/53071828487)). Stopped and started from outside, it always came back, as its memory is new then. So if a machine of yours on Virtax ever does this, with or without Touchdown, that is the way out. Linux can leave such a value there by itself too, and only Virtax or its firmware can end that.
+To be sure of the cause, [a test](../touchdown/test/reboot.sh) leaves one value after another in that byte and restarts the server. With 0, 3 or 255 it is back after 6 to 12 seconds. With 1 or 2 it was not back after six minutes, on Debian 12 and 13 and on Ubuntu 22.04 and 24.04 ([all four](https://github.com/Pavilion-devs/touchdown/actions/runs/53071828487)). Stopped and started from outside, it always came back, as its memory is new then. So if a machine of yours on Virtax ever does this, with or without Touchdown, that is the way out. Nothing keeps Linux from leaving a 1 or a 2 there by itself, and only Virtax or its firmware can put an end to that.
 
 ## One start took thirty seconds longer
 
@@ -87,7 +87,7 @@ Of more than a thousand starts that we measured, [one](https://github.com/Pavili
 
 Thirty seconds is how long Linux waits when a program closes a serial port that nothing gets out of. By that port a new server tells Touchdown that it is ready, and nobody is let in before. So we looked there first. [A test](../touchdown/test/stuck.sh) stops the port from the moment the server starts, and Touchdown would not land such a server at all. Now, if nothing has moved there for a fifth of a second, the kernel's own log says it instead, which gets to the same port by another way, and the server lands as any other does.
 
-Whether it was that, we don't know. In 78,000 messages on five systems the port was never stuck by itself. Then we [landed servers again and again](https://github.com/Pavilion-devs/touchdown/actions/runs/53073529929), and after 217 landings with a start of 1.5 to 3.6 s one rehearsal took 95 s. Touchdown did not land that one, as the old server may not be held for so long, and it went on serving. So it's rare, and it's real. Since then a new server that isn't up after ten seconds says what it is waiting for, and Touchdown keeps that and the last lines of its serial port.
+Whether it was that, we don't know. In 78,000 messages on five systems the port was never stuck by itself. Then we [landed servers again and again](https://github.com/Pavilion-devs/touchdown/actions/runs/53073529929), and after 217 landings with a start of 1.5 to 3.6 s one rehearsal took 95 s. Touchdown did not land that one, as the old server may not be held for so long, and it went on serving. Whether both had the same cause we don't know either. Since then a new server that isn't up after ten seconds says what it is waiting for, and Touchdown keeps that.
 
 ## People who come during the pause would wait far longer than the pause
 

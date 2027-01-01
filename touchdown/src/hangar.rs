@@ -400,7 +400,10 @@ impl Ear {
         if took < LATE {
             return Value::Null;
         }
-        json!({"by_its_clock": said["seconds"], "waited_for": self.late, "wrote": self.listener.others(40)})
+        // Lines of the kernel and of systemd. What others write there may be nobody's business.
+        let wrote = self.listener.others(100).iter().map(|line| line.trim()).filter(|line| line.starts_with('['));
+        let wrote: Vec<&str> = wrote.collect();
+        json!({"by_its_clock": said["seconds"], "waited_for": self.late, "wrote": wrote[wrote.len().saturating_sub(20)..]})
     }
 
     /// Hears a little more.

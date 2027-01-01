@@ -5,7 +5,7 @@ use std::io::{ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,23 +26,49 @@ static TURN: Mutex<()> = Mutex::new(());
 /// minute for it, and so does whoever opens it meanwhile. Everyone waits for what is said here, so then the kernel's own
 /// log says it. That goes to the same port by another way, and gets it going again.
 pub fn say(event: &Value) -> Result<()> {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let lines = said::lines(event.to_string().as_bytes());
     let text = format!("\r\n{}\r\n", lines.join("\r\n"));
     let text = if text.len() < SHORT { text.repeat(3) } else { text };
+    // What the server's own checks wrote is in this one, and that is not for its log.
+    let lines = if event["event"] == "seen" { Vec::new() } else { lines };
+    let Some(_turn) = turn() else {
+        by_the_kernel(&lines);
+        return Ok(());
+    };
     for port in ["/dev/ttyS0", "/dev/hvc0", "/dev/console"] {
         // Opened anew each time, as the login prompt hangs up on everyone when it starts.
         if let Ok(port) = open(port, &lines) {
-            if !is_out(&port, text.as_bytes()) {
-                // Nobody waits for the rest when the port is closed, now or as this program ends.
-                // SAFETY: a system call about a file that is open.
-                unsafe { libc::tcflush(port.as_raw_fd(), libc::TCOFLUSH) };
+            if !is_out(&port, text.as_bytes(), false) {
+                thrown_away(&port);
                 by_the_kernel(&lines);
+                // It may go again by now. If it does not, nobody waits for the rest when the port is closed.
+                if !is_out(&port, text.as_bytes(), true) {
+                    thrown_away(&port);
+                }
             }
             return Ok(());
         }
     }
     bail!("this machine has no serial port")
+}
+
+/// Waits for whoever speaks, and not for long, as that one may wait for a port that is stuck.
+fn turn() -> Option<MutexGuard<'static, ()>> {
+    let began = Instant::now();
+    while began.elapsed() < 2 * STUCK {
+        match TURN.try_lock() {
+            Ok(turn) => return Some(turn),
+            Err(TryLockError::Poisoned(turn)) => return Some(turn.into_inner()),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    None
+}
+
+/// What is not out yet.
+fn thrown_away(port: &File) {
+    // SAFETY: a system call about a file that is open.
+    unsafe { libc::tcflush(port.as_raw_fd(), libc::TCOFLUSH) };
 }
 
 /// Opens a port. While somebody else closes one that is stuck, that waits too.
@@ -59,10 +85,15 @@ fn open(port: &str, lines: &[String]) -> std::io::Result<File> {
     port
 }
 
-/// Writes it, and answers whether all of it is out.
-fn is_out(mut port: &File, mut text: &[u8]) -> bool {
+/// Writes it, and answers whether all of it is out. With `pushed` it starts the port again and again, as somebody may have
+/// stopped it.
+fn is_out(mut port: &File, mut text: &[u8], pushed: bool) -> bool {
     let (mut moved, mut before) = (Instant::now(), None);
     while moved.elapsed() < STUCK {
+        if pushed {
+            // SAFETY: a system call about a file that is open.
+            unsafe { libc::tcflow(port.as_raw_fd(), libc::TCOON) };
+        }
         match port.write(text) {
             Ok(written) => text = &text[written..],
             Err(why) if [ErrorKind::WouldBlock, ErrorKind::Interrupted].contains(&why.kind()) => {}
@@ -125,8 +156,21 @@ mod tests {
         let (_ours, its) = terminal();
         let began = Instant::now();
         // More than it holds, and nobody takes any of it.
-        assert!(!is_out(&its, &[b'a'; 1 << 20]));
+        assert!(!is_out(&its, &[b'a'; 1 << 20], true));
         assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_port_that_somebody_stopped_goes_again() {
+        let (mut ours, its) = terminal();
+        // SAFETY: a system call about a file that is open.
+        unsafe { libc::tcflow(its.as_raw_fd(), libc::TCOOFF) };
+        assert!(!is_out(&its, b"one", false));
+        thrown_away(&its);
+        assert!(is_out(&its, b"two", true));
+        let mut all = [0; 8];
+        let read = std::io::Read::read(&mut ours, &mut all).unwrap();
+        assert!(all[..read].ends_with(b"two"), "{all:?}");
     }
 
     #[test]
@@ -141,7 +185,7 @@ mod tests {
             }
             all
         });
-        assert!(is_out(&its, &[b'a'; 20_000]));
+        assert!(is_out(&its, &[b'a'; 20_000], false));
         assert!(reads.join().unwrap() >= 20_000);
     }
 }
