@@ -66,6 +66,8 @@ const OF_THE_KERNEL: [(&str, &str); 3] = [("proc", "/proc"), ("sysfs", "/sys"), 
 
 /// How much memory is taken at once.
 const PIECE: u64 = 16 << 20;
+/// The least that a machine gets from its host.
+const PAGE: usize = 4096;
 /// People are still served meanwhile, but whoever asked for the landing waits.
 const LONGEST: Duration = Duration::from_secs(40);
 
@@ -76,6 +78,10 @@ const ITS_KIND: &str = "virtio:d00000005v";
 /// Writes to all memory that is free. A machine gets its memory from its host page by page, each at the moment when it
 /// is first used, and that takes far longer than the use itself. So a server that starts, and above all a database that
 /// reads its pages again, would wait for that once more for each of them.
+///
+/// What it writes are zeros, and nothing else may stay there. A machine that starts itself again keeps its memory, and its
+/// firmware believes what it finds: with a 1 at 0x80B000 it takes itself for one whose memory is encrypted, fails at once,
+/// and starts again, for ever.
 pub fn warm() -> Result<()> {
     let began = Instant::now();
     // Should it be too much after all, only this program is ended, and not the first one, without which nothing goes on.
@@ -89,7 +95,10 @@ pub fn warm() -> Result<()> {
         while began.elapsed() < LONGEST
             && left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_ok()
         {
-            held.push(std::hint::black_box(vec![1u8; PIECE as usize]));
+            let mut piece = vec![0u8; PIECE as usize];
+            // Nobody knows that it is a zero, or it would not be written.
+            piece.iter_mut().step_by(PAGE).for_each(|byte| *byte = std::hint::black_box(0));
+            held.push(std::hint::black_box(piece));
         }
         held
     };

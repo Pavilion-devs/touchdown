@@ -1,0 +1,27 @@
+# Takes memory until it holds the page at the physical address 0x80B000, writes VALUE into every byte of it all, and lets go.
+import mmap, os, struct, sys
+
+PAGE, PIECE, WANTED, VALUE = 4096, 4 << 20, 0x80B, int(sys.argv[1])
+open("/proc/self/oom_score_adj", "w").write("1000")
+open("/proc/sys/vm/lowmem_reserve_ratio", "w").write("1000000 1000000 1000000")
+pagemap = open("/proc/self/pagemap", "rb", buffering=0)
+held, text = [], bytes([VALUE]) * PIECE
+
+def free():
+    return int(next(l for l in open("/proc/meminfo") if l.startswith("MemFree")).split()[1]) >> 10
+
+def address(piece):
+    import ctypes
+    return ctypes.addressof(ctypes.c_char.from_buffer(piece))
+
+while free() > 12:
+    piece = mmap.mmap(-1, PIECE)
+    piece[:] = text
+    held.append(piece)
+    pagemap.seek(address(piece) // PAGE * 8)
+    for entry, in struct.iter_unpack("Q", pagemap.read(PIECE // PAGE * 8)):
+        if entry >> 63 and entry & ((1 << 55) - 1) == WANTED:
+            print(f"{VALUE} is in the page at 0x80B000, after {len(held) * 4} MiB", flush=True)
+            os._exit(0)
+print(f"the page at 0x80B000 is somebody else's, after {len(held) * 4} MiB", flush=True)
+os._exit(1)
