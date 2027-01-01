@@ -1,7 +1,9 @@
-# Takes memory until it holds the page at the physical address 0x80B000, writes VALUE into its first byte, and lets go. All the rest is zeros.
+# leave.py VALUE [BYTES]   takes memory until it holds the page at the physical address 0x80B000, writes VALUE into its first byte,
+# or into as many as BYTES says, and lets go. All the rest is zeros.
 import mmap, os, struct, sys
 
-PAGE, PIECE, WANTED, VALUE = 4096, 4 << 20, 0x80B, int(sys.argv[1])
+PAGE, PIECE, WANTED = 4096, 4 << 20, 0x80B
+VALUE, BYTES = int(sys.argv[1]), int((sys.argv[2:] or [1])[0])
 open("/proc/self/oom_score_adj", "w").write("1000")
 open("/proc/sys/vm/lowmem_reserve_ratio", "w").write("1000000 1000000 1000000")
 pagemap = open("/proc/self/pagemap", "rb", buffering=0)
@@ -21,8 +23,8 @@ while free() > 12:
     pagemap.seek(address(piece) // PAGE * 8)
     for number, (entry,) in enumerate(struct.iter_unpack("Q", pagemap.read(PIECE // PAGE * 8))):
         if entry >> 63 and entry & ((1 << 55) - 1) == WANTED:
-            piece[number * PAGE] = VALUE
-            print(f"{VALUE} is in the page at 0x80B000, after {len(held) * 4} MiB", flush=True)
+            piece[number * PAGE:number * PAGE + BYTES] = bytes([VALUE]) * BYTES
+            print(f"{VALUE} is in {BYTES} bytes of the page at 0x80B000, after {len(held) * 4} MiB", flush=True)
             os._exit(0)
 print(f"the page at 0x80B000 is somebody else's, after {len(held) * 4} MiB", flush=True)
 os._exit(1)
