@@ -63,7 +63,7 @@ jobs:
           case ${ONLY:+only}$GITHUB_REF_NAME in
             only*) tests=$ONLY;;
             measure/*) tests='["pause plain plain", "pause busy busy", "pause busy+before busy+before"]';;
-            *) tests='["rehearse", "go-around", "settle", "into-virtax", "old-address debian-12", "old-address ubuntu-22.04", "old-address ubuntu-24.04", "old-address debian-13", "old-address ubuntu-26.04", "old-address debian-12 docker", "company debian-12", "words debian-12", "agent debian-12", "refused", "forks 2", "kills 3", "follow debian-12", "follow ubuntu-24.04 late", "follow debian-13 early", "follow ubuntu-22.04 busy", "follow-around", "follow-kills 3"]';;
+            *) tests='["rehearse", "go-around", "settle", "into-virtax", "old-address debian-12", "old-address ubuntu-22.04", "old-address ubuntu-24.04", "old-address debian-13", "old-address ubuntu-26.04", "old-address debian-12 docker", "company debian-12", "words debian-12", "agent debian-12", "refused", "stuck debian-12", "forks 2", "kills 3", "follow debian-12", "follow ubuntu-24.04 late", "follow debian-13 early", "follow ubuntu-22.04 busy", "follow-around", "follow-kills 3"]';;
           esac
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
   # Each has a server and a Virtax of its own, so they run side by side.
@@ -104,7 +104,7 @@ jobs:
         if: always()
         run: |
           mkdir -p out; sudo chmod -R a+rX out; (echo '```'; cat out/results.txt; echo '```') >> "$GITHUB_STEP_SUMMARY" || true
-          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 400 --no-pager > out/journal.txt 2>&1 || true
+          sudo journalctl -u virtax-worker -u virtax-storage -u virtax-control -u virtax-ingress -n 3000 --no-pager > out/journal.txt 2>&1 || true
           sudo ip netns exec world ip addr > out/network.txt 2>&1; ip addr >> out/network.txt; ip route >> out/network.txt; sudo nft list ruleset >> out/network.txt 2>&1 || true
           # As the kills in the lab without Virtax have the name `kills`.
           case $TEST in kills*) TEST=virtax-$TEST;; esac; echo "NAME=${TEST// /-}" >> "$GITHUB_ENV"
