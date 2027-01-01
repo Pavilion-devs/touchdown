@@ -95,6 +95,7 @@ This installs Virtax 0.1.29. On a boxd machine, versions from 0.1.27 on [need bo
 | `old-address.sh` | People who know only the old address, on five systems, also with containers |
 | `go-around.sh`, `kills.sh` | Landings that are called off, cut off or killed at a random moment |
 | `settle.sh` | Asked how a landing ended, in the half second in which Virtax still writes it down |
+| `follow.sh`, `follow-around.sh`, `follow-kills.sh` | Landings with `--follow`, where the new server's database follows the old one's: on five systems, with a busy database, called off, and killed |
 | `company.sh` | The company's server |
 | `words.sh`, `agent.sh` | A move as a person sees it, and one by a coding agent |
 | `refused.sh` | Docker Hub refuses the image that our machines start from |

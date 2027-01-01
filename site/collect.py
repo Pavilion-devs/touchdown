@@ -23,6 +23,7 @@ MENDED = {
 FOUND = [
     (r"follow-.*-busy", ("no following: ", "why it no longer follows: "), "PostgreSQL keeps some of its log until its next checkpoint anyway, and we took that for log that is kept for the new server. So a busy one seemed too far behind, and would have landed the ordinary way. That part isn't counted any more."),
     (r"follow-(debian|ubuntu)-[\d.]+$", "no following: ", "The first try. PostgreSQL would not let go of its log as we told it to, so it would have landed the ordinary way. It is told so in another way now."),
+    (r"follow-.*-late", "the new server: active", "The landing had gone well. The test looked at its end for a note on the new server that it writes only when it is run in another way. It writes it here too now."),
     (r"follow-", "the new server: active", "The landing had gone well. The test looked for leftovers of the following before the new server had cleared them away, which takes it twelve seconds. It waits for that now."),
     (r"follow-around", "it should go around: ", "The receiver could not be reached any more in the middle of a landing. The old server served, but the agent tried for two minutes to reach it, as it does while it copies. In a landing it gives up after ten seconds now."),
     (r"follow-kills", "round 1, receiver after 17 ms: ", "The receiver was gone right as the landing began. The old server served, but the agent tried for two minutes to reach it, as it does while it copies. In a landing it gives up after ten seconds now."),
