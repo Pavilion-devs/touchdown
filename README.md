@@ -2,6 +2,8 @@
 
 **Move a live server into Virtax while people keep using it.**
 
+**Every test we ran, failures included: [usetouchdown.xyz/tests](https://www.usetouchdown.xyz/tests/)**
+
 Point Touchdown at a running Linux server and it copies the whole thing into [Virtax](https://virtax.dev): disk, services, containers, users and settings. It then tries the copy out where nobody can see it, tells you what would break, and lands it. People wait a few seconds, and the address they know keeps working. If anything is wrong at that moment, the old server just goes on.
 
 Virtax is what makes this work. It copies a disk in an instant, so every rehearsal gets a whole server to break. And it plugs a disk into a machine that's already running, so nearly all of the new server's start is over before anyone waits.
@@ -11,7 +13,7 @@ It's built for anyone who wants to move to Virtax but has a server that can't be
 - **Live site:** [usetouchdown.xyz](https://usetouchdown.xyz)
 - **Docs:** [usetouchdown.xyz/docs](https://usetouchdown.xyz/docs/)
 - **Architecture:** [which part runs where, and how a landing goes](https://usetouchdown.xyz/architecture/)
-- **Tests:** [what we measured, failures included](TESTS.md)
+- **Tests, written out:** [what we measured, and what went wrong](TESTS.md)
 - **For judges:** [the 2-minute path](JUDGE.md)
 - **Demo video:** [on YouTube, 2:49](https://youtu.be/AxlhZlRbSSY). It was made on 1 January, and its numbers are from that morning. [The landing in it is a real one](TESTS.md#the-landing-in-the-video).
 - **Posts on X:** [killed in the middle of a landing](https://x.com/pavsmavs/status/2137914292976689190) (29 December), [a live server moved from a phone](https://x.com/pavsmavs/status/2138103298322534761) (30 December), and [1.1 s instead of 3.2 s](https://x.com/pavsmavs/status/2138923330262495499) (1 January)
